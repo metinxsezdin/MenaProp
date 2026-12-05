@@ -18,6 +18,18 @@ nc: "bunu 100 kere yapacağız". Every run adds what was learned here. Short, da
 
 ## Rules learned
 
+- 2026-12-05 (Metin) APP 0.11.1 HIGGSFIELD (read-only, direct). app/higgsfield_mcp.py talks to Higgsfield's MCP server
+  itself (https://mcp.higgsfield.ai/mcp, streamable HTTP JSON-RPC). Sign-in: OAuth 2.1 + PKCE; the app registers once
+  as a public client (dynamic registration, hf_client.json), "Connect Higgsfield" opens Higgsfield's consent page in
+  the user's browser, the redirect comes back to http://127.0.0.1:<port>/hf/callback. Tokens are DPAPI-encrypted in
+  hf_auth.bin, never in the repo / jobs / logs. Only five read tools can be called (READ): list_workspaces,
+  list_projects, list_folders, list_project_assets, show_generation_by_ids. New object > "Pick from Higgsfield":
+  projects, folders (breadcrumb), generated images; the app serves thumbnails (/hf/<job id>, hf_cache) and downloads
+  the picked image server-side (https, *.cloudfront.net). Pages are cached on disk (15 min; projects 30 min) and
+  subfolders are read ahead. Disconnect deletes the tokens and the cache. The earlier Claude-Code-based reader
+  (9-16 s per page) was removed on the user's request: connecting is the only way. In the chats Higgsfield is
+  readable through the claude.ai connector, and every generating / uploading / publishing / deleting Higgsfield tool
+  is in chat.PAID_TOOLS (blocked).
 - 2026-12-05 (Metin) APP 0.8.0 CLAUDE CODE FEATURES IN THE CHATS (no terminal, the user's choice): per chat model
   (--model: sonnet/opus/haiku/fable or a full id), effort (--effort), plan mode (--permission-mode plan), a Stop button
   (kills the turn's process), the tool calls of each turn listed under the reply, and slash commands. /clear /model

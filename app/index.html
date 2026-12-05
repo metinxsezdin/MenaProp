@@ -75,6 +75,28 @@ button{cursor:pointer}
 .res img{width:52px;height:52px;border-radius:8px;object-fit:cover;background:#2a2a2a}
 .res b{display:block;font-weight:600}.res small{color:var(--muted);font-size:12px}
 .note + .note{margin-top:-9px}
+.hfp{position:fixed;inset:0;z-index:50;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;padding:28px}
+.hfp .win{width:min(1100px,100%);height:min(760px,100%);display:flex;flex-direction:column;background:var(--panel);border-radius:14px;overflow:hidden;box-shadow:0 20px 60px rgba(0,0,0,.3)}
+.hfp .top{display:flex;align-items:center;gap:10px;padding:12px 16px;border-bottom:1px solid var(--line)}
+.hfp .top b{font-size:15px}.hfp .top .sp{flex:1}
+.hfp .body{flex:1;min-height:0;display:grid;grid-template-columns:240px 1fr}
+.hfp .plist{overflow:auto;border-right:1px solid var(--line);padding:8px}
+.hfp .plist input{width:100%;padding:7px 9px;margin-bottom:6px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink)}
+.hfp .plist button{display:block;width:100%;padding:7px 9px;border:0;border-radius:7px;background:none;text-align:left;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hfp .plist button:hover{background:var(--hover)}.hfp .plist button.on{background:var(--tint);font-weight:600}
+.hfp .grid{overflow:auto;padding:14px}
+.hfp .cells{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
+.hfp .cells button{padding:0;border:2px solid transparent;border-radius:10px;overflow:hidden;background:var(--soft);aspect-ratio:1/1;position:relative}
+.hfp .cells button:hover{border-color:var(--acc)}
+.hfp .cells img{width:100%;height:100%;object-fit:contain;display:block;background:#fff}
+.hfp .cells .lk{position:absolute;top:6px;right:8px;color:#fff;text-shadow:0 1px 3px #000;font-size:13px}
+.hfp .msg{color:var(--muted);text-align:center;padding:50px 20px}
+.hfp .crumbs{display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin:0 0 10px;font-size:13px;color:var(--muted)}
+.hfp .crumbs button{border:0;background:none;padding:2px 4px;border-radius:5px;color:var(--acc)}
+.hfp .crumbs button:hover{background:var(--hover)}.hfp .crumbs b{color:var(--ink);font-weight:600;padding:2px 4px}
+.hfp .fold{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 12px}
+.hfp .fold button{padding:6px 12px;border:1px solid var(--line);border-radius:8px;background:var(--panel);font-size:13px}
+.hfp .fold button:hover{border-color:var(--acc)}
 .cbar{display:flex;align-items:center;gap:6px;padding:0 4px}
 .cbar select,.cbar button{height:26px;padding:0 8px;border:1px solid transparent;border-radius:7px;background:none;color:var(--muted);font-size:12px}
 .cbar select:hover,.cbar button:hover{border-color:var(--line);color:var(--ink)}
@@ -243,6 +265,7 @@ details.set{margin-top:14px} details.set summary{cursor:pointer;color:var(--mute
             <span class="big" id="dropBig">Drop the concept image or click</span>
             <span class="hint2" id="dropHint">Show the whole object · PNG / JPG / WebP · up to 20 MB</span>
           </label>
+          <p style="margin:8px 0 0;text-align:center"><button class="link" id="hfBtn" type="button">Pick from Higgsfield</button></p>
         </div>
         <div id="paneFiles" hidden>
           <label class="f">High-poly file, textured (.glb / .fbx, full path)<input id="fHighFile" placeholder="C:\...\high.glb" autocomplete="off"></label>
@@ -291,6 +314,15 @@ details.set{margin-top:14px} details.set summary{cursor:pointer;color:var(--mute
   </aside>
 </div>
 <div class="lb" id="lb"><img id="lbImg" alt=""></div>
+<div class="hfp" id="hfp" hidden><div class="win">
+  <div class="top"><b>Pick from Higgsfield</b><span class="s" id="hfInfo" style="color:var(--muted);font-size:12.5px"></span><span class="sp"></span>
+    <button class="hbtn" id="hfConnect" hidden></button><button class="hbtn" id="hfReload" title="Read again from Higgsfield">Refresh</button><button class="hbtn" id="hfClose">Close</button></div>
+  <div class="msg" id="hfGate" style="flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px" hidden>
+    <div>Sign in to Higgsfield once in your browser to browse your projects here.</div>
+    <button class="btn pri" id="hfGateBtn" style="padding:10px 22px;font-size:14px">Connect Higgsfield</button></div>
+  <div class="body"><div class="plist"><input id="hfSearch" placeholder="Search projects" autocomplete="off"><div id="hfProjects"></div></div>
+    <div class="grid"><div id="hfGrid"><div class="msg">Pick a project</div></div></div></div>
+</div></div>
 
 <script>
 const TOKEN = '__TOKEN__';
@@ -689,7 +721,7 @@ document.addEventListener('keydown', e => {
 });
 
 // ---------------- new object
-let mode = 'tripo', image = null;
+let mode = 'tripo', image = null, hfId = null;
 function setMode(m) {
   mode = m;
   $('paneTripo').hidden = m !== 'tripo'; $('paneFiles').hidden = m !== 'files';
@@ -715,7 +747,7 @@ function takeFile(f) {
   if (f.size > 20 * 1024 * 1024) { $('err').textContent = 'The image is over the 20 MB limit.'; return; }
   const rd = new FileReader();
   rd.onload = () => {
-    image = rd.result; $('err').textContent = '';
+    image = rd.result; hfId = null; $('err').textContent = '';
     const d = $('drop'); d.querySelectorAll('img').forEach(x => x.remove());
     const im = new Image(); im.src = image; im.alt = ''; d.prepend(im);
     $('dropBig').textContent = f.name; $('dropHint').textContent = 'Click or drop a new image to change it';
@@ -732,10 +764,10 @@ drop.addEventListener('drop', e => takeFile(e.dataTransfer.files[0]));
 $('start').onclick = async () => {
   $('start').disabled = true; $('err').textContent = '';
   const body = {mode, name: $('fName').value.trim(), faceLimit: +$('fFaces').value, highFaces: +$('fHigh').value, sizeLog2: +$('fSize').value};
-  if (mode === 'tripo') { body.image = image; body.provider = HUNYUAN ? $('fProv').value : 'tripo'; } else { body.highFile = $('fHighFile').value.trim(); body.lowFile = $('fLowFile').value.trim(); }
+  if (mode === 'tripo') { if (hfId) body.higgsfield_id = hfId; else body.image = image; body.provider = HUNYUAN ? $('fProv').value : 'tripo'; } else { body.highFile = $('fHighFile').value.trim(); body.lowFile = $('fLowFile').value.trim(); }
   try {
     const j = await api('/api/jobs', body);
-    image = null; $('fName').value = ''; $('fHighFile').value = ''; $('fLowFile').value = '';
+    image = null; hfId = null; $('fName').value = ''; $('fHighFile').value = ''; $('fLowFile').value = '';
     $('drop').querySelectorAll('img').forEach(x => x.remove());
     $('dropBig').textContent = 'Drop the concept image or click'; $('dropHint').textContent = 'Show the whole object · PNG / JPG / WebP · up to 20 MB';
     await refresh(); select(j.id);
@@ -743,6 +775,90 @@ $('start').onclick = async () => {
   validate();
 };
 setMode('tripo');
+
+// ---------------- Higgsfield: pick a generated image as the concept (read-only; listing goes through Claude, so it is slow)
+const HFP = {projects: null, project: null, path: [], folders: [], images: [], cursor: null, loading: false};
+const hfFolder = () => HFP.path.length ? HFP.path[HFP.path.length - 1].id : null;
+function hfRenderProjects() {
+  const q = $('hfSearch').value.trim().toLowerCase();
+  $('hfProjects').innerHTML = HFP.projects === null ? '<div class="msg">Reading projects…</div>'
+    : HFP.projects.filter(p => p.name.toLowerCase().includes(q)).map(p => `<button data-p="${esc(p.id)}" class="${HFP.project && HFP.project.id === p.id ? 'on' : ''}" title="${esc(p.name)}">${esc(p.name)}</button>`).join('')
+      || '<div class="msg">No project</div>';
+}
+function hfRenderGrid(err) {
+  const cells = HFP.images.map(i => `<button data-img="${esc(i.id)}"><img loading="lazy" src="/hf/${encodeURIComponent(i.id)}?t=${TOKEN}" alt="">${i.liked ? '<span class="lk">♥</span>' : ''}</button>`).join('');
+  const crumbs = !HFP.project ? '' : `<div class="crumbs">` + (HFP.path.length ? `<button data-up="0">${esc(HFP.project.name)}</button>` : `<b>${esc(HFP.project.name)}</b>`)
+    + HFP.path.map((f, i) => ' / ' + (i < HFP.path.length - 1 ? `<button data-up="${i + 1}">${esc(f.name)}</button>` : `<b>${esc(f.name)}</b>`)).join('')
+    + (HFP.path.length ? '' : ' <span>· all folders</span>') + '</div>';
+  const folds = HFP.folders.length ? `<div class="fold">${HFP.folders.map(f => `<button data-folder="${esc(f.id)}" data-fname="${esc(f.name)}">${esc(f.name)}</button>`).join('')}</div>` : '';
+  $('hfGrid').innerHTML = err ? crumbs + `<div class="msg">${esc(err)}</div>`
+    : !HFP.project ? '<div class="msg">Pick a project</div>'
+    : crumbs + folds + (cells ? `<div class="cells">${cells}</div>` : '')
+      + (HFP.loading ? `<div class="msg">Reading images…</div>`
+         : HFP.cursor ? '<div class="btns" style="justify-content:center"><button class="btn" id="hfMore">Load more</button></div>'
+         : cells ? '' : '<div class="msg">No generated images here</div>');
+  $('hfInfo').textContent = HFP.project ? `${HFP.images.length} images` : '';
+}
+async function hfLoadProjects(force) {
+  HFP.projects = null; hfRenderProjects();
+  try { HFP.projects = (await api('/api/higgsfield/projects', {force: !!force})).projects; hfRenderProjects(); }
+  catch (e) { HFP.projects = []; $('hfProjects').innerHTML = `<div class="msg">${esc(e.message)}</div>`; }
+}
+async function hfLoadImages(more, force) {
+  if (HFP.loading || !HFP.project) return;
+  const pid = HFP.project.id, fid = hfFolder();
+  HFP.loading = true; if (!more) { HFP.images = []; HFP.cursor = null; HFP.folders = []; } hfRenderGrid();
+  try {
+    const r = await api('/api/higgsfield/images', {project_id: pid, folder_id: fid, cursor: more ? HFP.cursor : null, force: !!force});
+    if (!HFP.project || HFP.project.id !== pid || hfFolder() !== fid) return;
+    if (!more) HFP.folders = r.folders || [];
+    HFP.images = HFP.images.concat(r.images); HFP.cursor = r.cursor; HFP.loading = false; hfRenderGrid();
+  } catch (e) { HFP.loading = false; hfRenderGrid(e.message); }
+  finally { if (HFP.project && HFP.project.id === pid && hfFolder() === fid) HFP.loading = false; }
+}
+$('hfBtn').onclick = () => { $('hfp').hidden = false; $('hfGateBtn').textContent = 'Connect Higgsfield'; if (!HF_DIRECT) return; if (HFP.projects === null || !HFP.projects.length) hfLoadProjects(false); else hfRenderProjects(); };
+$('hfGateBtn').onclick = () => $('hfConnect').onclick();
+$('hfClose').onclick = () => { $('hfp').hidden = true; };
+let HF_DIRECT = null;
+function hfDirect(on) {
+  if (on === HF_DIRECT) return;
+  const was = HF_DIRECT; HF_DIRECT = on;
+  const b = $('hfConnect'); b.hidden = false;
+  b.textContent = on ? 'Disconnect' : 'Connect Higgsfield'; b.hidden = !on; $('hfReload').hidden = !on;
+  b.title = 'Remove the Higgsfield sign-in from this computer.';
+  document.querySelector('#hfp .body').hidden = !on; $('hfGate').hidden = on;
+  if (!on) { HFP.projects = null; HFP.project = null; HFP.path = []; HFP.images = []; HFP.folders = []; $('hfInfo').textContent = ''; }
+  if (on && !$('hfp').hidden && HFP.projects === null) hfLoadProjects(false);
+}
+$('hfConnect').onclick = async () => {
+  try {
+    if (HF_DIRECT) { if (confirm('Disconnect Higgsfield from MenaProp on this computer?')) await api('/api/higgsfield/disconnect', {}); }
+    else { await api('/api/higgsfield/connect', {}); $('hfGateBtn').textContent = 'Approve in your browser…'; }
+    refresh();
+  } catch (e) { alert(e.message); }
+};
+$('hfReload').onclick = () => { if (HFP.project) hfLoadImages(false, true); else hfLoadProjects(true); };
+$('hfSearch').oninput = hfRenderProjects;
+$('hfp').addEventListener('click', e => {
+  if (e.target === $('hfp')) { $('hfp').hidden = true; return; }
+  const p = e.target.closest('[data-p]');
+  if (p) { HFP.project = HFP.projects.find(x => x.id === p.dataset.p); HFP.path = []; HFP.loading = false; hfRenderProjects(); hfLoadImages(false); return; }
+  const fo = e.target.closest('[data-folder]');
+  if (fo) { HFP.path.push({id: fo.dataset.folder, name: fo.dataset.fname}); HFP.loading = false; hfLoadImages(false); return; }
+  const up = e.target.closest('[data-up]');
+  if (up) { HFP.path = HFP.path.slice(0, +up.dataset.up); HFP.loading = false; hfLoadImages(false); return; }
+  if (e.target.closest('#hfMore')) { hfLoadImages(true); return; }
+  const b = e.target.closest('[data-img]');
+  if (b) {
+    hfId = b.dataset.img; image = 'higgsfield'; $('err').textContent = '';
+    const d = $('drop'); d.querySelectorAll('img').forEach(x => x.remove());
+    const im = new Image(); im.src = `/hf/${encodeURIComponent(hfId)}?t=${TOKEN}`; im.alt = ''; d.prepend(im);
+    $('dropBig').textContent = 'From Higgsfield: ' + [HFP.project.name].concat(HFP.path.map(f => f.name)).join(' / '); $('dropHint').textContent = 'Click or drop a new image to change it';
+    if (!$('fName').value) $('fName').value = HFP.project.name.replace(/[^A-Za-z0-9_]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 50).toLowerCase() + '_1';
+    $('hfp').hidden = true; validate();
+  }
+});
+document.addEventListener('keydown', e => { if (e.key === 'Escape') $('hfp').hidden = true; });
 
 // ---------------- right: 3D + maps of the selected object
 function renderView() {
@@ -919,7 +1035,7 @@ async function refresh() {
   try {
     const st = await api('/api/state');
     $('ver').textContent = 'v' + st.version;
-    JOBS = st.jobs; MATP = st.material_params || {}; MASTER = st.master || MASTER; if (st.claude) CLAUDE = st.claude; chips(st);
+    JOBS = st.jobs; MATP = st.material_params || {}; MASTER = st.master || MASTER; if (st.claude) CLAUDE = st.claude; hfDirect(!!st.higgsfield_direct); chips(st);
     if (HUNYUAN !== !!st.hunyuan || HUNYUAN_MODEL !== st.hunyuan_model) { HUNYUAN = !!st.hunyuan; HUNYUAN_MODEL = st.hunyuan_model || ''; setMode(mode); }
     if (sel !== 'new' && sel !== 'master' && !current()) sel = JOBS.length ? 'master' : 'new';
     render();

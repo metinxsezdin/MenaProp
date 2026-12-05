@@ -55,6 +55,35 @@ PAID_TOOLS = (
     'mcp__tripo__tripo_import_model', 'mcp__tripo__tripo_copy_model',
 )
 
+# Higgsfield (claude.ai connector): reading is open (projects, generations, balance); everything that generates, spends
+# credits, publishes, uploads, changes or deletes is closed in the chats.
+_HF = 'mcp__claude_ai_Higgsfield__'
+PAID_TOOLS += tuple(_HF + n for n in (
+    'generate_image', 'generate_image_batch', 'generate_video', 'generate_video_batch', 'generate_audio',
+    'generate_audio_batch', 'generate_3d', 'execute_preset', 'apps_invoke', 'motion_control', 'outpaint_image', 'reframe',
+    'remove_background', 'upscale_image', 'upscale_video', 'separate_stems', 'voice_change', 'create_voice',
+    'create_voice_from_confirmed_audio', 'virality_predictor', 'video_analysis_create', 'build_ai_influencer',
+    'ai_influencer_generate', 'ai_influencer_prepare', 'soul_train_wizard', 'ads_studio_generate', 'ads_studio_create_brand',
+    'ads_studio_add_product', 'ads_studio_update_product', 'ads_studio_cancel_run', 'canvas_run', 'canvas_create',
+    'canvas_add', 'canvas_update', 'canvas_remove', 'editing_room_create_project', 'editing_room_render_timeline',
+    'editing_room_save_timeline', 'editing_room_save_trim', 'editing_room_set_cuts', 'export_editing_room',
+    'prepare_editing_room', 'scene_builder_3d_create_project', 'scene_builder_3d_generate_angles',
+    'scene_builder_3d_generate_video', 'scene_builder_3d_import_asset', 'scene_builder_3d_run_python',
+    'gpu_generate', 'gpu_job_start', 'gpu_job_cancel', 'gpu_rent', 'gpu_rental_exec', 'gpu_rental_generate',
+    'gpu_rental_prepare', 'gpu_rental_stop', 'gpu_lora_import', 'sandbox_exec', 'media_upload', 'media_confirm',
+    'media_import_url', 'media_upload_widget', 'register_result', 'create_project', 'update_project', 'delete_project',
+    'archive_project', 'unarchive_project', 'create_folder', 'delete_folder', 'move_folder', 'rename_folder',
+    'attach_project_asset', 'copy_project_asset', 'move_project_asset', 'remove_project_asset', 'share_project',
+    'update_project_sharing', 'publish_project', 'unpublish_project', 'update_project_publication',
+    'save_project_publication_preview', 'confirm_project_publication_review', 'cancel_project_publication_review',
+    'publish_playable_game', 'create_website', 'deploy_website', 'publish_website', 'rename_website', 'website_db',
+    'website_secrets', 'website_repo_access', 'elements_create', 'elements_update', 'elements_delete', 'elements_assign',
+    'elements_organize', 'tiktok_connect', 'tiktok_reconnect', 'tiktok_prepare_publish', 'meta_ads_connect', 'meta_ads_write',
+    'select_workspace', 'update_preferences', 'workspace_member_pause', 'request_group_limit_increase',
+    'cancel_trial_auto_renewal', 'renew_trial_auto_renewal', 'enroll_hustle_account', 'disable_hustle_account',
+    'join_hustle_contest', 'participate_in_contest', 'start_social_account_verification', 'download_sound_effect',
+))
+
 FULL_TOOLS_RULES = """
 
 PLAN MODE. If you are in plan mode you cannot run or write anything: give the plan, and tell the user to switch the
@@ -64,6 +93,9 @@ mention terminal keys such as Shift+Tab.
 TOOLS. You run as Claude Code with its full tool set and nobody is asked for permission: commands, reading and writing
 files, web search, MCP servers (Unity, Prism, ...), skills and subagents all run at once. Use them when they help the
 user's request. Rules that always hold:
+- Higgsfield (the user's image/video generator) is open for READING only: you may list its projects and generations
+  and look at results. Its generating, uploading, publishing and deleting tools are blocked. To make a prop from a
+  Higgsfield image, tell the user to use "New object > Pick from Higgsfield".
 - Never spend credits yourself. Tripo's generating tools are blocked; do not call Tripo's or Hunyuan's API by any other
   route (curl, scripts, another MCP) and do not read or print API keys or tokens (e.g. the app's hunyuan.json). Paid work
   goes only through the app's actions, which show the user a confirmation card.

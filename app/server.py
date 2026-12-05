@@ -16,6 +16,7 @@ import sys
 import threading
 import time
 import urllib.parse
+import urllib.request
 import uuid
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -43,6 +44,7 @@ sys.path.insert(1, ROOT)
 import tripo_agent  # noqa: E402
 import chat  # noqa: E402
 import hunyuan3d  # noqa: E402
+import higgsfield_mcp  # noqa: E402
 from run_prop import MATERIAL_PARAMS, material_values  # noqa: E402
 
 APP_DIR = os.path.join(os.environ.get('LOCALAPPDATA', os.path.expanduser('~')), 'PropPipeline', 'app')
@@ -168,13 +170,21 @@ def new_job(d):
          'settings': {'faceLimit': face_limit, 'highFaces': high_faces, 'sizeLog2': size_log2},
          'out_dir': out, 'log': [], 'tripo': {}, 'provider': provider if mode == 'tripo' else None}
     if mode == 'tripo':
-        m = re.match(r'data:image/(png|jpeg|webp);base64,(.+)', str(d.get('image', '')), re.S)
-        if not m:
-            raise ValueError('The image must be PNG, JPG or WebP.')
-        data = base64.b64decode(m.group(2))
-        if len(data) > 20 * 1024 * 1024:
-            raise ValueError('The image is over the 20 MB limit.')
-        ext = {'png': '.png', 'jpeg': '.jpg', 'webp': '.webp'}[m.group(1)]
+        if d.get('higgsfield_id'):
+            src = HF['urls'].get(str(d['higgsfield_id']))
+            if not src:
+                raise ValueError('Pick the Higgsfield image again.')
+            data = hf_fetch(src['url'])
+            ext = '.' + src['url'].lower().rsplit('.', 1)[-1].replace('jpeg', 'jpg')
+            j['higgsfield'] = {'id': src['id']}
+        else:
+            m = re.match(r'data:image/(png|jpeg|webp);base64,(.+)', str(d.get('image', '')), re.S)
+            if not m:
+                raise ValueError('The image must be PNG, JPG or WebP.')
+            data = base64.b64decode(m.group(2))
+            if len(data) > 20 * 1024 * 1024:
+                raise ValueError('The image is over the 20 MB limit.')
+            ext = {'png': '.png', 'jpeg': '.jpg', 'webp': '.webp'}[m.group(1)]
         img = os.path.join(out, 'input', name + ext)
         with open(img, 'wb') as f:
             f.write(data)
@@ -802,6 +812,161 @@ def master_clear():
     master_save()
 
 
+
+# ------------------------------------------------------------------ Higgsfield (read-only browsing, app/higgsfield_mcp.py)
+HF = {'workspace': None, 'projects': None, 't': 0, 'pages': {}, 'urls': {}}
+HF_CACHE = os.path.join(APP_DIR, 'hf_cache')
+HF_INDEX = os.path.join(HF_CACHE, 'index.json')
+HF_LOCK = threading.Lock()                 # guards the HF dict
+HF_BUSY = {}                               # key -> Event of a read in flight (others wait for it instead of reading twice)
+HF_SLOTS = threading.Semaphore(3)          # Claude Code processes reading Higgsfield at once
+HF_TTL = {'projects': 1800, 'page': 900}   # seconds; "Refresh" in the picker ignores them
+
+
+def hf_api():
+    if not higgsfield_mcp.connected():
+        raise ValueError('Connect Higgsfield first.')
+    return higgsfield_mcp
+
+
+def hf_load():
+    try:
+        with open(HF_INDEX, encoding='utf-8') as f:
+            d = json.load(f)
+        HF.update(workspace=d.get('workspace'), projects=d.get('projects'), t=d.get('t') or 0,
+                  pages={tuple(k.split('|')): v for k, v in (d.get('pages') or {}).items()})
+        for page in HF['pages'].values():
+            for im in page.get('images') or []:
+                HF['urls'][im['id']] = im
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+
+
+def hf_save():
+    try:
+        os.makedirs(HF_CACHE, exist_ok=True)
+        with HF_LOCK:
+            d = {'workspace': HF['workspace'], 'projects': HF['projects'], 't': HF['t'],
+                 'pages': {'|'.join(k): v for k, v in list(HF['pages'].items())[-400:]}}
+        tmp = HF_INDEX + '.tmp'
+        with open(tmp, 'w', encoding='utf-8') as f:
+            json.dump(d, f)
+        os.replace(tmp, HF_INDEX)
+    except OSError:
+        pass
+
+
+def hf_once(key, fresh, read):
+    """Return the cached value of key, or read it (one reader per key; at most three readers at a time)."""
+    while True:
+        with HF_LOCK:
+            val = fresh()
+            if val is not None:
+                return val
+            ev = HF_BUSY.get(key)
+            if ev is None:
+                ev = HF_BUSY[key] = threading.Event()
+                mine = True
+            else:
+                mine = False
+        if not mine:
+            ev.wait(240)
+            continue
+        try:
+            with HF_SLOTS:
+                read()
+        finally:
+            with HF_LOCK:
+                HF_BUSY.pop(key, None)
+            ev.set()
+        hf_save()
+        with HF_LOCK:
+            val = fresh()
+        if val is None:
+            raise RuntimeError('Higgsfield could not be read.')
+        return val
+
+
+def hf_projects(force=False):
+    state = {'force': force}
+
+    def fresh():
+        if HF['projects'] is not None and not state['force'] and time.time() - HF['t'] < HF_TTL['projects']:
+            return {'projects': HF['projects']}
+
+    def read():
+        r = hf_api().projects()
+        state['force'] = False
+        with HF_LOCK:
+            HF.update(workspace=r['workspace_id'], projects=r['projects'], t=time.time())
+
+    return hf_once(('projects',), fresh, read)
+
+
+def hf_images(project_id, cursor=None, force=False, folder_id=None, prefetch=True):
+    if not re.fullmatch(r'[0-9a-f-]{36}', str(project_id)):
+        raise ValueError('Unknown project.')
+    if folder_id and not re.fullmatch(r'[0-9a-fA-F-]{36}', str(folder_id)):
+        raise ValueError('Unknown folder.')
+    if not HF['workspace']:
+        hf_projects()
+    key = (project_id, folder_id or '', cursor or '')
+    state = {'force': force}
+
+    def fresh():
+        page = HF['pages'].get(key)
+        if page is not None and not state['force'] and time.time() - page.get('t', 0) < HF_TTL['page']:
+            return page
+
+    def read():
+        page = hf_api().images(HF['workspace'], project_id, cursor, folder_id or None)
+        page['t'] = time.time()
+        state['force'] = False
+        with HF_LOCK:
+            HF['pages'][key] = page
+            for im in page['images']:
+                HF['urls'][im['id']] = im
+
+    page = hf_once(key, fresh, read)
+    if prefetch and not cursor:                 # read the subfolders in the background: opening one is then instant
+        for f in (page.get('folders') or [])[:12]:
+            threading.Thread(target=hf_quiet, args=(project_id, f['id']), daemon=True).start()
+    return {'images': [{'id': im['id'], 'liked': im['liked']} for im in page['images']], 'cursor': page['cursor'],
+            'folders': page.get('folders') or []}
+
+
+def hf_quiet(project_id, folder_id):
+    try:
+        hf_images(project_id, None, False, folder_id, prefetch=False)
+    except Exception:  # noqa: BLE001  a failed prefetch only means the folder loads when it is opened
+        pass
+
+
+def hf_fetch(url, limit=25 * 1024 * 1024):
+    if not higgsfield_mcp.ok_url(url):
+        raise ValueError('Not a Higgsfield image address.')
+    req = urllib.request.Request(url, headers={'User-Agent': 'MenaProp'})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        data = r.read(limit + 1)
+    if len(data) > limit:
+        raise ValueError('The image is too large.')
+    return data
+
+
+def hf_thumb(image_id):
+    i = HF['urls'].get(image_id)
+    if not i:
+        return None, None
+    ext = i['thumb'].lower().rsplit('.', 1)[-1]
+    path = os.path.join(HF_CACHE, re.sub(r'[^0-9a-zA-Z-]', '', image_id) + '.' + ext)
+    if not os.path.isfile(path):
+        os.makedirs(HF_CACHE, exist_ok=True)
+        with open(path, 'wb') as f:
+            f.write(hf_fetch(i['thumb']))
+    with open(path, 'rb') as f:
+        return f.read(), {'png': 'image/png', 'webp': 'image/webp'}.get(ext, 'image/jpeg')
+
+
 # ------------------------------------------------------------------ http
 def public(j):
     d = {k: v for k, v in j.items() if k not in ('log', 'chat', 'paid_request', 'prism_request')}
@@ -869,6 +1034,18 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(404, {'error': 'file'})
             with open(p, 'rb') as f:
                 return self._send(200, f.read(), 'text/javascript; charset=utf-8', {'Cache-Control': 'max-age=86400'})
+        if u.path == '/hf/callback':
+            try:
+                if (q.get('error') or [''])[0]:
+                    raise higgsfield_mcp.HfError('Higgsfield: %s' % (q.get('error_description') or q.get('error'))[0][:200])
+                higgsfield_mcp.finish((q.get('state') or [''])[0], (q.get('code') or [''])[0])
+                msg = 'Higgsfield is connected. You can close this tab and go back to MenaProp.'
+            except Exception as e:  # noqa: BLE001
+                msg = 'Higgsfield was not connected: %s' % str(e)[:300]
+            page = ('<!doctype html><meta charset="utf-8"><title>MenaProp</title><body style="font:16px Segoe UI,sans-serif;'
+                    'margin:80px auto;max-width:520px;text-align:center"><h2>MenaProp</h2><p>%s</p>'
+                    % msg.replace('&', '&amp;').replace('<', '&lt;'))
+            return self._send(200, page, 'text/html; charset=utf-8')
         if not self._token_ok(q):
             return self._send(403, {'error': 'token'})
         if u.path == '/api/ping':
@@ -892,7 +1069,17 @@ class Handler(BaseHTTPRequestHandler):
                                                'thinking': MASTER['thinking'], 'trace': MASTER['trace'],
                                                'chat_model': MASTER['chat_model'], 'chat_effort': MASTER['chat_effort'],
                                                'chat_mode': MASTER['chat_mode']},
-                                    'claude': dict(chat.INFO, models=chat.MODELS, efforts=chat.EFFORTS)})
+                                    'claude': dict(chat.INFO, models=chat.MODELS, efforts=chat.EFFORTS),
+                                    'higgsfield_direct': higgsfield_mcp.connected()})
+        m = re.fullmatch(r'/hf/([0-9a-fA-F-]{8,64})', u.path)
+        if m:
+            try:
+                data, ctype = hf_thumb(m.group(1))
+            except Exception:  # noqa: BLE001
+                data = None
+            if not data:
+                return self._send(404, {'error': 'image'})
+            return self._send(200, data, ctype, {'Cache-Control': 'max-age=86400'})
         m = re.fullmatch(r'/files/([0-9a-f]{10})/(.+)', u.path)
         if m:
             j = job(m.group(1))
@@ -952,6 +1139,21 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == '/api/master/chatstop':
                 chat_stop('master')
                 return self._send(200, {'ok': True})
+            if u.path == '/api/higgsfield/connect':
+                webbrowser.open(higgsfield_mcp.connect_url(self.server.server_address[1]))
+                return self._send(200, {'ok': True})
+            if u.path == '/api/higgsfield/disconnect':
+                higgsfield_mcp.disconnect()
+                with HF_LOCK:                      # nothing of the account stays readable after disconnecting
+                    HF.update(workspace=None, projects=None, t=0, pages={}, urls={})
+                hf_save()
+                shutil.rmtree(HF_CACHE, ignore_errors=True)
+                return self._send(200, {'ok': True})
+            if u.path == '/api/higgsfield/projects':
+                return self._send(200, hf_projects(force=bool(d.get('force'))))
+            if u.path == '/api/higgsfield/images':
+                return self._send(200, hf_images(d.get('project_id'), d.get('cursor') or None, force=bool(d.get('force')),
+                                                   folder_id=d.get('folder_id') or None))
             if u.path == '/api/prism-projects':
                 return self._send(200, prism_projects(force=bool(d.get('force'))))
             m = re.fullmatch(r'/api/jobs/([0-9a-f]{10})/(cancel|resume|rerun|open|delete|chat|confirm|prism|material|chatset|chatstop)', u.path)
@@ -1097,6 +1299,7 @@ def start():
     os.makedirs(APP_DIR, exist_ok=True)
     load_jobs()
     master_load()
+    hf_load()
     save_jobs()
     srv = None
     for port in PORTS:
