@@ -1,0 +1,854 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MenaProp</title>
+<script type="importmap">{"imports": {"three": "/vendor/three.module.js", "three/addons/": "/vendor/addons/"}}</script>
+<style>
+:root{
+  --bg:#f4f3f0;--panel:#ffffff;--ink:#1d1c1a;--muted:#6d6a64;--line:#e3e0da;--soft:#f0eee9;--hover:#ebe9e4;
+  --acc:#3f5f8a;--acc-ink:#ffffff;--tint:#e8eef6;--ok:#2f7a4f;--ok-bg:#e5f2ea;--warn:#9a6a12;--warn-bg:#f7eedb;
+  --bad:#a63d32;--bad-bg:#f7e4e1;--run:#3f5f8a;--run-bg:#e8eef6;--stage:#1a1a1a;
+}
+@media (prefers-color-scheme: dark){:root{
+  --bg:#151514;--panel:#1e1e1c;--ink:#ecebe8;--muted:#9c9890;--line:#2f2e2b;--soft:#262523;--hover:#2b2a27;
+  --acc:#7fa3d6;--acc-ink:#10151c;--tint:#1f2a38;--ok:#7cc79a;--ok-bg:#1d2e24;--warn:#e0b25c;--warn-bg:#33291a;
+  --bad:#ec8a7f;--bad-bg:#3a201d;--run:#8fb2e3;--run-bg:#1f2a38;--stage:#121212;
+}}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:14px/1.5 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;overflow:hidden}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+.app{display:grid;grid-template-columns:250px minmax(0,1fr) minmax(340px,34%);height:100vh}
+@media (max-width:1180px){.app{grid-template-columns:230px minmax(0,1fr)}}
+
+/* ---------- object list */
+.side{display:flex;flex-direction:column;min-height:0;border-right:1px solid var(--line);background:var(--bg)}
+.brand{display:flex;align-items:baseline;gap:8px;padding:16px 16px 10px}
+.brand b{font-size:16px;font-weight:650;letter-spacing:-.01em}.brand span{color:var(--muted);font-size:12px}
+.newbtn{margin:0 12px 10px;padding:9px 12px;border:1px solid var(--line);border-radius:9px;background:var(--panel);text-align:left;font-weight:600}
+.newbtn:hover,.newbtn.on{border-color:var(--acc);color:var(--acc)}
+.list{flex:1;overflow:auto;padding:0 8px 8px}
+.item{display:flex;align-items:center;gap:10px;width:100%;padding:7px 8px;border:0;border-radius:9px;background:none;text-align:left}
+.item:hover{background:var(--hover)} .item.on{background:var(--tint)}
+.item img,.item .ph{width:36px;height:36px;border-radius:7px;object-fit:cover;background:var(--soft);flex:none}
+.item .t{min-width:0;flex:1}
+.item .n{font-weight:600;font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.item .s{font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dot{width:8px;height:8px;border-radius:50%;flex:none;background:var(--muted)}
+.dot.run{background:var(--run);animation:pulse 1.4s ease-in-out infinite}.dot.done{background:var(--ok)}.dot.failed{background:var(--bad)}.dot.queued,.dot.canceled{background:var(--line)}
+.dot.ask{background:var(--warn)}
+.tools{display:flex;flex-wrap:wrap;gap:5px;padding:10px 12px;border-top:1px solid var(--line)}
+.chip{display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border-radius:99px;background:var(--soft);font-size:11.5px;color:var(--muted)}
+.chip i{width:6px;height:6px;border-radius:50%;background:var(--muted)}
+.chip.ok i{background:var(--ok)} .chip.bad i{background:var(--bad)} .chip.warn i{background:var(--warn)}
+@keyframes pulse{50%{opacity:.35}}
+
+/* ---------- conversation */
+.chat{display:flex;flex-direction:column;min-width:0;min-height:0;background:var(--panel)}
+.chead{display:flex;align-items:center;gap:12px;padding:12px 20px;border-bottom:1px solid var(--line);min-height:62px}
+.chead img{width:38px;height:38px;border-radius:8px;object-fit:cover;background:var(--soft)}
+.chead .n{font-weight:650;font-size:15.5px}.chead .s{font-size:12.5px;color:var(--muted)}
+.chead .sp{flex:1}
+.hbtn{padding:6px 11px;border:1px solid var(--line);border-radius:8px;background:var(--panel);font-size:12.5px}
+.hbtn:hover{border-color:var(--acc)}
+.only-narrow{display:none} @media (max-width:1180px){.only-narrow{display:inline-block}}
+.menu{position:relative}
+.menu .pop{position:absolute;right:0;top:calc(100% + 4px);z-index:10;min-width:230px;padding:5px;background:var(--panel);border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 28px rgba(0,0,0,.14);display:none}
+.menu.on .pop{display:block}
+.pop button{display:block;width:100%;padding:7px 10px;border:0;border-radius:7px;background:none;text-align:left;font-size:13px}
+.pop button:hover{background:var(--hover)} .pop button:disabled{opacity:.4;cursor:default;background:none}
+.pop button.danger{color:var(--bad)}
+.thread{flex:1;overflow:auto;padding:22px 0 10px}
+.col{max-width:760px;margin:0 auto;padding:0 22px;display:flex;flex-direction:column;gap:14px}
+.m{display:flex;flex-direction:column;gap:4px;max-width:88%}
+.m.user{align-self:flex-end;align-items:flex-end}
+.m .who{font-size:11.5px;color:var(--muted);font-weight:600;padding:0 2px}
+.bub{padding:9px 13px;border-radius:14px;white-space:pre-wrap;word-break:break-word;line-height:1.5}
+.m.user .bub{background:var(--tint);border-bottom-right-radius:4px}
+.m.assistant{max-width:100%}
+.m.assistant .bub{background:none;padding:0 2px}
+.res{align-self:flex-start;display:flex;align-items:center;gap:12px;padding:8px 14px 8px 8px;border:1px solid var(--line);border-radius:12px;background:var(--panel);text-align:left}
+.res:hover{border-color:var(--acc)}
+.res img{width:52px;height:52px;border-radius:8px;object-fit:cover;background:#2a2a2a}
+.res b{display:block;font-weight:600}.res small{color:var(--muted);font-size:12px}
+.note + .note{margin-top:-9px}
+.sw{display:inline-block;width:10px;height:10px;border-radius:3px;border:1px solid var(--line);vertical-align:-1px}
+.card .det{margin-top:6px;color:var(--muted);font-size:12.5px}
+.m.user .concept{max-width:260px;max-height:260px;border-radius:12px;display:block;cursor:zoom-in;background:var(--soft)}
+.note{align-self:center;max-width:92%;color:var(--muted);font-size:12.5px;text-align:center;padding:0 10px}
+.card{align-self:stretch;max-width:none;border:1px solid var(--line);border-radius:14px;padding:14px;background:var(--panel)}
+.card .h{display:flex;align-items:center;gap:8px;font-weight:650;margin-bottom:8px}
+.card .h small{font-weight:400;color:var(--muted)}
+.card.confirm{background:var(--warn-bg);border-color:color-mix(in srgb,var(--warn) 35%,transparent)}
+.card.confirm .h{color:var(--warn)}
+.card.fail{background:var(--bad-bg);border-color:color-mix(in srgb,var(--bad) 30%,transparent);color:var(--bad)}
+.card.fail .msgtxt{color:var(--ink);font-size:13px;white-space:pre-wrap;word-break:break-word}
+.btns{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.btn{padding:6px 13px;border-radius:8px;border:1px solid var(--line);background:var(--panel);font-size:13px}
+.btn:hover{border-color:var(--acc)} .btn.pri{background:var(--acc);border-color:var(--acc);color:var(--acc-ink);font-weight:600}
+.btn:disabled{opacity:.5;cursor:default}
+.shots{display:grid;grid-template-columns:2fr 1fr;gap:8px}
+.shots img{width:100%;display:block;border-radius:9px;background:#2a2a2a;object-fit:contain;cursor:zoom-in}
+.shots .big{grid-row:span 2;aspect-ratio:1/1}.shots .sm{aspect-ratio:1/1;height:100%}
+.shots .wide{grid-column:span 2;aspect-ratio:3/1}
+.stats{display:flex;flex-wrap:wrap;gap:4px 14px;margin-top:9px;font-size:12.5px;color:var(--muted)}
+.stats b{color:var(--ink);font-weight:600}
+.old{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:12.5px;align-self:stretch;padding:2px 4px}
+.old:before{content:"";width:6px;height:6px;border-radius:50%;background:var(--ok);flex:none}
+.prog .bar{display:flex;gap:4px;margin:4px 0 6px}
+.prog .bar span{flex:1;height:4px;border-radius:3px;background:var(--line)}
+.prog .bar span.done{background:var(--ok)} .prog .bar span.now{background:var(--run);animation:pulse 1.4s ease-in-out infinite}
+.prog .lbl{display:flex;gap:4px;font-size:11px;color:var(--muted)} .prog .lbl span{flex:1}
+.prog .step{font-size:13px;margin-top:6px}
+.typing{align-self:flex-start;color:var(--muted);font-size:13px;padding:2px 4px;animation:pulse 1.4s ease-in-out infinite}
+.composer{padding:10px 22px 16px}
+.composer .col{gap:8px}
+.sugs{display:flex;flex-wrap:wrap;gap:6px}
+.sugs button{padding:5px 11px;border:1px solid var(--line);border-radius:99px;background:var(--panel);font-size:12.5px;color:var(--muted)}
+.sugs button:hover{border-color:var(--acc);color:var(--ink)}
+.inp{display:flex;align-items:flex-end;gap:8px;padding:8px 8px 8px 14px;border:1px solid var(--line);border-radius:14px;background:var(--panel);box-shadow:0 2px 10px rgba(0,0,0,.04)}
+.inp:focus-within{border-color:var(--acc)}
+.inp textarea{flex:1;border:0;outline:0;resize:none;background:none;min-height:24px;max-height:180px;padding:4px 0;line-height:1.5}
+.inp button{width:36px;height:36px;border:0;border-radius:10px;background:var(--acc);color:var(--acc-ink);font-size:17px;font-weight:700;flex:none}
+.inp button:disabled{opacity:.35;cursor:default}
+.hint{font-size:11.5px;color:var(--muted);text-align:center}
+
+/* ---------- new object (an empty conversation that starts with the concept image) */
+.newv{flex:1;overflow:auto;display:flex;align-items:flex-start;justify-content:center;padding:40px 22px}
+.newv .box{width:100%;max-width:560px}
+.newv h2{margin:0 0 4px;font-size:22px;font-weight:650;letter-spacing:-.01em}
+.newv .sub{color:var(--muted);margin:0 0 18px}
+.drop{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;min-height:220px;border:1.5px dashed var(--line);
+  border-radius:14px;cursor:pointer;text-align:center;padding:12px;background:var(--soft)}
+.drop.over{border-color:var(--acc);background:var(--tint)}
+.drop img{max-width:100%;max-height:260px;border-radius:9px;display:block}
+.drop .big{font-weight:600}.drop .hint2{color:var(--muted);font-size:12.5px}
+.drop input{display:none}
+.f{display:flex;flex-direction:column;gap:4px;margin-top:12px;font-size:12.5px;color:var(--muted)}
+.f input,.f select{padding:9px 11px;border:1px solid var(--line);border-radius:9px;background:var(--panel);color:var(--ink);font-size:14px}
+.f input:focus,.f select:focus{outline:2px solid color-mix(in srgb,var(--acc) 45%,transparent);border-color:var(--acc)}
+.row3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px}
+details.set{margin-top:14px} details.set summary{cursor:pointer;color:var(--muted);font-size:13px}
+.link{border:0;background:none;padding:0;color:var(--acc);font-size:13px}
+.go{margin-top:16px;width:100%;padding:11px;border:0;border-radius:10px;background:var(--acc);color:var(--acc-ink);font-weight:650}
+.go:disabled{opacity:.45;cursor:default}
+.cost{color:var(--muted);font-size:12.5px;margin:8px 0 0;text-align:center}
+.err{color:var(--bad);font-size:13px;margin:8px 0 0;min-height:1em;text-align:center}
+
+/* ---------- 3D panel */
+.view{display:flex;flex-direction:column;min-height:0;border-left:1px solid var(--line);background:var(--bg)}
+@media (max-width:1180px){.view{display:none}.view.open{display:flex;position:fixed;inset:0;z-index:40;border:0}}
+.view.full{position:fixed;inset:0;z-index:40;border:0}
+.vtabs{display:flex;align-items:center;gap:2px;padding:8px 10px;border-bottom:1px solid var(--line);min-height:62px}
+.vtabs button{padding:6px 11px;border:0;border-radius:8px;background:none;color:var(--muted);font-weight:600;font-size:13px}
+.vtabs button:hover{background:var(--hover);color:var(--ink)}
+.vtabs button.on{background:var(--panel);color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,.08)}
+.vtabs .dirty:after{content:"";display:inline-block;width:6px;height:6px;margin-left:5px;border-radius:50%;background:var(--warn);vertical-align:middle}
+.vtabs .sp{flex:1}
+.vpane{flex:1;min-height:0;display:flex;flex-direction:column}
+.vpane.scroll{overflow:auto;padding:14px}
+.stage{position:relative;flex:1;min-height:260px;background:var(--stage);overflow:hidden}
+.stage.light{background:#d9d7d2}
+.stage canvas{display:block;width:100%;height:100%;outline:none}
+.vbar{position:absolute;top:0;left:0;right:0;display:flex;align-items:center;gap:6px;padding:10px;background:linear-gradient(rgba(0,0,0,.45),transparent);color:#eee;font-size:12.5px;z-index:2}
+.vbar button,.vbar select{height:28px;padding:0 10px;border:1px solid rgba(255,255,255,.22);border-radius:7px;background:rgba(20,20,20,.55);color:#eee;font-size:12px}
+.vbar select option{background:#222;color:#eee}
+.vbar button.on{background:#e8eef6;color:#10151c;border-color:#e8eef6}
+.vbar .sp{flex:1}
+.vmsg{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#aaa;text-align:center;padding:30px;pointer-events:none}
+.stage.light .vmsg{color:#555}
+.vhint{position:absolute;bottom:8px;left:0;right:0;text-align:center;color:rgba(255,255,255,.45);font-size:11.5px;pointer-events:none}
+.stage.light .vhint{color:rgba(0,0,0,.45)}
+.vstats{padding:9px 14px;border-top:1px solid var(--line);font-size:12.5px;color:var(--muted);display:flex;flex-wrap:wrap;gap:3px 14px}
+.vstats b{color:var(--ink);font-weight:600}
+.view.full .vstats{display:none}
+.gal{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.gal figure{margin:0;border-radius:10px;overflow:hidden;background:var(--soft);cursor:zoom-in}
+.gal figure.wide{grid-column:span 2}
+.gal img{width:100%;aspect-ratio:1/1;object-fit:contain;display:block;background:#2a2a2a}
+.gal figure.wide img{aspect-ratio:3/1}
+.gal figcaption{font-size:12px;color:var(--muted);padding:6px 9px}
+.mgroup{margin:0 0 16px}
+.mgroup h4{margin:0 0 8px;font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);font-weight:650}
+.mrow{display:grid;grid-template-columns:1fr 132px 40px;align-items:center;gap:8px;padding:4px 0}
+.mrow .lbl{font-size:13px;line-height:1.25}
+.mrow .lbl small{display:block;color:var(--muted);font-size:11.5px}
+.mrow .lbl.changed:before{content:"";display:inline-block;width:6px;height:6px;margin-right:6px;border-radius:50%;background:var(--acc);vertical-align:middle}
+.mrow input[type=range]{width:100%;accent-color:var(--acc)}
+.mrow input[type=color]{width:100%;height:26px;padding:0 2px;border:1px solid var(--line);border-radius:6px;background:var(--panel)}
+.mrow .val{font:12px Consolas,ui-monospace,monospace;color:var(--muted);text-align:right}
+.mbar{position:sticky;bottom:-14px;margin:6px -14px -14px;padding:10px 14px;background:var(--bg);border-top:1px solid var(--line);display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.mbar .txt{flex:1;font-size:12.5px;color:var(--muted);min-width:140px}
+.mnote{font-size:12.5px;color:var(--muted);margin:0 0 12px}
+.warnbox{margin:0 0 10px;padding:8px 10px;border-radius:8px;background:var(--warn-bg);color:var(--warn);font-size:12.5px}
+.logpre{margin:10px 0 0;padding:10px;background:var(--soft);border-radius:8px;font:11.5px/1.5 Consolas,ui-monospace,monospace;white-space:pre-wrap;word-break:break-word}
+.lb{position:fixed;inset:0;background:rgba(0,0,0,.84);display:none;align-items:center;justify-content:center;z-index:60;cursor:zoom-out;padding:20px}
+.lb.on{display:flex} .lb img{max-width:100%;max-height:100%;border-radius:6px}
+.empty{color:var(--muted);text-align:center;padding:60px 20px}
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="side">
+    <div class="brand"><b>MenaProp</b><span id="ver"></span></div>
+    <button class="newbtn" id="newBtn">+ Yeni obje</button>
+    <div class="list" id="list"></div>
+    <div class="tools" id="chips"></div>
+  </aside>
+
+  <section class="chat">
+    <header class="chead" id="chead" hidden></header>
+    <div class="thread" id="thread" hidden><div class="col" id="msgs"></div><div class="col" id="tail" style="margin-top:14px"></div><div class="col" id="prismBox" style="margin-top:14px"></div></div>
+    <div class="composer" id="composer" hidden>
+      <div class="col">
+        <div class="sugs" id="sugs"></div>
+        <form class="inp" id="form"><textarea id="ta" rows="1" placeholder="Mesaj yaz"></textarea><button id="send" title="Gönder (Enter)">↑</button></form>
+      </div>
+    </div>
+
+    <div class="newv" id="newv" hidden>
+      <div class="box">
+        <h2>Yeni obje</h2>
+       <div id="paneTripo">
+          <label class="drop" id="drop">
+            <input type="file" id="file" accept="image/png,image/jpeg,image/webp">
+            <span class="big" id="dropBig">Konsept görselini bırak ya da tıkla</span>
+            <span class="hint2" id="dropHint">Objenin tamamı görünsün · PNG / JPG / WebP · en fazla 20 MB</span>
+          </label>
+        </div>
+        <div id="paneFiles" hidden>
+          <label class="f">High-poly dosyası, texture'lı (.glb / .fbx, tam yol)<input id="fHighFile" placeholder="C:\...\high.glb" autocomplete="off"></label>
+          <label class="f">Low-poly dosyası (isteğe bağlı; boşsa high'dan çıkarılır)<input id="fLowFile" placeholder="boş bırak" autocomplete="off"></label>
+        </div>
+        <label class="f">Obje adı (harf, rakam, _)<input id="fName" placeholder="lantern1" autocomplete="off"></label>
+        <details class="set"><summary>Ayarlar</summary>
+          <div class="row3">
+            <label class="f">Low yüz sınırı<input id="fFaces" type="number" min="500" max="5000" step="100" value="5000"></label>
+            <label class="f">High-poly detayı<select id="fHigh"><option value="500000">500k</option><option value="1000000" selected>1M</option><option value="2000000">2M</option></select></label>
+            <label class="f">Texture<select id="fSize"><option value="10" selected>1024</option><option value="11">2048</option></select></label>
+          </div>
+          <p style="margin:12px 0 0"><button class="link" id="modeLink" type="button">Kendi model dosyalarımla başla (Tripo yok)</button></p>
+        </details>
+        <button class="go" id="start" disabled>Başlat</button>
+        <p class="err" id="err"></p>
+        <p class="cost" id="costNote"></p>
+      </div>
+    </div>
+  </section>
+
+  <aside class="view" id="view">
+    <nav class="vtabs" id="vtabs">
+      <button data-tab="3d">3D</button><button data-tab="img">Görseller</button><button data-tab="mat" id="tabMat">Materyal</button><button data-tab="log">Kayıt</button>
+      <span class="sp"></span><button id="vFull" title="Paneli büyüt">Büyüt</button>
+    </nav>
+    <div class="vpane" data-pane="3d">
+      <div class="stage" id="stage">
+        <div class="vbar">
+          <select id="vMode" title="Görünüm"><option value="pbr">Materyal</option><option value="basecolor">Base colour</option><option value="normal">Normal</option><option value="clay">Kil (şekil)</option></select>
+          <button id="vWire" title="Tel kafes">Tel kafes</button>
+          <span class="sp"></span>
+          <button id="vSpin" class="on" title="Otomatik döndür">Döndür</button>
+          <button id="vBg" title="Arka planı aç/koyu yap">Açık</button>
+          <button id="vReset" title="Kamerayı ortala">Ortala</button>
+        </div>
+        <div class="vmsg" id="vMsg">Bir obje seç</div>
+      </div>
+      <div class="vstats" id="vstats"></div>
+    </div>
+    <div class="vpane scroll" data-pane="img" hidden><div id="gallery"></div></div>
+    <div class="vpane scroll" data-pane="mat" hidden><div id="matpanel"></div></div>
+    <div class="vpane scroll" data-pane="log" hidden><div id="logpanel"></div></div>
+  </aside>
+</div>
+<div class="lb" id="lb"><img id="lbImg" alt=""></div>
+
+<script>
+const TOKEN = '__TOKEN__';
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const md = s => esc(s).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
+// files only change when a run finishes: version the URLs by that, so images don't reload on every log line
+const fileUrl = (j, rel) => `/files/${j.id}/${rel.split('/').map(encodeURIComponent).join('/')}?t=${TOKEN}&v=${j.finished || 0}`;
+async function api(path, body) {
+  const r = await fetch(path, {method: body ? 'POST' : 'GET', headers: {'X-Token': TOKEN, 'Content-Type': 'application/json'},
+                               body: body ? JSON.stringify(body) : undefined});
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.error || ('HTTP ' + r.status));
+  return d;
+}
+let JOBS = [], sel = localStorage.getItem('mp.sel') || null, keys = {}, drafts = {}, stick = true;
+const running = j => j.status === 'tripo' || j.status === 'pipeline';
+const current = () => JOBS.find(j => j.id === sel);
+function select(id) {
+  if (sel && sel !== 'new') drafts[sel] = $('ta').value;
+  sel = id; localStorage.setItem('mp.sel', id || '');
+  keys = {}; stick = true; $('prismBox').innerHTML = '';
+  $('ta').value = drafts[id] || ''; autosize();
+  render();
+  if (id && id !== 'new') setTimeout(() => $('ta').focus(), 30);
+}
+
+// ---------------- left: objects
+function statusText(j) {
+  if (j.chat_thinking) return 'Claude ' + j.chat_thinking + '…';
+  if ((j.chat || []).some(m => m.role === 'confirm' && m.state === 'pending')) return 'Onayını bekliyor';
+  return {queued: 'Sırada', tripo: j.step || 'Tripo', pipeline: j.step || 'Çalışıyor', done: 'Hazır · ' + ago(j.finished),
+          failed: 'Hata', canceled: 'İptal edildi'}[j.status] || j.status;
+}
+function dotClass(j) {
+  if ((j.chat || []).some(m => m.role === 'confirm' && m.state === 'pending')) return 'ask';
+  return running(j) || j.chat_thinking ? 'run' : j.status;
+}
+function ago(ms) {
+  if (!ms) return '';
+  const s = Math.round((Date.now() - ms) / 1000);
+  if (s < 60) return 'az önce'; if (s < 3600) return Math.round(s / 60) + ' dk önce';
+  if (s < 86400) return Math.round(s / 3600) + ' sa önce'; return new Date(ms).toLocaleDateString('tr-TR');
+}
+function renderList() {
+  $('newBtn').classList.toggle('on', sel === 'new');
+  const h = JOBS.map(j => {
+    const f = j.files || {};
+    return `<button class="item ${j.id === sel ? 'on' : ''}" data-sel="${j.id}">`
+      + (f.input ? `<img src="${fileUrl(j, f.input)}" alt="">` : f.preview ? `<img src="${fileUrl(j, f.preview)}" alt="">` : '<span class="ph"></span>')
+      + `<span class="t"><div class="n">${esc(j.name)}</div><div class="s">${esc(statusText(j))}</div></span><i class="dot ${dotClass(j)}"></i></button>`;
+  }).join('') || '<div class="empty" style="padding:20px 8px">Henüz obje yok</div>';
+  if (keys.list !== h) { $('list').innerHTML = h; keys.list = h; }
+}
+$('list').addEventListener('click', e => { const b = e.target.closest('[data-sel]'); if (b) select(b.dataset.sel); });
+$('newBtn').onclick = () => select('new');
+
+// ---------------- middle: the conversation of one object
+const STEPS = ['Tripo', 'Low + renk', 'Painter', 'Sonuç'];
+function stepIndex(j) {
+  if (j.status === 'tripo') return 0;
+  const s = j.step || '';
+  if (/Render/.test(s)) return 3;
+  if (/Painter/.test(s)) return 2;
+  return j.status === 'pipeline' ? 1 : -1;
+}
+function stats(j) {
+  const s = (j.summary || {}).steps || {}, al = s.align || {}, pa = s.painter || {}, a = al.after || {}, out = [];
+  if (al.faces != null) out.push(`Low <b>${al.faces}</b> yüz`);
+  if (al.high_tris != null) out.push(`High <b>${(al.high_tris / 1000).toFixed(0)}k</b> tri`);
+  if (a.low_to_high) out.push(`Low–high farkı <b>${Math.max(a.low_to_high.p95_pct, a.high_to_low.p95_pct).toFixed(2)}%</b>`);
+  if (pa.checks_passed != null) out.push(`Painter <b>${pa.checks_passed}</b> kontrol${(pa.checks_failed || []).length ? ', ' + pa.checks_failed.length + ' kaldı' : ' geçti'}`);
+  if ((j.settings || {}).sizeLog2) out.push(`Texture <b>${2 ** j.settings.sizeLog2}</b>`);
+  return out;
+}
+// The latest result is one quiet row with a thumbnail; the pictures themselves live in the right panel.
+function resultCard(j, m) {
+  const f = j.files || {}, src = f.preview || f.front;
+  return `<button class="res" data-act="gallery">${src ? `<img src="${fileUrl(j, src)}" alt="">` : ''}
+    <span><b>${esc(m.text.replace(/\.$/, ''))}</b><small>${ago(m.finished || j.finished)}</small></span></button>`;
+}
+function prismCard(m) {
+  const r = m.prism || {};
+  return `<div class="note">Prism'e gönderildi: <b>${esc(r.project)}</b> · ${esc(r.asset_path)} · ${esc(r.product)} <b>${esc(r.version)}</b></div>`;
+}
+// "Materyal değişiyor: oxide_amount=0.65, oxide_color=[...]" -> Turkish labels and a colour swatch
+function prettyNote(text) {
+  return md(text).replace(/(\w+)=(\[[\d.,\s]+\]|[\d.]+|true)/g, (all, k, v) => {
+    const label = MAT_LABELS[k]; if (!label) return k === 'reset' ? 'varsayılan' : all;
+    if (v[0] === '[') { try { return `${label} <i class="sw" style="background:${toHex(JSON.parse(v))}"></i>`; } catch (e) { return label; } }
+    return `${label} ${(+v).toFixed(2)}`;
+  });
+}
+function intro(j) {
+  const f = j.files || {}, s = j.settings || {};
+  const what = j.mode === 'files' ? 'Kendi modellerimle başla' : 'Bu görselden prop yap';
+  return `<div class="m user">${f.input ? `<img class="concept" src="${fileUrl(j, f.input)}" data-zoom alt="">` : ''}
+    <div class="bub">${what}: <b>${esc(j.name)}</b>${s.faceLimit ? ` · ${s.faceLimit} yüz · ${2 ** (s.sizeLog2 || 10)} px` : ''}</div></div>`;
+}
+function renderMsgs(j) {
+  const chat = j.chat || [];
+  const results = chat.filter(m => m.role === 'result');
+  const lastRes = results[results.length - 1];
+  const out = [intro(j)];
+  // jobs from before the chat-centred UI have no result message: show their result right after the start
+  if (!results.length && j.files && (j.files.preview || j.files.maps)) out.push(resultCard(j, {text: 'Hazır.', finished: j.finished}));
+  for (const m of chat) {
+    if (m.role === 'user') out.push(`<div class="m user"><div class="bub">${esc(m.text)}</div></div>`);
+    else if (m.role === 'assistant') out.push(`<div class="m assistant"><span class="who">Claude</span><div class="bub">${md(m.text)}</div></div>`);
+    else if (m.role === 'note') {
+      // notes that only repeat what a later row says add nothing
+      if (/^(Materyal güncellendi|Yeniden çalıştırma bitti|Tripo işi ve devamı bitti)/.test(m.text)) continue;
+      if (/^(Prism'e gönderiliyor|Onaylandı, Prism)/.test(m.text) && chat.slice(chat.indexOf(m) + 1).some(x => x.role === 'prism')) continue;
+      out.push(`<div class="note">${prettyNote(m.text)}</div>`);
+    }
+    else if (m.role === 'result') { if (m === lastRes) out.push(resultCard(j, m)); }   // older results add nothing
+    else if (m.role === 'prism') out.push(prismCard(m));
+    else if (m.role === 'confirm') {
+      const a = m.action || {}, p = a.params || {}, isPrism = a.type === 'publish_prism';
+      const det = isPrism ? [(p.project || '').split(/[\\/]/).slice(-3, -2)[0], p.asset_path, p.product].filter(Boolean).map(esc).join(' · ')
+                          : [p.texture_prompt ? '“' + esc(p.texture_prompt) + '”' : '', p.texture_quality === 'detailed' ? '4K texture' : '',
+                             p.highFaces ? (p.highFaces / 1000) + 'k yüz' : ''].filter(Boolean).join(' · ');
+      if (m.state !== 'pending') {     // answered: one line is enough
+        out.push(`<div class="note">${m.state === 'approved' ? 'Onaylandı' : 'Vazgeçildi'}: ${esc(m.text)}</div>`);
+        continue;
+      }
+      out.push(`<div class="card confirm"><div class="h">${isPrism ? 'Prism\'e gönderilsin mi?' : 'Tripo kredisi harcar'}</div><div>${esc(m.text)}</div>${det ? `<div class="det">${det}</div>` : ''}
+        <div class="btns"><button class="btn pri" data-confirm="${m.id}" data-accept="1" data-kind="${isPrism ? 'prism' : 'paid'}">Onayla</button><button class="btn" data-confirm="${m.id}">Vazgeç</button></div></div>`);
+    }
+  }
+  return out.join('');
+}
+function renderTail(j) {
+  const out = [];
+  if (running(j) && /^Prism/.test(j.step || '')) {
+    out.push(`<div class="card prog"><div class="h">Prism'e gönderiliyor</div><div class="bar"><span class="now"></span></div><div class="step">${esc(j.step)}</div></div>`);
+  } else if (running(j) || j.status === 'queued') {
+    const idx = stepIndex(j), first = j.mode === 'files' ? 1 : 0;
+    const bars = STEPS.map((n, i) => `<span class="${i < first || i < idx ? 'done' : i === idx ? 'now' : ''}"></span>`).join('');
+    out.push(`<div class="card prog"><div class="h">${j.status === 'queued' ? 'Sırada' : 'Çalışıyor'}</div><div class="bar">${bars}</div>
+      <div class="lbl">${STEPS.map(n => `<span>${n}</span>`).join('')}</div><div class="step">${esc(j.step || '')}</div>
+      <div class="btns"><button class="btn" data-act="cancel">İptal</button></div></div>`);
+  } else if (j.status === 'failed') {
+    out.push(`<div class="card fail"><div class="h">Bir adım başarısız oldu</div><div class="msgtxt">${esc(j.error || '')}</div>
+      <div class="btns"><button class="btn pri" data-act="resume">Kaldığı yerden devam et</button></div></div>`);
+  } else if (j.status === 'canceled') {
+    out.push(`<div class="note">İptal edildi. <button class="link" data-act="resume">Kaldığı yerden devam et</button></div>`);
+  }
+  if (j.chat_thinking) out.push(`<div class="typing">Claude ${esc(j.chat_thinking)}…</div>`);
+  return out.join('');
+}
+function renderHead(j) {
+  const f = j.files || {}, canRerun = !running(j) && j.status !== 'queued';
+  // only what applies right now: no greyed-out rows
+  const items = ['<button data-act="open">Klasörü aç</button>'];
+  if (canRerun && (Object.keys(j.tripo || {}).length || j.mode === 'files')) items.push('<button data-act="rerun">Kredisiz baştan çalıştır</button>');
+  if (j.status === 'failed' || j.status === 'canceled') items.push('<button data-act="resume">Kaldığı yerden devam et</button>');
+  if (running(j) || j.status === 'queued') items.push('<button data-act="cancel">İptal et</button>');
+  if (!running(j)) items.push('<button class="danger" data-act="delete">Listeden kaldır</button>');
+  return `${f.input ? `<img src="${fileUrl(j, f.input)}" alt="">` : ''}
+    <div><div class="n">${esc(j.name)}</div><div class="s">${esc(statusText(j))}</div></div>
+    <span class="sp"></span>
+    ${f.glb ? '<button class="hbtn only-narrow" data-act="view3d">3D</button>' : ''}
+    ${canRerun && f.maps ? '<button class="hbtn" data-act="prismform">Prism\'e gönder</button>' : ''}
+    <div class="menu" id="menu"><button class="hbtn" data-act="menu" title="Diğer">⋯</button><div class="pop">${items.join('')}</div></div>`;
+}
+function suggestions(j) {
+  if ((j.chat || []).some(m => m.role === 'user')) return [];
+  if (j.status !== 'done') return [];
+  return ['Nasıl görünüyor? Eksik var mı?', 'Oksidi biraz azalt', 'Metal daha parlak olsun', 'Daha az poligon: 3000 yüz'];
+}
+function renderChat() {
+  const j = current(), isNew = sel === 'new' || !j;
+  $('newv').hidden = !isNew; $('chead').hidden = $('thread').hidden = $('composer').hidden = isNew;
+  if (isNew) { if (sel !== 'new' && !JOBS.length) sel = 'new'; return; }
+  const th = $('thread');
+  const hk = renderHead(j);
+  if (keys.head !== hk) { $('chead').innerHTML = hk; keys.head = hk; }
+  const chat = j.chat || [];
+  const mk = j.id + '|' + chat.length + '|' + chat.map(m => m.state || '').join('') + '|' + j.finished + '|' + j.status + '|' + Math.floor(Date.now() / 60000);
+  if (keys.msgs !== mk) { $('msgs').innerHTML = renderMsgs(j); keys.msgs = mk; }
+  const tk = renderTail(j);
+  if (keys.tail !== tk) { $('tail').innerHTML = tk; keys.tail = tk; }
+  const sg = suggestions(j).map(s => `<button type="button" data-sug="${esc(s)}">${esc(s)}</button>`).join('');
+  if (keys.sugs !== sg) { $('sugs').innerHTML = sg; keys.sugs = sg; }
+  $('send').disabled = !!j.chat_busy;
+  $('ta').placeholder = j.chat_busy ? 'Claude yanıtlıyor…' : 'Mesaj yaz';
+  if (stick) th.scrollTop = th.scrollHeight;
+}
+$('thread').addEventListener('scroll', () => { const t = $('thread'); stick = t.scrollTop + t.clientHeight >= t.scrollHeight - 30; });
+$('thread').addEventListener('load', () => { if (stick) $('thread').scrollTop = $('thread').scrollHeight; }, true);
+
+function autosize() { const t = $('ta'); t.style.height = 'auto'; t.style.height = Math.min(t.scrollHeight, 180) + 'px'; }
+$('ta').addEventListener('input', autosize);
+$('ta').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('form').requestSubmit(); } });
+$('form').addEventListener('submit', async e => {
+  e.preventDefault();
+  const j = current(), text = $('ta').value.trim();
+  if (!j || !text || j.chat_busy) return;
+  $('send').disabled = true;
+  try { await api(`/api/jobs/${j.id}/chat`, {text}); $('ta').value = ''; drafts[j.id] = ''; autosize(); stick = true; refresh(); }
+  catch (err) { alert(err.message); $('send').disabled = false; }
+});
+$('sugs').addEventListener('click', e => { const b = e.target.closest('[data-sug]'); if (b) { $('ta').value = b.dataset.sug; autosize(); $('form').requestSubmit(); } });
+
+// buttons anywhere in the conversation / header
+document.querySelector('.chat').addEventListener('click', async e => {
+  const z = e.target.closest('[data-zoom]');
+  if (z) { $('lbImg').src = z.src; $('lb').classList.add('on'); return; }
+  const j = current(); if (!j) return;
+  const c = e.target.closest('button[data-confirm]');
+  if (c) {
+    const accept = !!c.dataset.accept;
+    if (accept && c.dataset.kind !== 'prism' && !confirm('Bu iş Tripo kredisi harcar. Onaylıyor musun?')) return;
+    c.disabled = true;
+    try { await api(`/api/jobs/${j.id}/confirm`, {msg_id: c.dataset.confirm, accept}); stick = true; refresh(); }
+    catch (err) { alert(err.message); c.disabled = false; }
+    return;
+  }
+  const b = e.target.closest('button[data-act]'); if (!b || b.disabled) return;
+  const act = b.dataset.act;
+  if (act === 'menu') { $('menu').classList.toggle('on'); return; }
+  $('menu') && $('menu').classList.remove('on');
+  if (act === 'gallery') { showTab('img'); $('view').classList.add('open'); return; }
+  if (act === 'prismform') { openPrism(j); return; }
+  if (act === 'prismclose') { $('prismBox').innerHTML = ''; return; }
+  if (act === 'prismsend') { sendPrism(j, b); return; }
+  if (act === 'prismreload') { loadPrismProjects(true); return; }
+  if (act === 'view3d') { showTab('3d'); $('view').classList.add('open'); $('vFull').textContent = 'Kapat (Esc)'; window.dispatchEvent(new Event('resize')); return; }
+  if (act === 'cancel' && !confirm('İş iptal edilsin mi? Başlamış Tripo işleri Tripo tarafında sürebilir.')) return;
+  if (act === 'resume' && !confirm('İş kaldığı yerden devam etsin mi? Biten Tripo işleri tekrar ücretlendirilmez; bitmemiş olanlar yeniden başlayabilir.')) return;
+  if (act === 'delete' && !confirm(`"${j.name}" listeden kaldırılsın mı? Dosyaları klasöründe kalır.`)) return;
+  b.disabled = true;
+  try { await api(`/api/jobs/${j.id}/${act}`, {}); if (act === 'delete') select(null); stick = true; refresh(); }
+  catch (err) { alert(err.message); b.disabled = false; }
+});
+// ---------------- Prism Pipeline: publish the finished prop as a product version
+async function loadPrismProjects(force) {
+  const sel = $('pProject'); if (!sel) return;
+  sel.innerHTML = '<option>Prism projeleri okunuyor…</option>'; sel.disabled = true;
+  try {
+    const d = await api('/api/prism-projects', {force: !!force});
+    const j = current(), want = (j && j.prism_defaults && j.prism_defaults.project) || d.selected;
+    if (!d.available) { sel.innerHTML = '<option value="">Prism bulunamadı</option>'; return; }
+    sel.innerHTML = d.projects.map(p => `<option value="${esc(p.config)}" ${p.config === want ? 'selected' : ''} ${p.reachable ? '' : 'disabled'}>${esc(p.name)}${p.reachable ? '' : ' (sürücü bağlı değil)'}${p.config === d.current ? ' · Prism\'de açık' : ''}</option>`).join('')
+      || '<option value="">Prism\'de proje yok</option>';
+    sel.disabled = false;
+  } catch (e) { sel.innerHTML = `<option value="">${esc(e.message)}</option>`; }
+}
+function openPrism(j) {
+  const d = j.prism_defaults || {}, last = j.prism;
+  $('prismBox').innerHTML = `<div class="card"><div class="h">Prism'e gönder</div>
+    <div class="stats" style="margin:0 0 4px">Ekibin Prism projesine yeni bir product versiyonu yazar: texture'ları gömülü Unity FBX + Unity map'leri. Unity, Prism araçlarıyla bunu içe alır.</div>
+    <label class="f">Prism projesi<span style="display:flex;gap:6px"><select id="pProject" style="flex:1"></select><button class="btn" type="button" data-act="prismreload" title="Yeniden oku">↻</button></span></label>
+    <div class="row3" style="grid-template-columns:1fr 1fr">
+      <label class="f">Asset yolu<input id="pAsset" value="${esc(d.asset_path)}" autocomplete="off"></label>
+      <label class="f">Product<input id="pProduct" value="${esc(d.product)}" autocomplete="off"></label>
+    </div>
+    <label class="f">Versiyon notu<input id="pComment" placeholder="ör. ilk versiyon, oksit azaltıldı" autocomplete="off"></label>
+    ${last ? `<div class="stats">Son gönderim: <b>${esc(last.project_name)}</b> · ${esc(last.asset_path)} · ${esc(last.product)} <b>${esc(last.version)}</b></div>` : ''}
+    <div class="btns"><button class="btn pri" data-act="prismsend">Gönder</button><button class="btn" data-act="prismclose">Vazgeç</button></div>
+    <p class="err" id="pErr" style="text-align:left"></p></div>`;
+  loadPrismProjects(false);
+  stick = true; setTimeout(() => { $('thread').scrollTop = $('thread').scrollHeight; $('pComment').focus(); }, 30);
+}
+async function sendPrism(j, b) {
+  const body = {project: $('pProject').value, asset_path: $('pAsset').value.trim(), product: $('pProduct').value.trim(), comment: $('pComment').value.trim()};
+  if (!body.project) { $('pErr').textContent = 'Bir Prism projesi seç.'; return; }
+  b.disabled = true; $('pErr').textContent = '';
+  try { await api(`/api/jobs/${j.id}/prism`, body); $('prismBox').innerHTML = ''; stick = true; refresh(); }
+  catch (e) { $('pErr').textContent = e.message; b.disabled = false; }
+}
+document.addEventListener('click', e => { if (!e.target.closest('#menu') && $('menu')) $('menu').classList.remove('on'); });
+$('lb').onclick = () => $('lb').classList.remove('on');
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Escape') return;
+  $('lb').classList.remove('on'); $('view').classList.remove('open', 'full'); $('vFull').textContent = 'Büyüt';
+  window.dispatchEvent(new Event('resize'));
+});
+
+// ---------------- new object
+let mode = 'tripo', image = null;
+function setMode(m) {
+  mode = m;
+  $('paneTripo').hidden = m !== 'tripo'; $('paneFiles').hidden = m !== 'files';
+  $('modeLink').textContent = m === 'tripo' ? 'Kendi model dosyalarımla başla (Tripo yok)' : 'Konsept görselinden başla (Tripo)';
+  $('costNote').textContent = m === 'tripo' ? 'Tripo kredisi harcar (bir ücretli iş).'
+                                            : 'Kredi harcamaz: low çıkarma, Substance bake ve render kendi dosyalarınla.';
+  if (m === 'files') document.querySelector('details.set').open = true;
+  validate();
+}
+$('modeLink').onclick = () => setMode(mode === 'tripo' ? 'files' : 'tripo');
+function validate() {
+  const nameOk = /^[A-Za-z0-9_]{1,60}$/.test($('fName').value.trim());
+  $('start').disabled = !(nameOk && (mode === 'tripo' ? !!image : !!$('fHighFile').value.trim()));
+}
+['fName', 'fHighFile', 'fLowFile'].forEach(id => $(id).addEventListener('input', validate));
+function takeFile(f) {
+  if (!f) return;
+  if (!/^image\/(png|jpeg|webp)$/.test(f.type)) { $('err').textContent = 'PNG, JPG ya da WebP olmalı.'; return; }
+  if (f.size > 20 * 1024 * 1024) { $('err').textContent = 'Görsel 20 MB sınırının üstünde.'; return; }
+  const rd = new FileReader();
+  rd.onload = () => {
+    image = rd.result; $('err').textContent = '';
+    const d = $('drop'); d.querySelectorAll('img').forEach(x => x.remove());
+    const im = new Image(); im.src = image; im.alt = ''; d.prepend(im);
+    $('dropBig').textContent = f.name; $('dropHint').textContent = 'Değiştirmek için tıkla ya da yeni görsel bırak';
+    if (!$('fName').value) $('fName').value = f.name.replace(/\.[^.]+$/, '').replace(/[^A-Za-z0-9_]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 60);
+    validate();
+  };
+  rd.readAsDataURL(f);
+}
+$('file').onchange = e => takeFile(e.target.files[0]);
+const drop = $('drop');
+['dragenter', 'dragover'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add('over'); }));
+['dragleave', 'drop'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove('over'); }));
+drop.addEventListener('drop', e => takeFile(e.dataTransfer.files[0]));
+$('start').onclick = async () => {
+  $('start').disabled = true; $('err').textContent = '';
+  const body = {mode, name: $('fName').value.trim(), faceLimit: +$('fFaces').value, highFaces: +$('fHigh').value, sizeLog2: +$('fSize').value};
+  if (mode === 'tripo') body.image = image; else { body.highFile = $('fHighFile').value.trim(); body.lowFile = $('fLowFile').value.trim(); }
+  try {
+    const j = await api('/api/jobs', body);
+    image = null; $('fName').value = ''; $('fHighFile').value = ''; $('fLowFile').value = '';
+    $('drop').querySelectorAll('img').forEach(x => x.remove());
+    $('dropBig').textContent = 'Konsept görselini bırak ya da tıkla'; $('dropHint').textContent = 'Objenin tamamı görünsün · PNG / JPG / WebP · en fazla 20 MB';
+    await refresh(); select(j.id);
+  } catch (e) { $('err').textContent = e.message; }
+  validate();
+};
+setMode('tripo');
+
+// ---------------- right: 3D + maps of the selected object
+function renderView() {
+  const j = current();
+  const glb = j && j.files && j.files.glb ? fileUrl(j, j.files.glb) : null;
+  if (window.viewer) {
+    const msg = !j ? 'Bir obje seç' : running(j) || j.status === 'queued' ? 'Çalışıyor…' : 'Bu objenin 3D modeli yok';
+    const vk = glb || msg;
+    if (keys.view !== vk) { keys.view = vk; glb ? window.viewer.show(glb) : window.viewer.clear(msg); }
+  }
+  const st = j ? stats(j) : [];
+  const sh = st.map(x => `<span>${x}</span>`).join('');
+  if (keys.vstats !== sh) { $('vstats').innerHTML = sh; $('vstats').hidden = !sh; keys.vstats = sh; }
+  renderGallery(j); renderMaterial(j); renderLog(j);
+}
+
+// tabs of the right panel (remembered)
+let vtab = localStorage.getItem('mp.vtab') || '3d';
+function showTab(t) {
+  vtab = t; localStorage.setItem('mp.vtab', t);
+  document.querySelectorAll('#vtabs [data-tab]').forEach(b => b.classList.toggle('on', b.dataset.tab === t));
+  document.querySelectorAll('#view [data-pane]').forEach(p => p.hidden = p.dataset.pane !== t);
+  if (t === 'log') { const p = $('logpanel').querySelector('.logpre'); if (p) p.scrollIntoView({block: 'end'}); }
+  window.dispatchEvent(new Event('resize'));
+}
+$('vtabs').addEventListener('click', e => { const b = e.target.closest('[data-tab]'); if (b) showTab(b.dataset.tab); });
+showTab(vtab);
+
+function renderGallery(j) {
+  let h = '<div class="empty">Bir obje seç</div>';
+  if (j) {
+    const f = j.files || {};
+    const items = [['preview', 'Render (3/4)'], ['front', 'Render (önden)'], ['sheet', 'Low-poly şekli'], ['input', 'Konsept görseli'], ['maps', 'Unity map\'leri', 'wide']]
+      .filter(([k]) => f[k]);
+    h = items.length ? `<div class="gal">${items.map(([k, t, c]) => `<figure class="${c || ''}"><img loading="lazy" src="${fileUrl(j, f[k])}" data-zoom alt=""><figcaption>${t}</figcaption></figure>`).join('')}</div>`
+                     : `<div class="empty">${running(j) || j.status === 'queued' ? 'Çalışıyor…' : 'Görsel yok'}</div>`;
+  }
+  if (keys.gal !== h) { $('gallery').innerHTML = h; keys.gal = h; }
+}
+
+function renderLog(j) {
+  let h = '';
+  if (j) {
+    const w = ((((j.summary || {}).steps || {}).align || {}).warnings || []);
+    h = (w.length ? `<div class="warnbox">${w.map(esc).join('<br>')}</div>` : '')
+      + `<div class="btns" style="margin:0"><button class="btn" data-act="open">Klasörü aç</button></div>`
+      + `<pre class="logpre">${esc((j.log || []).join('\n')) || 'Kayıt yok'}</pre>`;
+  }
+  if (keys.log !== h) {
+    const pane = $('logpanel').parentElement, atBottom = pane.scrollTop + pane.clientHeight >= pane.scrollHeight - 20;
+    $('logpanel').innerHTML = h; keys.log = h;
+    if (atBottom) pane.scrollTop = pane.scrollHeight;
+  }
+}
+document.querySelector('.view').addEventListener('click', async e => {
+  const z = e.target.closest('[data-zoom]');
+  if (z) { $('lbImg').src = z.src; $('lb').classList.add('on'); return; }
+  const b = e.target.closest('#logpanel button[data-act="open"]');
+  if (b && current()) { try { await api(`/api/jobs/${current().id}/open`, {}); } catch (err) { alert(err.message); } }
+});
+
+// ---------------- Materyal: the Designer material's values, free to change (material-only run, ~20 s)
+let MATP = {};
+const MAT_GROUPS = [
+  ['Metal', [['silver_amount', 'Gümüş kaplama', 'Tripo rengi ↔ tam gümüş'], ['silver_bright', 'Metal parlaklığı'], ['rough_metal', 'Metal pürüzlülüğü', 'düşük = ayna gibi']]],
+  ['Oksit', [['oxide_amount', 'Oksit miktarı'], ['oxide_color', 'Oksit rengi'], ['cavity_reach', 'Oksidin yayılması', 'sadece derin ↔ geniş'],
+                          ['rough_oxide', 'Oksit pürüzlülüğü'], ['metal_oxide', 'Oksidin metalikliği']]],
+  ['Parlak kenarlar', [['polish_amount', 'Parlatma miktarı'], ['polish_color', 'Parlatma rengi'], ['edge_low', 'Kenar eşiği', 'düşük = daha çok kenar'],
+                       ['rough_polish', 'Kenar pürüzlülüğü']]],
+  ['Sedef / emaye', [['nonmetal_low', 'Başlangıç eşiği', 'bu parlaklıktan sonrası metal sayılmaz'], ['nonmetal_high', 'Tam eşik'],
+                                           ['rough_nonmetal', 'Pürüzlülük']]],
+];
+const MAT_LABELS = Object.fromEntries(MAT_GROUPS.flatMap(g => g[1]).map(r => [r[0], r[1].toLowerCase()]));
+let matDraft = null;          // {id, values} while the user is editing
+const toHex = c => '#' + c.map(x => Math.round(Math.min(Math.max(x, 0), 1) * 255).toString(16).padStart(2, '0')).join('');
+const fromHex = h => [1, 3, 5].map(i => +(parseInt(h.substr(i, 2), 16) / 255).toFixed(3));
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+function matNow(j) { return Object.assign({}, MATP, (j && j.material) || {}); }
+function matChanges(j) {
+  if (!matDraft || !j || matDraft.id !== j.id) return {};
+  const now = matNow(j), out = {};
+  for (const k in matDraft.values) if (!same(matDraft.values[k], now[k])) out[k] = matDraft.values[k];
+  return out;
+}
+function renderMaterial(j, force) {
+  const pane = $('matpanel');
+  const has = j && j.files && (j.files.maps || j.files.glb);
+  const dirty = Object.keys(matChanges(j)).length;
+  $('tabMat').classList.toggle('dirty', !!dirty);
+  const k = j ? j.id + '|' + JSON.stringify(j.material || {}) + '|' + !!has + '|' + j.status : '';
+  if (!force && keys.mat === k) return;
+  if (!force && dirty) { updateMatBar(j); return; }  // never rebuild under the user's fingers
+  keys.mat = k;
+  if (!j) { pane.innerHTML = '<div class="empty">Bir obje seç</div>'; return; }
+  if (!has) { pane.innerHTML = `<div class="empty">${running(j) || j.status === 'queued' ? 'Çalışıyor…' : 'Bu objenin materyali yok'}</div>`; return; }
+  const now = matNow(j);
+  matDraft = {id: j.id, values: JSON.parse(JSON.stringify(now))};
+  const row = ([key, label, hint]) => {
+    const v = now[key], def = MATP[key], isColor = Array.isArray(def);
+    const changed = !same(v, def);
+    const input = isColor ? `<input type="color" data-k="${key}" value="${toHex(v)}">`
+                          : `<input type="range" min="0" max="1" step="0.01" data-k="${key}" value="${v}">`;
+    return `<div class="mrow" title="${esc(hint || '')}"><div class="lbl ${changed ? 'changed' : ''}">${esc(label)}</div>${input}<span class="val" data-v="${key}">${isColor ? '' : (+v).toFixed(2)}</span></div>`;
+  };
+  pane.innerHTML = MAT_GROUPS.map(([title, rows]) => `<div class="mgroup"><h4>${esc(title)}</h4>${rows.filter(r => r[0] in MATP).map(row).join('')}</div>`).join('')
+    + `<div class="mbar"><span class="txt" id="matTxt"></span><button class="btn" data-mat="undo">Geri al</button><button class="btn" data-mat="reset">Varsayılan</button><button class="btn pri" data-mat="apply">Uygula</button></div>`;
+  updateMatBar(j);
+}
+function updateMatBar(j) {
+  const n = Object.keys(matChanges(j)).length, busy = j && (running(j) || j.status === 'queued');
+  const txt = $('matTxt'); if (!txt) return;
+  txt.textContent = n ? `${n} değişiklik${busy ? ' · iş bitince uygulanır' : ''}` : (busy ? 'Çalışıyor…' : '');
+  document.querySelector('[data-mat="apply"]').disabled = !n;
+  document.querySelector('[data-mat="undo"]').disabled = !n;
+  document.querySelector('[data-mat="reset"]').disabled = !j || !Object.keys(j.material || {}).length;
+  $('tabMat').classList.toggle('dirty', !!n);
+}
+$('matpanel').addEventListener('input', e => {
+  const k = e.target.dataset.k, j = current(); if (!k || !matDraft || !j) return;
+  matDraft.values[k] = e.target.type === 'color' ? fromHex(e.target.value) : +e.target.value;
+  const v = $('matpanel').querySelector(`[data-v="${k}"]`); if (v && e.target.type !== 'color') v.textContent = (+e.target.value).toFixed(2);
+  updateMatBar(j);
+});
+$('matpanel').addEventListener('click', async e => {
+  const b = e.target.closest('[data-mat]'), j = current(); if (!b || !j) return;
+  if (b.dataset.mat === 'undo') { matDraft = null; renderMaterial(j, true); return; }
+  const body = b.dataset.mat === 'reset' ? {reset: true} : {params: matChanges(j)};
+  if (b.dataset.mat === 'reset' && !confirm('Materyal varsayılan değerlere dönsün mü?')) return;
+  b.disabled = true;
+  try { await api(`/api/jobs/${j.id}/material`, body); matDraft = null; keys.mat = null; stick = true; refresh(); }
+  catch (err) { alert(err.message); b.disabled = false; }
+});
+
+$('vFull').onclick = () => {
+  const v = $('view'), on = !(v.classList.contains('full') || v.classList.contains('open'));
+  v.classList.toggle('full', on); if (!on) v.classList.remove('open');
+  $('vFull').textContent = on ? 'Küçült (Esc)' : 'Büyüt';
+  window.dispatchEvent(new Event('resize'));
+};
+window.addEventListener('viewer-ready', () => { keys.view = null; renderView(); });
+
+// ---------------- status + polling
+function chips(st) {
+  const t = {connected: ['ok', 'Tripo'], 'needs-login': ['warn', 'Tripo: giriş gerekli'], missing: ['bad', 'Tripo ekli değil'],
+             'no-claude': ['bad', 'Claude Code yok'], unknown: ['warn', 'Tripo ?'], null: ['', 'Tripo…']}[st.tripo] || ['', 'Tripo'];
+  // quiet when everything is fine: only problems are shown
+  const h = [t[0] === 'warn' || t[0] === 'bad' ? `<span class="chip ${t[0]}" title="Yeniden kontrol et" id="tripoChip" style="cursor:pointer"><i></i>${t[1]}</span>` : '',
+    st.painter ? '' : `<span class="chip bad"><i></i>Painter yok</span>`,
+    st.blender ? '' : `<span class="chip bad"><i></i>Blender yok</span>`,
+    st.claude ? '' : `<span class="chip bad"><i></i>Claude Code yok</span>`].join('');
+  if (keys.chips !== h) {
+    $('chips').innerHTML = h; $('chips').hidden = !h; keys.chips = h;
+    if ($('tripoChip')) $('tripoChip').onclick = async () => { $('tripoChip').lastChild.textContent = 'Tripo…'; try { await api('/api/tripo-check', {}); } catch (e) {} keys.chips = null; refresh(); };
+  }
+}
+function render() { renderList(); renderChat(); renderView(); }
+async function refresh() {
+  try {
+    const st = await api('/api/state');
+    $('ver').textContent = 'v' + st.version;
+    JOBS = st.jobs; MATP = st.material_params || {}; chips(st);
+    if (sel !== 'new' && !current()) sel = JOBS.length ? JOBS[0].id : 'new';
+    render();
+  } catch (e) { $('chips').hidden = false; $('chips').innerHTML = `<span class="chip bad"><i></i>Uygulama kapalı: MenaProp'u yeniden aç</span>`; keys.chips = null; }
+}
+refresh(); setInterval(refresh, 1500);
+</script>
+<script type="module">
+// Embedded 3D view of the selected prop: its preview GLB (low-poly + the Unity maps) in a studio environment.
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+const stage = document.getElementById('stage'), msg = document.getElementById('vMsg');
+const original = new Map();
+let model = null, home = null, loadId = 0;
+
+const renderer = new THREE.WebGLRenderer({antialias: true});
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.setClearColor(0x1a1a1a);
+stage.prepend(renderer.domElement);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x1a1a1a);
+scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
+const key = new THREE.DirectionalLight(0xffffff, 1.4); key.position.set(2, 3, 2.5); scene.add(key);
+const camera = new THREE.PerspectiveCamera(35, 1, 0.001, 1000);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true; controls.autoRotate = true; controls.autoRotateSpeed = 1.2;
+
+function resize() {
+  const w = stage.clientWidth, h = stage.clientHeight;
+  if (!w || !h) return;
+  renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix();
+}
+new ResizeObserver(resize).observe(stage);
+window.addEventListener('resize', resize);
+function frame(obj) {
+  // Fit height into the vertical and width into the horizontal field of view (the panel is often taller than wide),
+  // from the front of the box, with a margin for the 3/4 view and the toolbar.
+  const b = new THREE.Box3().setFromObject(obj), c = b.getCenter(new THREE.Vector3()), s = b.getSize(new THREE.Vector3());
+  const vfov = THREE.MathUtils.degToRad(camera.fov), hfov = 2 * Math.atan(Math.tan(vfov / 2) * camera.aspect);
+  const wide = Math.max(s.x, s.z);
+  const d = (Math.max((s.y / 2) / Math.tan(vfov / 2), (wide / 2) / Math.tan(hfov / 2)) + wide / 2) * 1.12;
+  camera.near = d / 100; camera.far = d * 100; camera.updateProjectionMatrix();
+  home = {pos: c.clone().add(new THREE.Vector3(0.35, 0.25, 1).normalize().multiplyScalar(d)), target: c};
+  camera.position.copy(home.pos); controls.target.copy(c); controls.update();
+}
+function applyMode(mode) {
+  if (!model) return;
+  model.traverse(o => {
+    if (!o.isMesh) return;
+    if (!original.has(o)) original.set(o, o.material);
+    const m = original.get(o);
+    if (mode === 'pbr') o.material = m;
+    else if (mode === 'basecolor') o.material = new THREE.MeshBasicMaterial({map: m.map});
+    else if (mode === 'normal') o.material = new THREE.MeshNormalMaterial({normalMap: m.normalMap});
+    else o.material = new THREE.MeshStandardMaterial({color: 0xbdbab5, roughness: 0.65, metalness: 0, normalMap: m.normalMap});
+    o.material.wireframe = document.getElementById('vWire').classList.contains('on');
+  });
+}
+function drop() { if (model) { scene.remove(model); original.clear(); model = null; } }
+renderer.setAnimationLoop(() => { if (model && stage.clientWidth) { controls.update(); renderer.render(scene, camera); } });
+
+window.viewer = {
+  show(url) {
+    const id = ++loadId;
+    msg.textContent = 'Yükleniyor…'; msg.style.display = 'flex';
+    new GLTFLoader().load(url, gltf => {
+      if (id !== loadId) return;
+      drop(); model = gltf.scene; scene.add(model); resize(); frame(model);
+      applyMode(document.getElementById('vMode').value);
+      msg.style.display = 'none';
+    }, undefined, err => { if (id === loadId) msg.textContent = 'Model yüklenemedi: ' + (err && err.message || err); });
+  },
+  clear(text) { loadId++; drop(); renderer.clear(); msg.textContent = text; msg.style.display = 'flex'; },
+};
+document.getElementById('vSpin').onclick = e => { controls.autoRotate = !controls.autoRotate; e.target.classList.toggle('on', controls.autoRotate); };
+document.getElementById('vWire').onclick = e => { e.target.classList.toggle('on'); applyMode(document.getElementById('vMode').value); };
+const modeSel = document.getElementById('vMode');
+modeSel.onchange = () => { modeSel.dataset.mode = modeSel.value; applyMode(modeSel.value); };
+const bgBtn = document.getElementById('vBg');
+function setBg(light) {
+  stage.classList.toggle('light', light);
+  const col = light ? 0xd9d7d2 : 0x1a1a1a;
+  scene.background = new THREE.Color(col); renderer.setClearColor(col);
+  bgBtn.textContent = light ? 'Koyu' : 'Açık';
+  localStorage.setItem('mp.bg', light ? 'light' : 'dark');
+}
+bgBtn.onclick = () => setBg(!stage.classList.contains('light'));
+setBg(localStorage.getItem('mp.bg') === 'light');
+document.getElementById('vReset').onclick = () => { if (model) { resize(); frame(model); } };
+window.dispatchEvent(new Event('viewer-ready'));
+</script>
+</body>
+</html>

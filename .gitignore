@@ -16,3 +16,6 @@ audit.log
 *.glb
 *.fbx
 attempts/
+# built app (app/build_exe.ps1)
+dist/
+build/

@@ -18,6 +18,99 @@ nc: "bunu 100 kere yapacağız". Every run adds what was learned here. Short, da
 
 ## Rules learned
 
+- 2026-12-05 (Metin) PRISM PIPELINE: a finished prop is published to a Prism project as a new product version
+  (prism/publish_prism.py, run with Prism's own Python, headless: PrismCore.create(prismArgs=["noUI"]) + changeProject).
+  Layout from the project's own templates: <asset>/Export/<product>/vNNNN/<asset>_<product>_vNNNN.fbx + the three Unity
+  maps, versioninfo.json with preferredFile = the FBX, master updated, entity preview set when the asset is new.
+  Unity side: com.prism.unity 0.3.0 (prism_unity_plugin, branch prism-2.1.4.3) copies the version's textures to
+  Assets/Prism/<asset>/<product>/Textures/ and binds them to URP Lit by name, so the FBX is plain (maps not embedded).
+  Team Prism is 2.1.4.3, installed in C:\Program Files\Prism Pipeline\v2.1.4 (found automatically).
+  Defaults: asset Props/<name>, product <name>_model; the project is chosen in the app (Prism's recent projects) and
+  remembered. Every publish is a new version, nothing is overwritten. In the app: result card / menu "Prism'e gönder", or
+  the chat action publish_prism (always a confirmation card: it writes to the team's shared project). A failed publish
+  never marks the object failed. Checked end to end: compass1 v0001 -> Nameless_Gate -> prism_import in Unity (URP Lit
+  with base, normal and metallic/smoothness maps).
+- 2026-12-05 (Metin) APP 0.5.0 RIGHT PANEL TABS: 3D (view mode select, light/dark background, fit by both fields of
+  view), Görseller (renders, low-poly sheet, concept, maps), Materyal (sliders + colour pickers for the 15 Designer
+  values, grouped; Uygula = POST /api/jobs/<id>/material -> the same free set_material path as the chat; a draft is
+  never rebuilt under the user's fingers), Kayıt (warnings + full log). /api/state carries material_params defaults.
+- 2026-12-05 (Metin) CHAT-CENTRED APP UI: left the object list, middle the object's conversation (concept image, progress,
+  result cards, confirmation cards, Prism cards all inside it), right an embedded 3D view + Unity maps + log. Every
+  finished run adds a 'result' chat message; failures always add a note.
+- 2026-12-05 (Metin) PER-OBJECT CLAUDE CHAT in the app (app/chat.py): every job has its own Claude Code conversation
+  (claude -p --resume, run in the job's folder, Read(./**) only, structured output {reply, actions}). Actions:
+  set_material (free, ~17 s: run_prop --material-only re-renders the Designer material with per-job values),
+  rerun (free, full: faceLimit / sizeLog2), regenerate / retexture (PAID: shown as a confirmation card, run only after
+  "Onayla"; every confirmed repeat gets a new idempotency key: -hdtex-NN / -retex-NN). The Designer graph now exposes
+  15 parameters (colours via white uniform -> levels output-high, since colour inputs cannot be exposed through the
+  MCP). Tested on compass1: Claude read the render, lowered oxide (free run done), proposed a paid retexture for the
+  dial colour as a card (not approved). Gap it pointed out: no free parameter tints non-metal parts (dial colour comes
+  only from the Tripo texture).
+
+- 2026-12-05 (Metin) STANDALONE APP: dist\MenaProp\MenaProp.exe (app\build_exe.ps1, PyInstaller one-folder, ~25 MB)
+  with its own window (pywebview on WebView2) and a 3D view (three.js 0.170.0 vendored in app\vendor, MIT; loads
+  <name>_preview.glb that run_prop now writes: low + Unity maps, glTF metal/rough G=rough B=metal). Modes: material,
+  base colour, normal, clay, wireframe, auto-rotate. The exe also runs the pipeline (MenaProp.exe --run-prop /
+  --run-hidden), so a machine needs no Python; Painter, Blender, Designer, ImageMagick, Claude Code still must be
+  installed. Pitfall: the exe is a windowed program, so PowerShell's '&' does not wait for it -> run_job.ps1 uses
+  Start-Process -Wait (first try ran Painter in the background while the job went on). Tested end to end on compass1
+  through the exe (Blender, Painter 15/15, Designer material, GLB). dist\ is not in git: build it per machine.
+
+- 2026-12-05 (Metin) MATERIAL IN SUBSTANCE DESIGNER, from masks, replaces material_oxidized_silver (which painted over
+  the Tripo colour and made everything metal). Painter only bakes now: stages setup, bake_high, export_meshmaps (AO,
+  Curvature, Thickness, Position, WorldNormal, NormalGL at 2x the Unity size). designer/prop_material.sbs(.sbsar) was
+  built through the Designer MCP (3d-skills-mcp, Designer hidden) by designer/build_prop_material.py: inputs basecolor /
+  ao / curvature (sbsar identifiers input / input_1 / input_2, Designer names them by creation order), masks nonmetal
+  (bright base colour), metal, cavity (dark AO max concave curvature), edges (convex curvature); outputs basecolor,
+  roughness, metallic. run_prop renders it per prop with sbsrender (no Designer window, ~4 s) and packs the Unity maps.
+  No Designer on a machine -> falls back to the Painter material with a warning. compass1: pearl dial stays non-metal,
+  silver body, oxide only in recesses, polished raised edges. Values are first guesses (nonmetal 0.70-0.82 luminance,
+  oxide 0.11/0.095/0.08, rough 0.30/0.22/0.68/0.14): tune in build_prop_material.py and rebuild.
+
+- 2026-12-05 (Metin) LOW FROM HIGH, replaces HD + Smart Mesh P2. Why (measured on compass1 by casting the baker's rays
+  in Blender): the aligned P2 low missed the HD on 4% of its surface, rays travelled 20x further than for a low decimated
+  from the same HD (p95 2.0% vs 0.09% of the size), 4.5% of the low faced the other way (vs 0.5%): two generations are
+  two different shapes, and the P2 texture did not line up with the HD relief either. Shrinkwrapping P2 onto the HD cut
+  misses to 0.3% but folded faces (7.8% facing the other way): no fix.
+  Now: Tripo makes ONE textured HD (texture true, delight true: AO comes from the bake now); prepare_pair.py FROM_HIGH
+  decimates it to the face budget (triangles), smooth by angle 60, Smart UV Project 66, Cycles bakes the HD's base colour
+  onto the low (2048 or 4096), then Painter bake_high. compass1 HD -> 4900 tris, gap p95 0.13%, compass rose, N/E/S/W and
+  the frame engraving clean in the render, no jagged dial edge, no streaks (the streaks were bad bake, not material).
+  Colour bake checked on a synthetic textured high (checker transfers) and on REAL data: compass1's HD textured by
+  tripo_texture_model (delight true; app "Devam et" textures an old untextured HD instead of making a new one): flat
+  renders of the HD with its texture and of the 4900-tri low with the baked colour look the same (pearl dial, rose,
+  letters, pearl inserts). What still hides the colour in the final: material_oxidized_silver paints over it and sets
+  metallic 1 everywhere (the pearl dial reads as metal). Material rules = nc's call.
+  Weak spot: Smart UV Project on the decimated engraving makes many tiny UV islands (texel waste, seams); improve later.
+
+- 2026-12-05 FIRST REAL RUN through the app (compass1, concept image of the whole compass): Tripo part done by headless
+  Claude in ~2 min (HD v3.5 high 992k tris, P2 low 5147 faces / 8848 tris, texture 2K), Painter chain 21/21.
+  Learned: (1) Tripo's file host returns 403 to Python urllib -> run_prop downloads with curl. (2) P2 made the flat compass
+  twice as deep as HD (0.25 vs 0.11) -> uniform bbox fit left the front faces outside the ray distance (jagged dial edge,
+  broken normal patches). prepare_pair now also tries a per-axis bbox fit and keeps the better one: mean gap 2.9% -> 1.3%,
+  p95 3.8% -> 1.8%, normal map clean on the frame. (3) "Devam et" with stored model ids only re-reads the links (free).
+  Open: material_oxidized_silver paints over the whole Tripo base colour (dial rose + mother-of-pearl lost) and draws
+  vertical streaks on the flat dial; a few dark triangles remain on the dial's inner rim.
+
+- 2026-12-05 (Metin) THE APP replaces the artifact panel + "işle" worker: MenaProp.cmd -> app/server.py (127.0.0.1, stdlib
+  only, Edge --app window, per-launch token + Host check). Claude Code is embedded headless (`claude -p`, stream-json,
+  --json-schema, --permission-mode dontAsk, allow-list = the Tripo tools + curl + sleep, own empty cwd so no CLAUDE.md)
+  ONLY for the Tripo MCP calls; everything else is run_prop.py. Tested: "Kendi modellerim" job on the synthetic pair
+  through the app API and window (done, results shown). NOT yet tested: a real Tripo job from the app (costs credits).
+
+- 2026-12-05 (Metin) NEW FLOW, replaces the flattened parts sheet + fake normal: Tripo makes the same concept image twice,
+  HD v3.5 (high, no texture) and Smart Mesh P2 (low, <=5000 faces, textured by tripo_texture_model), and Painter bakes the
+  high onto the low (stage `bake_high`). Everything after Tripo is `run_prop.py` (one command). The two generations do not
+  overlap by themselves: tripo/prepare_pair.py moves the low onto the high (bbox fit + rigid ICP) and measures what is left;
+  the bake ray distance is set from that (p95 x 1.3, 1-10% of the bbox). Tested only on a synthetic pair
+  (tests/make_test_pair.py, 30% offset -> 1.6% after alignment, 21/21 Painter checks, detail visible in the render).
+  NOT yet tested on real Tripo models; HD v3.5 credit cost not known yet.
+- 2026-12-05 Painter 12.2 in a legacy colour-managed project refuses EVERY uniform fill colour from Python
+  (None / GenericColorSpace -> "non legacy color space", LegacyColorSpace -> "only GenericColorSpace allowed").
+  prop_fakebake._set_color falls back to a 4x4 solid-colour PNG as the fill bitmap. 11.0.2 took the plain Color.
+- 2026-12-05 prop_job_hook.py now takes the stage list / async stages / job mapping from prop_fakebake (STAGES,
+  ASYNC_STAGES, job_from_dict), so a new stage only needs the repo; the installed hook copy rarely has to change.
+
 - 2026-12-05 (nc) "Flatten" must answer at once inside the artifact: the panel's "Flatten prompt'u yaz" asks Claude from the
   page (sample capability, with the image) for the parts line, shows the v5 prompt + parts with a Copy button and saves it
   to history. Uses the viewer's own Claude usage, no Tripo credits, no local Claude. Only "Full proses" goes to the worker.

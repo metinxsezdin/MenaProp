@@ -100,14 +100,14 @@ ol#setup>li{margin:12px 0}ol#setup ul{margin:6px 0;padding-left:18px}
     </label>
     <div class="kinds" role="radiogroup" aria-label="İş türü">
       <label class="kind"><input type="radio" name="kind" value="prompt" checked><b>Flatten prompt'u yaz</b><span>Hemen, burada: görsel bir concept render; Claude bakıp Higgsfield için düz parça sheet prompt'unu yazar.</span></label>
-      <label class="kind"><input type="radio" name="kind" value="run"><b>Full proses</b><span>Görsel hazır düz parça sheet'i. Tripo model, texture, Substance, Unity export.</span></label>
+      <label class="kind"><input type="radio" name="kind" value="run"><b>Full proses</b><span>Görsel objenin tamamının concept'i. Tripo high (HD 3.5) + low (P2) model, texture, Substance'ta high → low bake, Unity export.</span></label>
     </div>
     <div class="grid">
       <label class="f">Dosya<input id="fFile" placeholder="görsel bırakınca dolar" autocomplete="off" readonly></label>
       <label class="f">Asset adı (ASCII)<input id="fName" placeholder="lantern1" autocomplete="off"></label>
       <label class="f">Obje (serbest, prompt için)<input id="fObject" placeholder="antique silver lantern" autocomplete="off"></label>
       <label class="f">Yüz sınırı (en fazla 5000)<input id="fFaces" type="number" min="500" max="5000" step="100" value="5000"></label>
-      <label class="f">Normal derinliği<select id="fDepth"><option value="2">2 (ince)</option><option value="4" selected>4 (varsayılan)</option><option value="8">8 (güçlü)</option></select></label>
+      <label class="f">High-poly detayı<select id="fHigh"><option value="500000">500k yüz</option><option value="1000000" selected>1M yüz (varsayılan)</option><option value="2000000">2M yüz</option></select></label>
       <label class="f">Unity texture boyutu<select id="fSize"><option value="1024" selected>1024 (varsayılan, mobil)</option><option value="2048">2048 (hero prop)</option></select></label>
     </div>
     <div class="row">
@@ -137,7 +137,7 @@ ol#setup>li{margin:12px 0}ol#setup ul{margin:6px 0;padding-left:18px}
     <h2>Nasıl çalışır</h2>
     <ol class="how" id="how"></ol>
     <p class="note" style="margin-top:8px">Gelen klasörü: <b id="cfgInbox">(okunuyor)</b><br>Run klasörü: <b id="cfgRuns">(okunuyor)</b><br>Paket: <b id="cfgPkg">(okunuyor)</b><span id="cfgApps"></span></p>
-    <p class="note" style="margin-top:8px">Tripo adımları kredi harcar (bir full proses için referans değer yaklaşık 45).</p>
+    <p class="note" style="margin-top:8px">Tripo adımları kredi harcar: bir full proses üç ücretli iş (HD 3.5 model, P2 model, texture). Kesin değer ilk gerçek koşudan sonra yazılacak.</p>
   </section>
 </div>
 <div class="box" id="box" role="dialog" aria-label="Büyük görsel"><img id="boxImg" alt=""></div>
@@ -256,7 +256,7 @@ $('add').addEventListener('click', async () => {
     const name = slug($('fName').value);
     const id = await store.add({name, object: $('fObject').value.trim().slice(0, 120), kind,
       file: $('fFile').value.trim().slice(0, 200), thumb: '',
-      settings: {faceLimit: faces, depthCm: Number($('fDepth').value), exportSize: Number($('fSize').value)}}, pending);
+      settings: {faceLimit: faces, highFaces: Number($('fHigh').value), exportSize: Number($('fSize').value)}}, pending);
     pending = null; $('fFile').value = ''; $('fName').value = '';
     const box = $('trayIn'); box.replaceChildren(el('span', 'big', 'Sıraya eklendi. Yeni görsel bırakabilirsin.'));
     busy = false; refreshAdd();

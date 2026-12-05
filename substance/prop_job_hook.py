@@ -204,11 +204,19 @@ def _run_stages():
         sys.path.insert(0, tools)
     import prop_fakebake as pf
     importlib.reload(pf)
-    pj = pf.PropJob(mesh=JOB['mesh'], basecolor=JOB['basecolor'], out_dir=JOB['out_dir'], name=JOB['name'],
-                    size_log2=JOB.get('size_log2', 10), work_size_log2=JOB.get('work_size_log2', 11),
-                    height_depth=float(JOB.get('height_depth', 4.0)))
-    pj.variants = JOB.get('variants')
-    allowed = ('setup', 'shape', 'normal', 'normal_variants', 'bake', 'surface', 'material_oxidized_silver', 'export_unity')
+    # The stage list, the async stages and the job mapping come from prop_fakebake (repo copy), so this installed hook
+    # does not go stale when the pipeline gains a stage. Fallbacks keep older prop_fakebake copies working.
+    if hasattr(pf, 'job_from_dict'):
+        pj = pf.job_from_dict(JOB)
+    else:
+        pj = pf.PropJob(mesh=JOB['mesh'], basecolor=JOB['basecolor'], out_dir=JOB['out_dir'], name=JOB['name'],
+                        size_log2=JOB.get('size_log2', 10), work_size_log2=JOB.get('work_size_log2', 11),
+                        height_depth=float(JOB.get('height_depth', 4.0)))
+        pj.variants = JOB.get('variants')
+    allowed = getattr(pf, 'STAGES', ('setup', 'shape', 'normal', 'normal_variants', 'bake', 'surface',
+                                     'material_oxidized_silver', 'export_unity'))
+    async_stages = getattr(pf, 'ASYNC_STAGES', ('bake',))
+    funcs = getattr(pf, 'STAGE_FUNCS', {'normal': 'normal_pass'})
     stages = [str(x) for x in JOB['stages']]
     bad = [x for x in stages if x not in allowed]
     if bad:
@@ -230,11 +238,11 @@ def _run_stages():
             ui.get_main_window().showMaximized()
             pf.setup(pj)
             return
-        elif st == 'bake':
-            pf.bake(pj, on_done=lambda: _later(500, _guard(nxt)))
+        elif st in async_stages:
+            getattr(pf, funcs.get(st, st))(pj, on_done=lambda: _later(500, _guard(nxt)))
             return
         else:
-            getattr(pf, {'normal': 'normal_pass'}.get(st, st))(pj)
+            getattr(pf, funcs.get(st, st))(pj)
         _log('stage %s ok' % st)
         _wait_idle(nxt)
 
@@ -258,6 +266,9 @@ def _check_job(job):
     mesh = str(job.get('mesh', ''))
     if os.path.splitext(mesh)[1].lower() not in ('.fbx', '.obj', '.glb', '.gltf') or not os.path.isfile(mesh):
         raise RuntimeError('job mesh missing or not a model file')
+    hm = job.get('high_mesh')
+    if hm and (os.path.splitext(str(hm))[1].lower() not in ('.fbx', '.obj') or not os.path.isfile(str(hm))):
+        raise RuntimeError('job high_mesh missing or not an fbx/obj file')
     bc = job.get('basecolor')
     if bc and (os.path.splitext(str(bc))[1].lower() not in ('.png', '.jpg', '.jpeg') or not os.path.isfile(str(bc))):
         raise RuntimeError('job basecolor missing or not an image')

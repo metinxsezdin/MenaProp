@@ -228,7 +228,10 @@ def main():
     job_path = os.path.abspath(a.job)
     out_dir = os.path.dirname(job_path)
     done = os.path.join(out_dir, 'done.json')
-    tools = os.path.dirname(os.path.abspath(__file__))
+    # folder with prop_fakebake.py for Painter; inside MenaProp.exe __file__ is in the bundle, so use the package root
+    root = os.environ.get('PROP_ROOT')
+    tools = os.path.join(root, 'substance') if root and os.path.isfile(os.path.join(root, 'substance', 'prop_fakebake.py')) \
+        else os.path.dirname(os.path.abspath(__file__))
     exe = painter_exe()
     started = time.time()
 

@@ -39,22 +39,42 @@ Done by the panel itself (it asks Claude with the image and saves the finished j
 found anyway: open the input picture, write the prompt from `prompts/flatten_sheet_prompt.md` (current version) plus a
 "Pieces of this object: ..." line into the job's `prompt` field. No credits, no Tripo.
 
-## Job kind "run" (costs Tripo credits, about 45)
+## Job kind "run" (costs Tripo credits: ONE paid task, a textured HD v3.5 model)
 
-Run folder: `<runs>/<name>_tripo/`.
-1. Tripo MCP: `tripo_create_image_upload_grant` -> curl PUT the file -> `tripo_image_to_model`
-   (family smart_mesh, Nexus-v1.0-20260214, texture false, face_limit = settings.faceLimit, never above 5000).
-2. Poll `tripo_get_model_task`; then `tripo_texture_model` (same image_key, standard, delight false, original_image); poll.
-3. `tripo_get_model_asset` -> `sh tripo/prepare_model.sh "<model_url>" <run folder> <name>` (shots sheet = the model picture).
-4. Write `<run folder>/substance/job.json`: mesh, basecolor, out_dir, name,
-   stages [setup, shape, normal, bake, material_oxidized_silver, export_unity], shots [], size_log2 (10 or 11),
-   work_size_log2 11, quit true. Depth: set PropJob height_depth from settings.depthCm (job key `height_depth`; add support if missing).
-5. Start with the PowerShell tool: `substance/run_job.ps1 -Job <job.json>` (add `-TimeoutMin N` for big props, default 15).
-   It BLOCKS until the job is finished and Painter is closed. Painter runs on a hidden desktop (never on the user's
-   screen) inside a Windows Job Object: when the run ends for any reason, Painter and its child processes are killed.
-   Exit code 0 = done.json ok and every read-back check passed; otherwise read done.json (`error`, `checks_failed`),
-   checks.json, job_log.txt and, after a timeout, hung_<time>.png. `-Visible` shows Painter for debugging.
+The MenaProp app (app/) does all of this by itself now; this section is for doing it by hand.
+CURRENT FLOW (2026-12-05, replaces the two-model steps below): one textured HD model from Tripo, the low is made
+from it in Blender.
+1. Upload the image; `tripo_image_to_model` family hd, v3.5-20261108, texture true, texture_quality standard,
+   delight true, geometry_quality standard, face_limit = settings.highFaces (default 1000000); wait; get its model_url.
+2. `python -I run_prop.py --name <name> --high-url "<HD model_url>" --face-limit <5000> --size-log2 <10|11>`
+   (no low: Blender decimates the HD to the face budget, Smart UV Project, bakes the HD's colour onto it, then Painter
+   bakes normal / AO / curvature from the HD).
+
+OLD two-model flow (kept for reference; separate generations do not bake well):
+Input: the concept image of the WHOLE object (no flattened parts sheet any more, 2026-12-05). Two Tripo models of the
+same image are made and Painter bakes the high one onto the low one.
+1. Tripo MCP: `tripo_create_image_upload_grant` -> curl PUT the file once; both models use the same image_key.
+2. Start both (they may run at the same time):
+   - HIGH: `tripo_image_to_model` family hd, model_version v3.5-20261108, texture false, geometry_quality standard,
+     face_limit = settings.highFaces (default 1000000).
+   - LOW: `tripo_image_to_model` family smart_mesh, model_version Nexus-v2.0-20260801, texture false, quad true,
+     face_limit = settings.faceLimit (never above 5000: the rule is 5000 faces for the whole prop).
+   Poll each with `tripo_get_model_task` until success.
+3. Texture the LOW only: `tripo_texture_model` (source = the low's model id, same image_key, standard, delight false,
+   texture_alignment original_image); poll. The high needs no texture: only its shape is baked.
+4. `tripo_get_model_asset` for the HIGH model and for the TEXTURED low model -> their `model_url`s (glb or fbx; both work).
+5. Everything else is ONE command (PowerShell tool; it blocks, usually 1-3 minutes):
+   `python -I run_prop.py --name <name> --high-url "<high model_url>" --low-url "<textured low model_url>" --size-log2 <10|11>`
+   It downloads both, aligns the low onto the high in Blender (bbox fit + ICP; the two generations never line up by
+   themselves), makes the model picture, runs Painter hidden (setup, bake_high, material_oxidized_silver,
+   export_unity; Painter is always closed afterwards), renders the preview and the maps sheet.
+   Exit code 0 = every step and every Painter check passed. Read `<run folder>/summary.json` either way:
+   `steps.align.after` (how far apart the models still are, % of the size; p95 above ~5% means bake misses),
+   `steps.align.warnings`, `steps.painter`, `steps.results` (files to upload), `error`.
    If a Painter is already open, the job refuses to start: never close a Painter the user opened.
-6. `sh tripo/blender.sh --background --factory-startup --python tripo/preview_pbr.py -- ...` for the render (always call
-   Blender through blender.sh: it uses the Blender installed on this machine); build a maps sheet with ImageMagick.
-Idempotency keys: `<name>-<file>-<stage>-NN`; a new key only for a new intent.
+   Run folder: `<runs>/<name>_tripo/` (Painter files in `substance/`, model picture in `shots/<name>_sheet.jpg`).
+6. Upload `shots/<name>_sheet.jpg` (sheet), `<name>_preview_persp.png` (preview) and `<name>_maps.jpg` (maps).
+Idempotency keys: `<name>-<file>-<stage>-NN` (stages: high, low, texture); a new key only for a new intent.
+Free test of steps 5-6 (no Tripo): `blender -b --factory-startup --python tests/make_test_pair.py -- <dir>`, then
+`python -I run_prop.py --name test --high-file <dir>/test_high.glb --low-file <dir>/test_low.fbx --out <dir>/run`.
+The old fake-normal chain (stages shape, normal, bake) still exists for single-model runs.

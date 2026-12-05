@@ -70,6 +70,10 @@ class PropJob:
     # surface (uniform until nc defines the material rules)
     metallic: float = 1.0
     roughness: float = 0.35
+    # bake_high: real high-poly (Tripo HD) baked onto the low-poly (Tripo Smart Mesh)
+    high_mesh: str = ''             # high-poly fbx/obj, already aligned to the low (tripo/prepare_pair.py)
+    bake_frontal: float = 0.03      # max frontal / rear ray distance, relative to the bounding box
+    bake_rear: float = 0.03
     # filled in while running
     normal_png: str = ''
     files: dict = dataclasses.field(default_factory=dict)
@@ -395,15 +399,138 @@ def bake(job: PropJob, on_done=None):
     baking.bake_async(tset)
 
 
+# ---------------------------------------------------------------- 4b bake from a real high-poly
+# 2026-12-05 (Metin): instead of the fake normal from the base colour, Tripo makes the same object twice
+# (HD v3.5 = high, Smart Mesh P2 = low) and Painter bakes the high onto the low. The baked tangent normal becomes the
+# Normal mesh map, so the Normal_OpenGL export carries the high-poly detail; AO / curvature / thickness read the high too.
+HIPOLY_KEYS = ('HipolyMesh', 'HighPolyMesh', 'HighDefinitionMeshes')            # VERIFY: logged every run
+FRONTAL_KEYS = ('MaxFrontalDistance', 'FrontalDistance')
+REAR_KEYS = ('MaxRearDistance', 'RearDistance')
+RELATIVE_KEYS = ('RelativeToBoundingBox', 'Relative')
+
+
+def _pick(common, keys):
+    return next((k for k in keys if k in common), None)
+
+
+def _prop_value(prop):
+    try:
+        return prop.value()
+    except Exception as e:  # noqa: BLE001
+        return 'unreadable: %s' % e
+
+
+def bake_high(job: PropJob, on_done=None):
+    if not job.high_mesh or not os.path.isfile(job.high_mesh):
+        raise RuntimeError('bake_high needs high_mesh (the aligned high-poly fbx)')
+    tset, _ = _stack()
+    p = baking.BakingParameters.from_texture_set(tset)
+    common = p.common()
+    _say('baker common keys: %s' % sorted(common.keys()))
+    hk, fk, rk, relk = (_pick(common, k) for k in (HIPOLY_KEYS, FRONTAL_KEYS, REAR_KEYS, RELATIVE_KEYS))
+    _check(job, 'baker has a high-poly setting', hk is not None, 'keys tried %s' % (HIPOLY_KEYS,))
+    url = 'file:///' + os.path.abspath(job.high_mesh).replace('\\', '/')
+    values = {common[OUTPUT_SIZE_KEY]: (job.work_size_log2, job.work_size_log2), common[hk]: url}
+    lk = _pick(common, LOW_AS_HIGH_KEYS)
+    if lk:
+        values[common[lk]] = False
+    if relk:
+        values[common[relk]] = True
+    if fk:
+        values[common[fk]] = float(job.bake_frontal)
+    if rk:
+        values[common[rk]] = float(job.bake_rear)
+    baking.BakingParameters.set(values)
+    p = baking.BakingParameters.from_texture_set(tset)
+    common = p.common()
+    got = str(_prop_value(common[hk]))
+    _say('baker settings now: %s' % {k: _prop_value(common[k]) for k in (hk, fk, rk, relk, lk) if k})
+    _check(job, 'high-poly set for the bake', os.path.basename(job.high_mesh).lower() in got.lower(), got)
+    if lk:
+        _check(job, 'low-as-high is off', _prop_value(common[lk]) is False, _prop_value(common[lk]))
+
+    usages = [ts.MeshMapUsage.Normal, ts.MeshMapUsage.WorldSpaceNormal, ts.MeshMapUsage.ID, ts.MeshMapUsage.AO,
+              ts.MeshMapUsage.Curvature, ts.MeshMapUsage.Position, ts.MeshMapUsage.Thickness]
+    p.set_textureset_enabled(True)
+    p.set_enabled_bakers(usages)
+    method = getattr(baking.CurvatureMethod, 'FromMesh', None)
+    if method is not None:
+        p.set_curvature_method(method)                 # real geometry now, not the normal map
+
+    def _ended(evt):
+        event.DISPATCHER.disconnect(event.BakingProcessEnded, _ended)
+        status = str(getattr(evt, 'status', evt))
+        _say('bake ended: %s' % status)
+        _check(job, 'bake finished', 'Success' in status, status)
+        missing = [u.name for u in usages if tset.get_mesh_map_resource(u) is None]
+        _check(job, 'baked maps present', not missing, 'missing: %s' % missing if missing else '%d maps' % len(usages))
+        if on_done:
+            on_done()
+
+    _connect(event.BakingProcessEnded, _ended)
+    baking.bake_async(tset)
+
+
+# ---------------------------------------------------------------- export the baked mesh maps (for the Designer material)
+# 2026-12-05: the material is made in Substance Designer from masks (cavity, edges, ...), so Painter only bakes and
+# hands over the maps. Grey maps are written as single-channel PNGs, the normal as OpenGL RGB.
+MESHMAPS = [  # file suffix, Painter mesh map name, grey?
+    ('AO', 'ambient_occlusion', True),
+    ('Curvature', 'curvature', True),
+    ('Thickness', 'thickness', True),
+    ('Position', 'position', False),
+    ('WorldNormal', 'world_space_normals', False),
+]
+
+
+def export_meshmaps(job: PropJob):
+    maps = []
+    for suffix, src, grey in MESHMAPS:
+        if grey:
+            maps.append(_map('%s_%s' % (job.name, suffix), [_ch('L', 'meshMap', src, 'L')]))
+        else:
+            maps.append(_map('%s_%s' % (job.name, suffix), [_ch(c, 'meshMap', src, c) for c in 'RGB']))
+    maps.append(_map(job.name + '_NormalGL', [_ch(c, 'virtualMap', NORMAL_VIRTUAL, c) for c in 'RGB']))
+    files = _export(job, maps, job.size_log2 + 1 if job.size_log2 < 12 else job.size_log2, 'meshmaps')
+    job.files['meshmaps'] = files
+    names = sorted(os.path.basename(f) for f in files)
+    want = [s for s, _, _ in MESHMAPS] + ['NormalGL']
+    _check(job, 'mesh maps: all exported', all(any('_%s.' % w in n for n in names) for w in want), names)
+    for f in files:
+        info = _png_info(f)
+        _check(job, 'mesh maps: ' + os.path.basename(f), info is not None and info[0] == info[1] and info[0] >= 512, info)
+    spp = os.path.join(job.out_dir, job.name + '.spp')
+    project.save_as(spp)
+    _check(job, 'project saved', os.path.isfile(spp) and os.path.getsize(spp) > 0, spp)
+    return files
+
+
+# ---------------------------------------------------------------- stage registry (read by prop_job_hook.py)
+# The hook only dispatches: which stages exist, which are asynchronous and how a job file maps to PropJob live here,
+# so updating the repo is enough and the copy in Painter's startup folder rarely has to change.
+STAGES = ('setup', 'shape', 'normal', 'normal_variants', 'bake', 'bake_high', 'surface', 'material_oxidized_silver',
+          'export_unity', 'export_meshmaps')
+ASYNC_STAGES = ('bake', 'bake_high')                   # called with on_done
+STAGE_FUNCS = {'normal': 'normal_pass'}
+
+
+def job_from_dict(d):
+    j = PropJob(mesh=d['mesh'], basecolor=d.get('basecolor', ''), out_dir=d['out_dir'], name=d['name'],
+                size_log2=int(d.get('size_log2', 10)), work_size_log2=int(d.get('work_size_log2', 11)),
+                height_depth=float(d.get('height_depth', 4.0)), high_mesh=d.get('high_mesh', ''),
+                bake_frontal=float(d.get('bake_frontal', 0.03)), bake_rear=float(d.get('bake_rear', 0.03)))
+    j.variants = d.get('variants')
+    return j
+
+
 # ---------------------------------------------------------------- surface (placeholder until nc's material rules)
 def surface(job: PropJob):
     _, stack = _stack()
     f = ls.insert_fill(ls.InsertPosition.from_textureset_stack(stack))
     f.set_name('Surface_MetalRough')
     f.active_channels = {ts.ChannelType.Metallic, ts.ChannelType.Roughness}
-    from substance_painter.colormanagement import Color
-    f.set_source(ts.ChannelType.Metallic, Color(job.metallic, job.metallic, job.metallic))
-    f.set_source(ts.ChannelType.Roughness, Color(job.roughness, job.roughness, job.roughness))
+    _set_color(f, ts.ChannelType.Metallic, (job.metallic,) * 3, colour=False)
+    _set_color(f, ts.ChannelType.Roughness, (job.roughness,) * 3, colour=False)
     # TODO (nc): part-based rules (dial = nacre, glass, letters = brass ...) via ID map or Tripo part list.
 
 
@@ -423,26 +550,76 @@ OXIDIZED_SILVER = [
 ]
 
 
+def _set_color(fill, channel, rgb, colour=True):
+    """Uniform colour on a fill. Painter 12.2 refuses a Color without (or with a generic) colour space in a legacy
+    colour-managed project ("Can't use a non legacy color space ..."), 11.x took any: try each form in turn."""
+    from substance_painter import colormanagement as cm
+    if colour:
+        spaces = (None, cm.GenericColorSpace.sRGB, cm.LegacyColorSpace.sRGB)
+    else:
+        spaces = (None, cm.GenericColorSpace.Raw)
+    errors = []
+    for sp in spaces:
+        try:
+            fill.set_source(channel, cm.Color(*rgb, sp) if sp is not None else cm.Color(*rgb))
+            return sp
+        except ValueError as e:
+            errors.append('%s: %s' % (sp, e))
+    # Fallback (Painter 12.2, legacy colour management refuses every uniform colour): a tiny solid-colour PNG as the
+    # fill's bitmap. Base colour bitmaps are read as sRGB, metallic / roughness as data: the same meaning as above.
+    _say('uniform colour refused (%s); using a solid-colour bitmap' % ' | '.join(errors))
+    png = _solid_png(rgb)
+    rid = resource.import_project_resource(png, resource.Usage.TEXTURE).identifier()
+    fill.set_source(channel, rid)
+    return 'bitmap ' + os.path.basename(png)
+
+
+_SOLID_DIR = None
+
+
+def _solid_png(rgb):
+    """4x4 PNG of one colour (0-1 floats), written with zlib only (no image library inside Painter)."""
+    import struct, tempfile, zlib
+    global _SOLID_DIR
+    if _SOLID_DIR is None:
+        _SOLID_DIR = tempfile.mkdtemp(prefix='prop_solids_')
+    px = bytes(max(0, min(255, int(round(v * 255)))) for v in rgb[:3])
+    path = os.path.join(_SOLID_DIR, 'solid_%02x%02x%02x.png' % tuple(px))
+    if not os.path.isfile(path):
+        raw = b''.join(b'\x00' + px * 4 for _ in range(4))
+
+        def chunk(tag, data):
+            return struct.pack('>I', len(data)) + tag + data + struct.pack('>I', zlib.crc32(tag + data) & 0xffffffff)
+        with open(path, 'wb') as f:
+            f.write(b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', 4, 4, 8, 2, 0, 0, 0))
+                    + chunk(b'IDAT', zlib.compress(raw)) + chunk(b'IEND', b''))
+    return path
+
+
 def material_oxidized_silver(job: PropJob):
-    from substance_painter.colormanagement import Color
     _, stack = _stack()
     chans = [ts.ChannelType.BaseColor, ts.ChannelType.Metallic, ts.ChannelType.Roughness]
     for name, col, metal, rough, mask, opacity in OXIDIZED_SILVER:
         f = ls.insert_fill(ls.InsertPosition.from_textureset_stack(stack))     # inserted on top
         f.set_name(name)
         f.active_channels = set(chans)
-        f.set_source(ts.ChannelType.BaseColor, Color(*col))
-        f.set_source(ts.ChannelType.Metallic, Color(metal, metal, metal))
-        f.set_source(ts.ChannelType.Roughness, Color(rough, rough, rough))
+        sp = _set_color(f, ts.ChannelType.BaseColor, col)
+        _set_color(f, ts.ChannelType.Metallic, (metal,) * 3, colour=False)
+        _set_color(f, ts.ChannelType.Roughness, (rough,) * 3, colour=False)
+        _say('colour space used for %s: %s' % (name, sp))
         if mask:
             f.add_mask(ls.MaskBackground.Black)
             ls.insert_smart_mask(ls.InsertPosition.inside_node(f, ls.NodeStack.Mask), _find(mask, 'smartmask'))
         if opacity < 1.0:
             for c in chans:
                 f.set_opacity(opacity, c)
-        got = _uniform(f, ts.ChannelType.BaseColor)
-        _check(job, 'material %s colour' % name, isinstance(got, tuple) and all(abs(a - b) < 0.02 for a, b in zip(got, col)),
-               'set %s, read %s' % (col, got))
+        if str(sp).startswith('bitmap'):
+            src = f.get_source(ts.ChannelType.BaseColor)
+            _check(job, 'material %s colour' % name, type(src).__name__ == 'SourceBitmap', '%s (%s)' % (sp, type(src).__name__))
+        else:
+            got = _uniform(f, ts.ChannelType.BaseColor)
+            _check(job, 'material %s colour' % name, isinstance(got, tuple) and all(abs(a - b) < 0.02 for a, b in zip(got, col)),
+                   'set %s, read %s' % (col, got))
         if mask:
             _check(job, 'material %s mask' % name, f.has_mask() and len(f.mask_effects()) > 0, '%d mask effect(s)' % len(f.mask_effects()))
         _say('material layer %s (mask %s)' % (name, mask))

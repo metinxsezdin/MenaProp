@@ -31,8 +31,15 @@ if ($prev) {
     New-Item -ItemType Directory -Force $dst | Out-Null
     $prev | Move-Item -Destination $dst
 }
-$runner = Join-Path $PSScriptRoot 'run_hidden.py'
-$pyArgs = @($runner, '--job', $jobPath, '--timeout-min', $TimeoutMin)
+$pyArgs = @('--job', $jobPath, '--timeout-min', $TimeoutMin)
 if ($Visible) { $pyArgs += '--visible' }
-& python @pyArgs
+if ($env:PROP_RUNNER -and (Test-Path $env:PROP_RUNNER)) {
+    # MenaProp.exe carries run_hidden.py (no Python needed). It is a windowed exe, which '&' would not wait for:
+    # Start-Process -Wait does, and gives its exit code. Arguments with spaces are quoted by hand (PowerShell 5.1).
+    $argList = @('--run-hidden') + ($pyArgs | ForEach-Object { if ("$_" -match '\s') { '"' + $_ + '"' } else { "$_" } })
+    $p = Start-Process -FilePath $env:PROP_RUNNER -ArgumentList $argList -Wait -PassThru -NoNewWindow
+    exit $p.ExitCode
+} else {
+    & python (Join-Path $PSScriptRoot 'run_hidden.py') @pyArgs
+}
 exit $LASTEXITCODE

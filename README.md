@@ -1,8 +1,8 @@
 # MenaProp (PropPipeline) 0.3.0
 
-Concept image in, game-ready prop textures out: flat parts sheet (Higgsfield) -> Tripo low-poly + texture ->
-Substance 3D Painter (normal from base colour, baked maps, oxidized silver) -> Unity URP textures.
-First working version, tested on one lantern.
+Concept image in, game-ready prop textures out: Tripo makes one textured HD v3.5 model -> Blender makes the low-poly
+from it (decimate to the face budget, UV, colour bake) -> Substance 3D Painter bakes the HD onto the low (normal, AO,
+curvature), oxidized silver -> Unity URP textures. Everything runs from the MenaProp app.
 
 ## Install on a new computer
 
@@ -14,19 +14,24 @@ The same file is in this repository as `setup/MenaProp-Kur.cmd`.
 
 ## Start
 
-Double-click `MenaProp.cmd` (the desktop shortcut after installing). It opens Claude Code in this folder as the MenaProp
-worker: on start it does the jobs waiting in the panel, and later it runs again when you type "işle" in its
-window (it does not poll). The first start runs a short setup (finds Substance Painter and Blender, installs the
-Painter job hook).
-
-The control panel is the Prop Panel artifact on claude.ai (the owner shares its link). It works from a phone or a
-computer. Each job runs on the computer of the person who added it: the panel records who added it, and every person's
-own Claude takes only their own jobs, with their own Tripo account and credits.
+Double-click `MenaProp.cmd` (the desktop shortcut after installing). It opens the MenaProp app window; keep the small
+console window open while you use it. The first start runs a short setup (finds Substance Painter and Blender,
+installs the Painter job hook).
 
 ## How it runs
 
-Drop an image in the panel, choose "Flatten prompt'u yaz" or "Full proses", press "Sıraya ekle". The panel uploads the
-image and adds the job. Your Claude does it when you open MenaProp or type "işle" in its window. Claude follows `CLAUDE_RUNBOOK.md` and writes status, the model picture and the render back to the panel.
+Drop the concept image of the whole object in the app, give it a name, press "Başlat". The app runs the job on this
+computer, one job at a time, and shows each step, the model picture, the render and the Unity maps:
+1. Tripo (paid, one task): Claude Code runs headless inside the app and does only the Tripo MCP calls (upload, one
+   textured HD v3.5 model), with your own Tripo account and credits. Tripo Studio credits can only be used through
+   the web app or the MCP, which is why Claude Code is embedded.
+2. Free: `run_prop.py` downloads the HD, makes the low from it in Blender, bakes in Substance Painter (hidden, always
+   closed), renders. "Kendi modellerim" runs step 2 with your own high file (and optionally a low). "Kredisiz tekrar"
+   re-runs step 2 of a finished job with the model it already downloaded. "Devam et" continues a failed job; finished Tripo tasks are not
+charged again (same idempotency keys). Outputs: `<runs>/<name>_tripo/`.
+
+The older claude.ai Prop Panel artifact + Claude worker flow (`panel/`, `CLAUDE_RUNBOOK.md`) still exists but the app
+replaces it.
 
 ## Needs
 
@@ -37,9 +42,13 @@ and stores them in `%LOCALAPPDATA%\PropPipeline\config.json`; run `install.ps1` 
 
 | Path | What |
 |---|---|
-| `MenaProp.cmd` | opens Claude Code as the MenaProp worker (one-time setup on first start) |
+| `MenaProp.cmd` | opens the MenaProp app (one-time setup on first start) |
+| `app/` | the app: local server (`server.py`), its window (`index.html`), the Tripo step through headless Claude Code (`tripo_agent.py`) |
 | `setup/MenaProp-Kur.cmd` | automatic installer for a new computer (also offered by the panel) |
 | `install.ps1` | per-machine setup |
+| `designer/` | the prop material (Substance Designer, mask based): `prop_material.sbs` / `.sbsar` and `build_prop_material.py` that builds it through the Designer MCP |
+| `run_prop.py` | everything after the Tripo steps in one command: align high + low, Painter bake, render, maps |
+| `tests/make_test_pair.py` | synthetic high + low pair to test `run_prop.py` without Tripo credits |
 | `panel/` | source of the Prop Panel artifact page, and the script that embeds the installer in it |
 | `prompts/flatten_sheet_prompt.md` | Higgsfield prompt for the flat parts sheet |
 | `tripo/` | download + prepare a Tripo model, Blender helpers |
