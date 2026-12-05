@@ -63,6 +63,8 @@ pre{white-space:pre-wrap;word-break:break-word;background:var(--bg);border:1px s
 details summary{cursor:pointer;font-size:13px;color:var(--quiet)}
 .kv{font-size:13px;color:var(--quiet)}
 ol.how{margin:0;padding-left:20px;font-size:14px}ol.how li{margin:4px 0}
+.cmd{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:4px 0}
+.cmd code{background:var(--bg);border:1px solid var(--rule);border-radius:6px;padding:4px 8px;font:12.5px ui-monospace,Consolas,monospace;word-break:break-all}
 .box{position:fixed;inset:0;background:rgba(0,0,0,.82);display:none;place-items:center;padding:20px;z-index:10;cursor:zoom-out}
 .box.on{display:grid}.box img{max-width:100%;max-height:100%;border-radius:8px}
 </style>
@@ -119,6 +121,11 @@ ol.how{margin:0;padding-left:20px;font-size:14px}ol.how li{margin:4px 0}
     <ol class="how" id="how"></ol>
     <p class="note" style="margin-top:8px">Gelen klasörü: <b id="cfgInbox">(okunuyor)</b><br>Run klasörü: <b id="cfgRuns">(okunuyor)</b><br>Paket: <b id="cfgPkg">(okunuyor)</b><span id="cfgApps"></span></p>
     <p class="note" style="margin-top:8px">Tripo adımları kredi harcar (bir full proses için referans değer yaklaşık 45).</p>
+  </section>
+  <section class="card">
+    <h2>Kurulum (yeni bilgisayar)</h2>
+    <ol class="how" id="setup"></ol>
+    <p class="note" style="margin-top:8px">Bilgisayarda yerel paneli kullan; bu sayfanın artifact sürümü telefon ve kurulum bilgisi için.</p>
   </section>
 </div>
 <div class="box" id="box" role="dialog" aria-label="Büyük görsel"><img id="boxImg" alt=""></div>
@@ -290,6 +297,24 @@ function renderJobs(){
 $('box').addEventListener('click', () => $('box').classList.remove('on'));
 document.addEventListener('keydown', e => { if (e.key === 'Escape') $('box').classList.remove('on'); });
 
+// ---------- setup card
+let setupRepo = null;
+function setupCard(repo){
+  setupRepo = repo || '';
+  const root = $('setup'); root.replaceChildren();
+  const li = (...nodes) => { const e = el('li'); nodes.forEach(n => e.append(typeof n === 'string' ? document.createTextNode(n) : n)); root.append(e); };
+  const link = (t, u) => { const a = el('a', '', t); a.href = u; a.rel = 'noopener noreferrer'; return a; };
+  const cmd = text => { const w = el('span', 'cmd'); const b = el('button', 'small', 'Kopyala'); const n = el('span', 'note', ''); b.addEventListener('click', () => copy(text, n)); w.append(el('code', '', text), b, n); return w; };
+  li('Şunları kur: ', link('Git for Windows', 'https://git-scm.com/download/win'), ', ', link('Python 3', 'https://www.python.org/downloads/'), ' (kurulumda "Add python.exe to PATH" işaretli olsun), ',
+     link('ImageMagick', 'https://imagemagick.org/script/download.php#windows'), ', ', link('Blender', 'https://www.blender.org/download/'), ', ',
+     link('Substance 3D Painter', 'https://www.adobe.com/products/substance3d/apps/painter.html'), ' ve ', link('Claude Code', 'https://claude.com/claude-code'), '.');
+  if (setupRepo) li('Paketi indir (önce GitHub davetini kabul et): ', cmd('git clone ' + setupRepo));
+  else li('Paketi indir: repo adresini panelin sahibinden iste, sonra git clone ile indir.');
+  li("Claude Code'a Tripo'yu bağla ve kendi Tripo hesabınla giriş yap: ", cmd('claude mcp add --transport http --scope user tripo https://msapi.tripo3d.ai/mcp'), cmd('claude mcp login tripo'));
+  li("İndirdiğin klasörde MenaProp.cmd dosyasına çift tıkla. İlk açılışta kısa bir kurulum yapar (Painter ve Blender'ı bulur, klasörleri oluşturur), sonra yerel paneli açar.");
+  li('Görseli panele bırak, sıraya ekle; aynı klasörde açtığın Claude Code oturumuna "paneli işle" yaz.');
+}
+
 // ---------- state
 let lastJobs = '';
 function showWorker(){
@@ -308,6 +333,7 @@ function onState(st){
     if (c.inbox) $('cfgInbox').textContent = String(c.inbox);
     if (c.runs) $('cfgRuns').textContent = String(c.runs);
     if (c.package) $('cfgPkg').textContent = String(c.package);
+    const repo = safeUrl(c.repo); if (repo !== setupRepo) setupCard(repo);
     const doc = safeUrl(c.doc); if (doc){ $('docLink').href = doc; $('docNote').hidden = false; }
     const art = safeUrl(c.artifact); const al = $('artLink'); if (al && art){ al.href = art; al.hidden = false; }
     if (c.painter || c.blender){ const a = $('cfgApps'); a.replaceChildren(document.createElement('br'), document.createTextNode('Bu bilgisayarda: Painter ' + String(c.painter_version || '?') + ' · ' + String(c.blender || 'Blender bulunamadı'))); }
@@ -332,6 +358,7 @@ function modeTexts(){
   }
 }
 async function init(){
+  setupCard('');
   try { store = LOCAL ? localStore() : await artifactStore(); } catch (e) { store = null; }
   modeTexts();
   if (!store){ setStatus('Veri bağlantısı kurulamadı. İşler görünmez, yeni iş eklenemez.', true); loaded = true; renderJobs(); refreshAdd(); return; }

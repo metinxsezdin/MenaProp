@@ -203,7 +203,8 @@ class Handler(BaseHTTPRequestHandler):
                 'config': {'inbox': c['inbox'], 'runs': c['runs'], 'package': os.path.dirname(HERE),
                            'painter': c.get('painter', ''), 'painter_version': c.get('painter_version', ''),
                            'blender': c.get('blender', ''),
-                           'artifact': https_link(c.get('artifact_url')), 'doc': https_link(c.get('doc_url'))},
+                           'artifact': https_link(c.get('artifact_url')), 'doc': https_link(c.get('doc_url')),
+                           'repo': https_link(c.get('repo_url'))},
             })
         if u.path == '/files':
             p = (q.get('p') or [''])[0]

@@ -60,7 +60,7 @@ $cfg = [ordered]@{
     machine         = $env:COMPUTERNAME
     written         = (Get-Date -Format 'yyyy-MM-dd HH:mm')
 }
-foreach ($k in 'artifact_slug', 'artifact_url', 'doc_url') { if ($old -and $old.$k) { $cfg[$k] = $old.$k } }   # optional, set by hand
+foreach ($k in 'artifact_slug', 'artifact_url', 'doc_url', 'repo_url') { if ($old -and $old.$k) { $cfg[$k] = $old.$k } }   # optional, set by hand
 [IO.File]::WriteAllText((Join-Path $cfgDir 'config.json'), ($cfg | ConvertTo-Json), (New-Object Text.UTF8Encoding $false))
 
 "PropPipeline setup on $env:COMPUTERNAME"

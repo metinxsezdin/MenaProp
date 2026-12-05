@@ -18,6 +18,12 @@ nc: "bunu 100 kere yapacağız". Every run adds what was learned here. Short, da
 
 ## Rules learned
 
+- 2026-12-05 (nc) ACCESS MODEL, simplified: the key-file lock was more than needed ("o kadar manyak onlem lazim degildi").
+  Access = having the claude.ai artifact link (nc shares it). GitHub repo stays PRIVATE and is NOT deleted or force-pushed;
+  people who use it install it themselves. The plain packaged version stays on the Drive folder.
+  The locked variant (key file + core.bin) is parked in D:/menaworks/MenaProp_locked, not pushed.
+  The artifact link is treated like a key: never write it into the repo.
+
 - 2026-12-05 (nc) SECURITY: MenaProp ships LOCKED. Repo D:/menaworks/MenaProp holds only the launcher + encrypted core.bin;
   the key file (%LOCALAPPDATA%/PropPipeline/menaprop.key) is never committed, printed or sent. After changing sources here:
   bump VERSION, `python menaprop.py pack <this folder>`, commit in the repo (the pre-commit guard must pass), ask nc before pushing.
@@ -93,6 +99,11 @@ nc: "bunu 100 kere yapacağız". Every run adds what was learned here. Short, da
 | 2026-12-05 | lantern1 oxidized silver (`lantern1_tripo/substance/`) | full chain with stage `material_oxidized_silver` (Silver_Base + Dirt Cavities + Oxydation + Edges Strong smart masks), Unity files now asset-named | chain OK ~30 s; masks follow the baked maps; first look too dark / oxide too heavy, values untuned (`lantern1_oxidized_silver_preview.jpg`) | 0 |
 | 2026-12-05 | lantern1_run3 (`automation_test/lantern1_run3_tripo/`), image test_v4_exploded_lantern1.png (flat clay sheet) | Smart Mesh P1 face_limit 5000, texture 2K, full chain with oxidized silver | 4700 tris, FLAT modules (depth = 1/5 of width): frame panel, band strip, dome sector, finial, gems. Band relief comes from the normal. Dome filigree scrolls LOST (solid fan with ribs, not in the texture either). Chain OK | ~45 |
 | 2026-12-05 | Higgsfield sheet with prompt v4 (silver, no unwrap line) | nc generated 4 images | wrapped pieces again (rings, domes, cylinder cages): prompt failed, replaced by v5 | 0 |
+
+## Later (noted, not scheduled)
+
+- 2026-12-05 (nc, "ileriye not, simdilik ignore"): export textures at 4K from Substance and downscale afterwards;
+  later the downscale should be one click in the panel artifact.
 
 ## Open problems
 
