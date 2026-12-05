@@ -849,3 +849,11 @@ input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-
 .logpre{background:var(--card);border-radius:14px;padding:12px;font:11px/1.6 "IBM Plex Mono",Consolas,monospace;color:#555}
 .warnbox{background:#f6ebd7;color:#a2650f;border-radius:14px;padding:10px 12px}
 .prow{font-size:12px}
+/* "All objects": a layers glyph instead of the old letter M */
+.ph.mst{color:#fff}
+.ph.mst svg{width:15px;height:15px}
+.chead .ph.mst svg{width:22px;height:22px}
+/* objects whose working files are on another computer */
+.item .far{order:3;display:grid;place-items:center;width:20px;height:18px;border-radius:6px;background:#eaeaea;color:#8a8a8a;flex:none}
+.item .far svg{width:11px;height:11px}
+.item .far.busy{background:#fceee8;color:var(--acc);animation:pulse 1.6s ease-in-out infinite}

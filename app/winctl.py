@@ -4,12 +4,23 @@
 # Only methods may be public: pywebview walks every public attribute of a js_api object, and walking a Window object
 # from there froze the window on start.
 import ctypes
+import os
 
 
 def prepare():
     """Before the first window is made: only the bar itself drags the window, not the buttons inside it."""
     import webview
     webview.settings['DRAG_REGION_DIRECT_TARGET_ONLY'] = True
+    try:                       # our own taskbar identity, so Windows never shows an icon it remembered for the exe path
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID('MenaProp.App')
+    except (OSError, AttributeError):
+        pass
+
+
+def icon(res_dir):
+    """The app's .ico for webview.start(icon=...): every size, instead of the one size taken from the exe."""
+    p = os.path.join(res_dir, 'menaprop.ico')
+    return p if os.path.isfile(p) else None
 
 
 def round_corners(window):

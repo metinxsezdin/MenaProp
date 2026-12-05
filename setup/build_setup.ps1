@@ -50,7 +50,7 @@ $name = "MenaProp-Setup-$ver"
     --distpath (Join-Path $root 'dist') --workpath (Join-Path $work 'pyi') --specpath (Join-Path $work 'pyi') `
     --icon (Join-Path $root 'app\menaprop.ico') `
     --add-data "$payload;." --add-data "$(Join-Path $PSScriptRoot 'setup.html');." `
-    --add-data "$(Join-Path $root 'app\onboard.css');." --add-data "$(Join-Path $root 'app\onboard.js');." --add-data "$(Join-Path $root 'app\winctl.js');." --add-data "$(Join-Path $root 'app\logos');logos" --add-data "$(Join-Path $root 'app\fonts');fonts" --add-data "$(Join-Path $root 'VERSION');." `
+    --add-data "$(Join-Path $root 'app\onboard.css');." --add-data "$(Join-Path $root 'app\onboard.js');." --add-data "$(Join-Path $root 'app\winctl.js');." --add-data "$(Join-Path $root 'app\logos');logos" --add-data "$(Join-Path $root 'app\fonts');fonts" --add-data "$(Join-Path $root 'app\menaprop.ico');." --add-data "$(Join-Path $root 'VERSION');." `
     --paths (Join-Path $root 'app') --hidden-import installed --hidden-import winctl `
     (Join-Path $PSScriptRoot 'setup_main.py')
 if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed ($LASTEXITCODE)" }

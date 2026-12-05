@@ -58,7 +58,7 @@ def main():
                                 js_api=winctl.WindowApi())
     win.events.shown += lambda: winctl.round_corners(win)
     try:
-        webview.start(gui='edgechromium', private_mode=False,
+        webview.start(gui='edgechromium', private_mode=False, icon=winctl.icon(server.RES),
                       storage_path=os.path.join(server.APP_DIR, 'webview'))
     finally:
         stop()

@@ -108,7 +108,7 @@ def main():
                 f.write(out or '{}')
             api._window.destroy()
         threading.Thread(target=check, daemon=True).start()
-    webview.start(gui='edgechromium')
+    webview.start(gui='edgechromium', icon=winctl.icon(RES))
 
 
 if __name__ == '__main__':

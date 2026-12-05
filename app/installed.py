@@ -121,6 +121,10 @@ def install(payload, progress=lambda done, total, label: None, tgt=None):
     progress(1, 1, 'Adding shortcuts')
     made = [_make_shortcut(lnk, exe) for lnk in shortcuts()]
     _register(tgt, installed_version(tgt), total / 1024)
+    try:                                              # Explorer forgets the icons it cached for the old exe and shortcuts
+        ctypes.windll.shell32.SHChangeNotify(0x08000000, 0, None, None)        # SHCNE_ASSOCCHANGED
+    except (OSError, AttributeError):
+        pass
     return {'target': tgt, 'exe': exe, 'shortcuts': all(made) and bool(made)}
 
 
@@ -215,7 +219,7 @@ def uninstall(quiet=False, res_dir=None):
                 f.write(out or '{}')
             win.destroy()
         threading.Thread(target=check, daemon=True).start()
-    webview.start(gui='edgechromium')
+    webview.start(gui='edgechromium', icon=winctl.icon(res_dir or _here()))
     if state['removed']:
         remove_folder_later()
     return 1 if state['error'] and not state['removed'] else 0

@@ -47,6 +47,7 @@ import hunyuan3d  # noqa: E402
 import higgsfield_mcp  # noqa: E402
 import unity_agent  # noqa: E402
 import machine  # noqa: E402
+import shared  # noqa: E402
 from run_prop import MATERIAL_PARAMS, material_values, painter_open, PAINTER_OPEN  # noqa: E402
 
 APP_DIR = os.path.join(os.environ.get('LOCALAPPDATA', os.path.expanduser('~')), 'PropPipeline', 'app')
@@ -101,6 +102,8 @@ def update(j, **kw):
         j.update(kw)
         j['updated'] = now_ms()
         save_jobs()
+    if 'status' in kw:                     # a job started or ended: tell the shared drive now, not at the next round
+        SHARE_WAKE.set()
 
 
 def log(j, line):
@@ -550,6 +553,7 @@ def edit_action(j, tool, action):
     """POST /api/jobs/<id>/edit. Returns a short text for the UI (or raises ValueError)."""
     if tool not in EDIT_TOOLS or action not in EDIT_ACTIONS:
         raise ValueError('tool must be blender or painter; action open, apply or revert.')
+    partial_guard(j)
     if j['status'] != 'done':
         raise ValueError('Edit by hand works on a finished object.')
     if not os.path.isfile(os.path.join(j['out_dir'], '%s_low.fbx' % j['name'])):
@@ -1164,6 +1168,8 @@ def chat_note(j, text):
 def schedule(j, kind, from_chat=True):
     """Queue a free/paid run of this job; if it is running now, run it right after (one follow-up, the bigger wins)."""
     rank = {'prism': 0, 'edit_prep': 0, 'material': 1, 'edit_paint': 1, 'pipeline': 2, 'edit_mesh': 2, 'paid': 3}
+    if kind != 'prism':
+        partial_guard(j)
     if j['status'] == 'waiting':
         raise ValueError('This object has not started yet; approve its start first.')
     if j['status'] in ('queued', 'tripo', 'pipeline'):
@@ -1307,7 +1313,22 @@ def chat_turn(j, text):
         update(j, chat_thinking='is thinking', chat_trace=[])
         view = dict(j, prism_defaults=prism_defaults(j))      # read-only copy with what the chat should know
         opts = chat_options(j, j['id'], on_tool, raw=text.startswith('/'))
-        reply, actions, session, meta = chat.run_turn(view, text, MATERIAL_PARAMS, progress, opts)
+        sdir = share_dir(j)
+        if sdir:                                              # another computer may have continued this conversation
+            shared.set_busy(sdir, 'chat')
+            shared.session_in(j.get('chat_session'), sdir, j['out_dir'])
+        said = text
+        if j.get('chat_session') and not shared.local_session(j['chat_session']) and not text.startswith('/'):
+            # Claude's own conversation file is not on this computer: start a new session and tell it what was said
+            view['chat_session'] = None
+            past = shared.history_block((j.get('chat') or [])[:-1])
+            said = (past + '\n\nThe new message:\n' + text) if past else text
+            log(j, 'Chat: the earlier Claude session is not on this computer; continuing from the written conversation')
+        if away(j) and not text.startswith('/'):
+            said = ('(Note from the app: the working files of this object are on another computer, "%s". On this computer '
+                    'you can look at the results and answer, but material changes, reruns and new models cannot run here: '
+                    'do not propose those actions; say that the user can use "Work on it here" in the object menu.)\n\n' % j['home']) + said
+        reply, actions, session, meta = chat.run_turn(view, said, MATERIAL_PARAMS, progress, opts)
         if session:
             update(j, chat_session=session)
         update(j, chat_usage=usage_add(j, meta))
@@ -1321,6 +1342,9 @@ def chat_turn(j, text):
         CHAT_BUSY.discard(j['id'])
         CHAT_PROCS.pop(j['id'], None)
         update(j, chat_thinking=None, chat_trace=[])
+        if share_dir(j):                                      # the conversation file and the record go to the drive now
+            shared.session_out(j.get('chat_session'), share_dir(j))
+            SHARE_WAKE.set()
 
 
 def chat_stop(key):
@@ -1731,6 +1755,201 @@ def setup_act(d, port):
     return setup_state()
 
 
+# ------------------------------------------------------------------ shared drive: objects and chats on every computer
+# See app/shared.py. A background loop pushes what changed here and brings in what changed elsewhere; the newer
+# record of an object wins. Objects that came from another computer are "partial" (no heavy working files).
+SHARE = {'on': False, 'error': '', 'dir': '', 'count': 0, 'pushed': {}, 'seen': {}, 'remote_upd': {}, 'busy': {}, 'want': {}, 't': 0}
+SHARE_WAKE = threading.Event()
+PARTIAL_MSG = ('The working files of this object are on %s. Here you can read and continue the chat, look at the result, '
+               'send it to Prism or export it. To change it here, use "Work on it here" in its menu.')
+
+
+def share_dir(j):
+    """The object's folder on the shared drive, or '' when sharing is off / away."""
+    return os.path.join(SHARE['dir'], j['id']) if SHARE['on'] and SHARE['dir'] else ''
+
+
+def away(j):
+    """True when this object's home (the computer with its working files) is another computer."""
+    return bool(j.get('home')) and j['home'] != shared.me()
+
+
+def partial_guard(j):
+    if away(j):
+        raise ValueError(PARTIAL_MSG % j['home'])
+
+
+def takeover_ask(j):
+    """POST /api/jobs/<id>/takeover: ask the object's home computer for its working files."""
+    sdir = share_dir(j)
+    if not sdir:
+        raise ValueError('Turn on "Share on the project drive" first.')
+    if not away(j):
+        raise ValueError('The working files of this object are already on this computer.')
+    b = shared.busy_elsewhere(sdir)
+    if b:
+        raise ValueError('This object is in use on %s right now (%s). Ask again when it is done.' % (b['who'], b['what']))
+    shared.ask(sdir)
+    SHARE_WAKE.set()
+    return 'Asked %s. It hands the object over as soon as MenaProp is open there.' % j['home']
+
+
+def share_local_dir(name):
+    cfg = config()
+    out = os.path.join(cfg['runs'], name + '_tripo')
+    n = 2
+    while os.path.exists(out) or any(x.get('out_dir') == out for x in JOBS):
+        out = os.path.join(cfg['runs'], '%s_tripo_%d' % (name, n)); n += 1
+    return out
+
+
+def share_take(j, rec, sdir, new):
+    """Put a record from the drive into job j (a new partial object, or an update of one we already have)."""
+    running = rec.get('status') in ('queued', 'tripo', 'pipeline', 'waiting')
+    keep = ('chat', 'chat_session', 'chat_usage', 'chat_model', 'chat_effort', 'chat_mode', 'prism', 'costs', 'material')
+    src = shared.from_record(rec, j['out_dir'])
+    for k in keep:
+        if k in src:
+            j[k] = src[k]
+    j['home'] = rec.get('home') or rec.get('writer') or '?'
+    if new or away(j):
+        for k in ('settings', 'summary', 'error', 'finished', 'image', 'provider', 'prism_asset', 'tripo', 'hunyuan', 'log'):
+            if k in src:
+                j[k] = src[k]
+        shared.pull_files(sdir, j['out_dir'])
+        has = os.path.isfile(os.path.join(j['out_dir'], '%s_low.fbx' % j['name']))
+        j['status'] = ('done' if has else 'canceled') if running else rec.get('status') or 'done'
+        j['step'] = 'Running on %s' % rec.get('writer', '?') if running else rec.get('step') or ''
+    j['updated'] = rec.get('updated') or now_ms()
+
+
+def share_sync():
+    s = settings_get()
+    why = shared.available(s)
+    SHARE.update(on=why == '', error='' if why in ('', 'off') else why, dir=shared.root(s) if why == '' else '', t=time.time())
+    if why:
+        SHARE.update(busy={}, count=0)
+        return
+    sroot = SHARE['dir']
+    os.makedirs(sroot, exist_ok=True)
+    hidden = set(s.get('share_hidden') or [])
+    remote = shared.listing(sroot)
+    changed = False
+    for jid, sdir in remote.items():                   # ---- what changed on the drive
+        try:
+            mt = os.path.getmtime(os.path.join(sdir, 'object.json'))
+        except OSError:
+            continue
+        if SHARE['seen'].get(jid) == mt:
+            continue
+        rec = shared.read(sdir)
+        if not rec or rec['id'] != jid:
+            continue
+        SHARE['seen'][jid] = mt
+        SHARE['remote_upd'][jid] = rec.get('updated') or 0
+        if jid in hidden:
+            continue
+        with LOCK:
+            j = job(jid)
+            if j is None:
+                name = str(rec.get('name') or '')
+                if not re.fullmatch(r'[A-Za-z0-9_]{1,60}', name):
+                    continue
+                out = share_local_dir(name)
+                os.makedirs(out, exist_ok=True)
+                j = {'id': jid, 'name': name, 'mode': rec.get('mode') or 'tripo', 'created': rec.get('created') or now_ms(),
+                     'out_dir': out, 'log': [], 'tripo': {}, 'settings': {}}
+                share_take(j, rec, sdir, True)
+                JOBS.insert(0, j)
+                JOBS.sort(key=lambda x: -(x.get('created') or 0))
+                SHARE['pushed'][jid] = j['updated']
+                changed = True
+            elif (rec.get('updated') or 0) > (j.get('updated') or 0) and rec.get('writer') != shared.me() \
+                    and j['status'] not in ('queued', 'tripo', 'pipeline') and jid not in CHAT_BUSY:
+                share_take(j, rec, sdir, False)
+                SHARE['pushed'][jid] = j['updated']
+                changed = True
+    if changed:
+        save_jobs()
+    busy = {}
+    with LOCK:
+        local = list(JOBS)
+    for j in local:                                    # ---- what changed here
+        jid, sdir = j['id'], os.path.join(sroot, j['id'])
+        if jid in hidden:
+            continue
+        working = j['status'] in ('queued', 'tripo', 'pipeline') or jid in CHAT_BUSY
+        try:
+            if working:
+                shared.set_busy(sdir, 'chat' if jid in CHAT_BUSY else 'job')
+            elif jid in remote:
+                shared.clear_busy(sdir)
+                b = shared.busy_elsewhere(sdir)
+                if b:
+                    busy[jid] = b
+            j.setdefault('home', shared.me())             # an object made here: this computer has its working files
+            if jid in remote and not working:
+                w, h = shared.want(sdir), shared.handover(sdir)
+                if w and w.get('who') and w['who'] != shared.me() and not away(j):
+                    # someone asked for it: put the working files on the drive and name them the new home
+                    shared.set_busy(sdir, 'handing over')
+                    n, size = shared.hand_over(j, sdir, w['who'])
+                    update(j, home=w['who'])
+                    log(j, 'Handed over to %s (%d files, %.0f MB)' % (w['who'], n, size / 1e6))
+                    chat_note(j, 'Handed over to %s: the working files are there now.' % w['who'])
+                    shared.clear_busy(sdir)
+                elif h and h.get('to') == shared.me() and j.get('home') == shared.me():
+                    n = shared.take_over(sdir, j['out_dir'])          # it is ours now: bring the working files in
+                    log(j, 'Taken over from %s (%d files)' % (h.get('from'), n))
+                    chat_note(j, 'This object is on this computer now (from %s).' % h.get('from'))
+                    update(j, takeover=None)
+                SHARE['want'][jid] = (shared.want(sdir) or {}).get('who')
+            upd = j.get('updated') or 0
+            if SHARE['pushed'].get(jid) != upd and upd >= SHARE['remote_upd'].get(jid, 0) and not (away(j) and jid not in remote):
+                with LOCK:
+                    snap = json.loads(json.dumps(j))
+                shared.push(snap, sroot)
+                if not working:
+                    shared.session_out(j.get('chat_session'), sdir)
+                SHARE['pushed'][jid] = upd
+                SHARE['remote_upd'][jid] = upd
+                try:
+                    SHARE['seen'][jid] = os.path.getmtime(os.path.join(sdir, 'object.json'))
+                except OSError:
+                    pass
+        except OSError as e:
+            SHARE['error'] = 'The shared drive did not take a file: %s' % str(e)[:160]
+    SHARE.update(busy=busy, count=len(shared.listing(sroot)))
+
+
+def share_loop():
+    while True:
+        try:
+            share_sync()
+        except Exception as e:  # noqa: BLE001  a drive that went away must never stop the app
+            SHARE['error'] = str(e)[:200]
+        SHARE_WAKE.wait(15)
+        SHARE_WAKE.clear()
+
+
+def share_set(d):
+    kw = {'share': bool(d.get('on'))}
+    if 'dir' in d:
+        p = str(d.get('dir') or '').strip().strip('"')
+        if p and not os.path.isdir(p):
+            raise ValueError('That folder does not exist: %s' % p)
+        kw['share_dir'] = p or None
+    settings_set(**kw)
+    SHARE.update(pushed={}, seen={}, remote_upd={})
+    share_sync()
+    return share_public()
+
+
+def share_public():
+    return {'on': SHARE['on'], 'wanted': bool(settings_get().get('share')), 'error': SHARE['error'], 'dir': SHARE['dir'],
+            'count': SHARE['count'], 'me': shared.me()}
+
+
 def public(j):
     d = {k: v for k, v in j.items() if k not in ('log', 'chat', 'paid_request', 'prism_request')}
     d['prism_defaults'] = prism_defaults(j)
@@ -1739,6 +1958,9 @@ def public(j):
     d['chat_busy'] = j['id'] in CHAT_BUSY
     d['unity_busy'] = j['id'] in UNITY_BUSY
     d['export_busy'] = j['id'] in EXPORT_BUSY
+    d['busy_on'] = SHARE['busy'].get(j['id'])
+    d['away'] = away(j)                                  # its working files are on another computer (j['home'])
+    d['asked'] = SHARE['want'].get(j['id']) or ''        # who asked to take it over
     files = {}
     summ = j.get('summary') or {}
     res = (summ.get('steps') or {}).get('results') or {}
@@ -1875,7 +2097,7 @@ class Handler(BaseHTTPRequestHandler):
                                     'higgsfield_direct': higgsfield_mcp.connected(),
                                     'prism_lib': {k: PRISM_LIB[k] for k in ('project', 'loading', 'error', 'rev', 't')},
                                     'unity': unity_status(), 'update': update_check(),
-                                    'prism_available': bool(prism_python()), 'export_folder': settings_get().get('export_folder') or ''})
+                                    'prism_available': bool(prism_python()), 'share': share_public(), 'export_folder': settings_get().get('export_folder') or ''})
         if u.path == '/prism/preview':
             data = prism_preview((q.get('p') or [''])[0])
             if not data:
@@ -1928,6 +2150,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, public(new_job(d)))
             if u.path == '/api/setup':
                 return self._send(200, setup_act(d, self.server.server_address[1]))
+            if u.path == '/api/share':                # objects and chats on the shared drive: on / off, folder
+                return self._send(200, share_set(d))
             if u.path == '/api/tripo-check':
                 return self._send(200, {'tripo': tripo_status(force=True)})
             if u.path == '/api/master/chat':
@@ -1985,12 +2209,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, prism_review(d))
             if u.path == '/api/prism-projects':
                 return self._send(200, prism_projects(force=bool(d.get('force'))))
-            m = re.fullmatch(r'/api/jobs/([0-9a-f]{10})/(cancel|resume|rerun|open|delete|chat|confirm|prism|material|chatset|chatstop|unity|edit|export|reveal)', u.path)
+            m = re.fullmatch(r'/api/jobs/([0-9a-f]{10})/(cancel|resume|rerun|open|delete|chat|confirm|prism|material|chatset|chatstop|unity|edit|export|reveal|takeover)', u.path)
             if m:
                 j = job(m.group(1))
                 if not j:
                     return self._send(404, {'error': 'no such job'})
                 act = m.group(2)
+                if act == 'takeover':                 # bring the working files to this computer (shared objects)
+                    return self._send(200, {'ok': True, 'note': takeover_ask(j)})
                 if act == 'export':                   # the Unity files into a folder (no Prism needed)
                     export_start(j, d)
                     return self._send(200, {'ok': True})
@@ -2006,6 +2232,7 @@ class Handler(BaseHTTPRequestHandler):
                 if act == 'edit':                     # manual fix loop: {tool: blender|painter, action: open|apply|revert}
                     return self._send(200, {'ok': True, 'state': edit_action(j, d.get('tool'), d.get('action'))})
                 if act == 'material':                 # the Materyal panel: same free path as the chat's set_material
+                    partial_guard(j)
                     if not os.path.isdir(os.path.join(j['out_dir'], 'substance')):
                         raise ValueError('This object has no material yet; set it when the job finishes.')
                     params = d.get('params') or {}
@@ -2043,6 +2270,9 @@ class Handler(BaseHTTPRequestHandler):
                         raise ValueError('The message is empty or too long.')
                     if j['id'] in CHAT_BUSY:
                         raise ValueError('Claude is still replying to the previous message.')
+                    elsewhere = shared.busy_elsewhere(share_dir(j)) if share_dir(j) else None
+                    if elsewhere:
+                        raise ValueError('This object is in use on %s right now (%s). Try again when it is done.' % (elsewhere['who'], elsewhere['what']))
                     if text.startswith('/') and slash_local(
                             text, j.get, lambda k, v: update(j, **{k: v}), lambda s: chat_note(j, s),
                             lambda: update(j, chat=[], chat_session=None, chat_usage=None)):
@@ -2099,6 +2329,7 @@ class Handler(BaseHTTPRequestHandler):
                         kill_tree(PROCS.get(j['id']))
                         log(j, 'Cancelled' + (' (Tripo tasks that already started may keep running on Tripo)' if was == 'tripo' else ''))
                 elif act in ('resume', 'rerun'):
+                    partial_guard(j)
                     if j['status'] in ('tripo', 'pipeline', 'queued'):
                         raise ValueError('The job is already running or queued.')
                     if j['status'] == 'waiting':
@@ -2114,6 +2345,8 @@ class Handler(BaseHTTPRequestHandler):
                     with LOCK:
                         JOBS.remove(j)
                     save_jobs()                                          # the run folder on disk is kept
+                    if settings_get().get('share'):                      # and it stays on the shared drive for the others
+                        settings_set(share_hidden=sorted(set(settings_get().get('share_hidden') or []) | {j['id']}))
                 return self._send(200, {'ok': True})
         except ValueError as e:
             return self._send(400, {'error': str(e)})
@@ -2202,6 +2435,7 @@ def start():
         json.dump({'port': port, 'token': TOKEN, 'pid': os.getpid()}, f)
     threading.Thread(target=worker, daemon=True).start()
     threading.Thread(target=tripo_status, daemon=True).start()
+    threading.Thread(target=share_loop, daemon=True).start()
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     WAKE.set()
 

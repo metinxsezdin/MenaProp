@@ -69,6 +69,26 @@ Optional: Prism, Unity, Higgsfield. The checks are in `app/machine.py`; they wri
 button is **Export**: the Unity FBX, the three maps and the preview picture into `<folder you pick>\<name>\`.
 With Prism, Export is in the object's "⋯" menu.
 
+## Objects and chats on several computers
+
+Off by default. The switch is in the bell menu: **Share on the project drive**. When it is on, every object is also
+kept next to the Prism project, in `00_Pipeline\MenaProp\objects\<object id>\` (settings `share_dir` picks another
+folder): its record with the whole chat, the small results (concept, renders, preview model, low-poly FBX, the three
+Unity maps) and Claude Code's own conversation file. Another computer with the switch on shows the same objects a few
+seconds later, and Claude remembers the conversation there because its conversation file came along. When that file is
+missing, the app starts a new Claude session and gives it the written conversation instead.
+
+- Every object has one **home**: the computer with its working files (HD model, Painter project, bakes). On the other
+  computers you can read and continue the chat, look at the result, send it to Prism and export it; the library marks
+  such objects with a small screen. To change it elsewhere, use **Work on it here** in the object's menu: the home
+  computer (MenaProp must be open there) copies the working files to the drive, the asking computer brings them in
+  and becomes the home, and the files leave the drive again. One home at a time, so the files never fork.
+- No locking exists on a synced drive. One file per object, the newer record wins, and while one computer runs a job or
+  a chat turn on an object the others refuse to chat on it ("in use on ...").
+- "Remove from list" hides the object on this computer only; it stays on the drive for the others.
+- Sign-ins, keys and the per-machine config never go to the drive. Everyone who can open the drive can read the chats.
+- Logic: `app/shared.py`; tests: `tests/test_shared.py`.
+
 ## The window
 
 **Left: the library.** It shows the Prism project: asset folders, assets, products and versions (read in the

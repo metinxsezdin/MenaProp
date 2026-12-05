@@ -110,7 +110,7 @@ function rowHtml(e, showPath) {
     <div class="cap"><span>${esc(e.name)}</span>${e.dot ? `<i class="dot ${e.dot}"></i>` : ''}</div></div>`;
   return `<div class="item ${on} ${ms}" data-sel="${esc(e.sel)}" data-path="${esc(e.path)}" title="${esc(e.path)}">${e.img ? `<img src="${e.img}" alt="" loading="lazy">` : '<span class="ph"></span>'}${pin}
     <span class="t"><div class="n">${esc(e.name)}</div><div class="s">${esc(showPath ? e.path.split('/').slice(0, -1).join(' / ') || e.sub : e.sub)}</div></span>
-    ${e.unity && e.unityOld ? `<span class="uni ${e.unityOld ? 'old' : ''}" title="Unity has ${esc(e.unity)}${e.unityOld ? ', Prism has ' + esc(e.latest) : ''}">U ${esc(e.unity)}</span>` : ''}${badge(e)}${e.dot ? `<i class="dot ${e.dot}"></i>` : ''}</div>`;
+    ${e.unity && e.unityOld ? `<span class="uni ${e.unityOld ? 'old' : ''}" title="Unity has ${esc(e.unity)}${e.unityOld ? ', Prism has ' + esc(e.latest) : ''}">U ${esc(e.unity)}</span>` : ''}${e.jobs[0] && (e.jobs[0].away || e.jobs[0].busy_on) ? `<span class="far${e.jobs[0].busy_on ? ' busy' : ''}" title="${e.jobs[0].busy_on ? 'In use on ' + esc(e.jobs[0].busy_on.who) : 'Working files on ' + esc(e.jobs[0].home)}"><svg class="i" viewBox="0 0 24 24"><rect width="20" height="14" x="2" y="3" rx="2"/><path d="M8 21h8"/><path d="M12 17v4"/></svg></span>` : ''}${badge(e)}${e.dot ? `<i class="dot ${e.dot}"></i>` : ''}</div>`;
 }
 const wrap = rows => lGrid ? `<div class="tiles">${rows}</div>` : rows;
 function renderList() {
@@ -447,12 +447,13 @@ function renderHead(j) {
   const items = ['<button data-act="open">Open folder</button>'];
   if (canRerun && f.maps && PRISM) items.push(`<button data-act="export"${j.export_busy ? ' disabled' : ''}>${j.export_busy ? 'Exporting…' : 'Export to a folder…'}</button>`);
   if (j.export && j.export.folder) items.push('<button data-act="reveal">Open the last export</button>');
+  if (j.away) items.push(`<button data-act="takeover"${j.asked || j.busy_on ? ' disabled' : ''}>${j.asked ? 'Asked: waiting for ' + esc(j.home) : 'Work on it here…'}</button>`);
   if (canRerun && (Object.keys(j.tripo || {}).length || j.hunyuan || j.mode === 'files')) items.push('<button data-act="rerun">Run again without credits</button>');
   if (j.status === 'failed' || j.status === 'canceled') items.push('<button data-act="resume">Continue where it stopped</button>');
   if (running(j) || j.status === 'queued') items.push('<button data-act="cancel">Cancel</button>');
   if (!running(j)) items.push('<button class="danger" data-act="delete">Remove from list</button>');
   return `${f.input ? `<img src="${fileUrl(j, f.input)}" alt="">` : ''}
-    <div><div class="n">${esc(j.name)}</div><div class="s">${esc(statusText(j))}</div></div>
+    <div><div class="n">${esc(j.name)}</div><div class="s">${esc(statusText(j))}${j.busy_on ? ` · in use on ${esc(j.busy_on.who)} (${esc(j.busy_on.what)})` : j.away ? ` · working files on ${esc(j.home)}${j.asked ? ' · asked to bring them here' : ''}` : j.asked ? ` · ${esc(j.asked)} asked for it` : ''}</div></div>
     <span class="sp"></span>
     ${f.glb ? '<button class="hbtn only-narrow" data-act="view3d">3D</button>' : ''}
     ${canRerun && f.maps ? (PRISM ? '<button class="hbtn" data-act="prismform">Send to Prism</button>'
@@ -464,6 +465,19 @@ function suggestions(j) {
   if (j.status !== 'done') return [];
   return ['How does it look? Anything missing?', 'Reduce the oxide a little', 'Make the metal shinier', 'Fewer polygons: 3000 faces'];
 }
+// Sharing: objects and chats on the project drive, so they follow to other computers (app/shared.py)
+function shareDraw(sh) {
+  const sw = $('shareSw');
+  if (document.activeElement !== sw) sw.checked = !!sh.wanted;
+  $('shareInfo').textContent = !sh.wanted ? 'Off: objects and chats stay on this computer'
+    : sh.error ? sh.error : sh.on ? `${sh.count} object${sh.count === 1 ? '' : 's'} on the drive · this computer: ${sh.me}` : 'Starting…';
+  $('shareInfo').classList.toggle('bad', !!(sh.wanted && sh.error));
+}
+$('shareSw').onchange = async () => {
+  const on = $('shareSw').checked;
+  if (on && !await uiConfirm('Share objects on the project drive?\n\nEvery object, its whole chat and its small results (pictures, low-poly, maps) are copied next to the Prism project. Everyone who can open that drive can read them. Sign-ins and keys never leave this computer.', 'Share')) { $('shareSw').checked = false; return; }
+  try { shareDraw(await api('/api/share', {on})); } catch (err) { $('shareSw').checked = !on; alert(err.message); }
+};
 // Export: the Unity FBX and its three maps into a folder the user picks (the way out for people without Prism)
 let PRISM = true, EXPORT_FOLDER = '';
 async function exportTo(j) {
@@ -477,7 +491,7 @@ async function exportTo(j) {
 function renderMaster() {
   $('newv').hidden = true; $('chead').hidden = $('thread').hidden = $('composer').hidden = false;
   const chat = MASTER.chat || [];
-  const hk = `<span class="ph mst" style="width:38px;height:38px;border-radius:8px">M</span>
+  const hk = `<span class="ph mst" style="width:38px;height:38px;border-radius:8px"><svg class="i" viewBox="0 0 24 24"><path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z"/><path d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12"/><path d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17"/></svg></span>
     <div><div class="n">All objects</div><div class="s">${JOBS.length} object${JOBS.length === 1 ? '' : 's'}${MASTER.thinking ? ' · Claude ' + esc(MASTER.thinking) + '…' : ''}</div></div>
     <span class="sp"></span>${chat.length ? '<button class="hbtn" data-act="masterclear">Clear</button>' : ''}`;
   if (keys.head !== hk) { $('chead').innerHTML = hk; keys.head = hk; }
@@ -632,6 +646,11 @@ document.querySelector('.chat').addEventListener('click', async e => {
   if (act === 'menu') { $('menu').classList.toggle('on'); return; }
   $('menu') && $('menu').classList.remove('on');
   if (act === 'gallery') { showTab('img'); $('view').classList.add('open'); return; }
+  if (act === 'takeover') {
+    if (!await uiConfirm(`Work on "${j.name}" on this computer?\n\nIts working files (HD model, Painter project, bakes) are on ${j.home}. That computer copies them to the project drive and this one brings them in; it needs MenaProp open there and can take a few minutes. After that, ${j.home} can only read and chat until it takes the object back.`, 'Bring it here')) return;
+    try { const r = await api(`/api/jobs/${j.id}/takeover`, {}); stick = true; refresh(); if (r.note) alert(r.note); } catch (err) { alert(err.message); }
+    return;
+  }
   if (act === 'export') { exportTo(j); return; }
   if (act === 'reveal') { try { await api(`/api/jobs/${j.id}/reveal`, {}); } catch (err) { alert(err.message); } return; }
   if (act === 'prismform') { openPrism(j); return; }
@@ -1146,7 +1165,7 @@ async function refresh() {
   try {
     const st = await api('/api/state');
     $('ver').textContent = 'v' + st.version;
-    JOBS = st.jobs; loaded = true; MATP = st.material_params || {}; renderSpend(st.costs_month || {}); MASTER = st.master || MASTER; if (st.unity) UNITY = st.unity; if (PRISM !== (st.prism_available !== false)) { PRISM = st.prism_available !== false; keys = {}; } EXPORT_FOLDER = st.export_folder || ''; if (st.claude) CLAUDE = st.claude; hfDirect(!!st.higgsfield_direct); chips(st);
+    JOBS = st.jobs; loaded = true; MATP = st.material_params || {}; renderSpend(st.costs_month || {}); MASTER = st.master || MASTER; if (st.unity) UNITY = st.unity; if (PRISM !== (st.prism_available !== false)) { PRISM = st.prism_available !== false; keys = {}; } EXPORT_FOLDER = st.export_folder || ''; shareDraw(st.share || {}); if (st.claude) CLAUDE = st.claude; hfDirect(!!st.higgsfield_direct); chips(st);
     if (HUNYUAN !== !!st.hunyuan || HUNYUAN_MODEL !== st.hunyuan_model) { HUNYUAN = !!st.hunyuan; HUNYUAN_MODEL = st.hunyuan_model || ''; setMode(mode); }
     if (st.prism_lib && st.prism_lib.rev !== PLIB.rev) loadLibrary(false);
     if (sel !== 'new' && sel !== 'master' && !/^(asset|cmp):/.test(sel || '') && !current()) sel = JOBS.length ? 'master' : 'new';

@@ -29,11 +29,12 @@ $work = Join-Path $env:LOCALAPPDATA 'PropPipeline\build'
     --add-data "$(Join-Path $PSScriptRoot 'dropdown.js');app" `
     --add-data "$(Join-Path $PSScriptRoot 'ui.js');app" `
     --add-data "$(Join-Path $PSScriptRoot 'uninstall.html');app" `
+    --add-data "$(Join-Path $PSScriptRoot 'menaprop.ico');app" `
     --add-data "$(Join-Path $PSScriptRoot 'logos');app\logos" `
     --add-data "$(Join-Path $PSScriptRoot 'fonts');app/fonts" `
     --add-data "$(Join-Path $PSScriptRoot 'vendor');app\vendor" `
     --paths $PSScriptRoot --paths $root --paths (Join-Path $root 'substance') `
-    --hidden-import server --hidden-import tripo_agent --hidden-import chat --hidden-import hunyuan3d --hidden-import higgsfield_mcp --hidden-import unity_agent --hidden-import machine --hidden-import installed --hidden-import winctl --hidden-import run_prop --hidden-import run_hidden `
+    --hidden-import server --hidden-import tripo_agent --hidden-import chat --hidden-import hunyuan3d --hidden-import higgsfield_mcp --hidden-import unity_agent --hidden-import machine --hidden-import installed --hidden-import winctl --hidden-import shared --hidden-import run_prop --hidden-import run_hidden `
     (Join-Path $PSScriptRoot 'main.py')
 if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed ($LASTEXITCODE)" }
 $exe = Join-Path $DistPath 'MenaProp\MenaProp.exe'
