@@ -115,6 +115,9 @@ function draw() {
   const now = JSON.stringify([T.map(x => [x.s.ok, x.s.status, x.s.name, x.s.acts, x.s.wait]), ph, magick, ask, fourViews, busy]);
   if (now === sig || drag || (ask && document.activeElement && document.activeElement.id === 'askIn')) return;
   sig = now;
+  const first = !draw.done;                       // only the first build plays the entrance; later rebuilds just appear
+  draw.done = true;
+  const E = d => first ? ` e" style="--d:${d}ms;` : '" style="';
   let html = '', wires = '';
   MODS.forEach(([kick, name, desc], m) => {
     const x = modX(m), need = T.some(o => o.t.mod === m && !o.t.opt && !o.s.ok) || (m === 5 && magick);
@@ -124,26 +127,27 @@ function draw() {
       : m === 2 ? `<div class="byp"><span>Four views</span><button class="sw${fourViews ? ' on' : ''}" id="fv" title="Draw four views first when you make an object (better depth, one extra paid image job)"><i></i></button></div>`
       : m === 5 ? '<div class="scr empty"></div>' : '';
     const get = m === 5 && magick ? '<button class="act" data-act="link:magick">Get</button>' : '';
-    html += `<div class="mod" style="left:${x}px"><div class="k mono">0${m + 1} · ${kick}</div><div class="n">${name}</div><div class="d">${desc}</div>${extra}
+    html += `<div class="mod${E(60 + m * 70)}left:${x}px"><div class="k mono">0${m + 1} · ${kick}</div><div class="n">${name}</div><div class="d">${desc}</div>${extra}
       <div class="ms ${ms[0]}" data-m="${m}">${ic(ms[1])}<span>${ms[2]}</span>${get}</div></div>`;
     if (m > 0) html += `<i class="jack" style="left:${x - 7}px"></i>`;
     if (m < 5) {
       const lit = ph === 'done';
       html += `<i class="jack" style="left:${x + 163}px"></i>`;
-      wires += `<path class="sig${lit ? ' lit' : ''}" d="M${x + 170} 90c18 34 38 34 56 0"/><circle class="pulse${lit ? ' lit' : ''}" cx="${x + 198}" cy="115" r="5"/>`;
+      wires += `<path class="sig${lit ? ' lit' : ''}" d="M${x + 170} 90c18 34 38 34 56 0"/>` + (lit ? `<circle class="pulse lit" r="4.5"><animateMotion dur="1.8s" begin="${m * 0.3}s" repeatCount="indefinite" calcMode="spline" keyTimes="0;1" keySplines=".4 0 .6 1" path="M${x + 170} 90c18 34 38 34 56 0"/></circle>` : '');
     }
   });
-  html += '<div class="shelf"><div class="sh"><b>TOOL SHELF</b>' + (SETUP ? '' : '<button class="link" data-act="recheck">Check again</button>') + '<span>solid jack = required   ·   hollow jack = optional, can wait</span></div></div>';
+  html += '<div class="shelf' + (first ? ' e" style="--d:380ms' : '') + '"><div class="sh"><b>TOOL SHELF</b>' + (SETUP ? '' : '<button class="link" data-act="recheck">Check again</button>') + '<span>solid jack = required   ·   hollow jack = optional, can wait</span></div></div>';
   for (const {t, s} of T) {
+    const fresh = s.ok && !seen.has(t.id), od = 480 + t.i * 60;
     const hint = s.ok ? '' : t.opt ? '<small>optional</small>' : `<small class="c">${SETUP ? '' : s.wait ? 'patching' : 'required'}</small>`;
-    html += `<i class="sock${s.ok ? ' in' : ''}${t.opt ? ' opt' : ' req'}" id="sock_${t.id}" style="left:${t.sx - 18}px;--c:${t.color}"></i>
+    html += `<i class="sock${s.ok ? ' in' : ''}${t.opt ? ' opt' : ' req'}${fresh && !first ? ' pop' : ''}${first ? ' e' : ''}" id="sock_${t.id}" style="left:${t.sx - 18}px;--c:${t.color};--d:${od + 200}ms"></i>
       <div class="slab${s.ok ? ' in' : ''}" style="left:${t.sx - 45}px">${t.short}${hint}</div>
-      <div class="out${s.ok ? ' ok' : ''}${t.opt ? ' opt' : ''}" style="left:${t.ox - 72}px;--c:${t.color}" title="${esc(s.detail)}">
+      <div class="out${s.ok ? ' ok' : ''}${t.opt ? ' opt' : ''}${first ? ' e' : ''}" style="left:${t.ox - 72}px;--c:${t.color};--d:${od}ms" title="${esc(s.detail)}">
         <div class="tile"><img src="${t.logo}" alt="" draggable="false"></div><div class="nm">${esc(s.name)}</div><div class="st">${s.status}</div>
         <div class="acts">${s.acts.map(a => `<button class="act${a.primary && !t.opt ? ' pri' : ''}" data-act="${esc(a.id)}" data-tool="${t.id}"${busy ? ' disabled' : ''}>${esc(a.label)}</button>`).join('')}</div></div>
-      <i class="plug${t.opt ? ' opt' : ''}${!s.ok && s.acts.length ? ' free' : ''}" data-plug="${t.id}" style="left:${t.ox - 8}px;--c:${t.color}"></i>`;
+      <i class="plug${t.opt ? ' opt' : ''}${!s.ok && s.acts.length ? ' free' : ''}${first ? ' e' : ''}" data-plug="${t.id}" style="left:${t.ox - 8}px;--c:${t.color};--d:${od}ms"></i>`;
     if (s.ok || s.wait) {
-      wires += `<path class="cable${s.wait ? ' wait' : seen.has(t.id) ? '' : ' new'}" stroke="${t.color}" d="${cablePath(t)}"/>`;
+      wires += `<path class="cable${s.wait ? ' wait' : seen.has(t.id) ? '' : ' new'}" stroke="${t.color}" style="animation-delay:${first && !s.wait ? od + 260 : 0}ms" d="${cablePath(t)}"/>`;
       if (s.ok) seen.add(t.id);
     } else seen.delete(t.id);
   }
@@ -244,3 +248,4 @@ async function tick() {
 }
 fit(); tick(); if (!SETUP) setInterval(tick, 1500);
 window.MP_REDRAW = () => { sig = ''; draw(); };
+window.MP_ENTER = () => { draw.done = false; seen.clear(); sig = ''; draw(); };      // play the entrance again (after Setup's intro)

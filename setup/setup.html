@@ -64,7 +64,11 @@ function onDone(error) {
   setTimeout(() => window.pywebview.api.launch(), 1400);
 }
 const showIntro = on => { document.getElementById('intro').hidden = !on; document.getElementById('bay').classList.toggle('intro-on', on); };
-document.getElementById('introGo').onclick = () => showIntro(false);
+document.getElementById('introGo').onclick = () => {              // the intro lifts away, then the rack assembles
+  const el = document.getElementById('intro');
+  el.classList.add('out');
+  setTimeout(() => { el.classList.remove('out'); showIntro(false); window.MP_ENTER(); }, 380);
+};
 window.addEventListener('pywebviewready', async () => {
   I.info = await window.pywebview.api.info();
   showIntro(!I.info.installed);                       // an update goes straight to the rack

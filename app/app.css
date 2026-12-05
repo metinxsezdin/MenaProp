@@ -674,3 +674,93 @@ body.win:not(.maxed) .wingrip{display:block}
 .logo{background:none;overflow:hidden}
 .logo img{width:100%;height:100%;display:block}
 .m.assistant::before{background:url(logos/menaprop.png) center/cover no-repeat}
+
+/* ====================================================================================================================
+   Motion: calm and short. The window assembles once on start; choosing an object eases the page in; pop-ups, the
+   picker and the enlarged picture open softly; buttons answer a press. Nothing loops except what is really running.
+   ================================================================================================================== */
+@keyframes rise{from{opacity:0;transform:translateY(12px)}}
+@keyframes fadein{from{opacity:0}}
+@keyframes popup{from{opacity:0;transform:translateY(-6px) scale(.97)}}
+@keyframes zoomin{from{opacity:0;transform:scale(.96) translateY(10px)}}
+@keyframes sheen{from{background-position:-120px 0}to{background-position:220px 0}}
+.topbar,.titlerow,.cols>*{animation:rise .5s cubic-bezier(.2,.8,.2,1) backwards}
+.titlerow{animation-delay:.06s}.cols>.side{animation-delay:.12s}.cols>.chat{animation-delay:.18s}.cols>.view{animation-delay:.24s}
+.app.swap .titlerow>*,.app.swap .thread,.app.swap .assetv,.app.swap .composer,.app.swap .vcard>.vpane{animation:rise .32s cubic-bezier(.2,.8,.2,1) backwards}
+.app.swap .composer{animation-delay:.05s}
+.app.newmode .ncard{animation:rise .42s cubic-bezier(.2,.8,.2,1) backwards}
+.app.newmode .nsetup{animation-delay:.08s}
+#msgs>.m:last-child,#msgs>.card:last-child,#tail>*{animation:rise .3s cubic-bezier(.2,.8,.2,1) backwards}
+.vpane:not([hidden]){animation:fadein .22s ease backwards}
+.bellpop:not([hidden]),.menu.on .pop,.slash:not([hidden]){animation:popup .18s cubic-bezier(.2,.8,.2,1) backwards;transform-origin:top right}
+.slash:not([hidden]){transform-origin:bottom left}
+.hfp:not([hidden]){animation:fadein .2s ease backwards}
+.hfp:not([hidden]) .win{animation:zoomin .3s cubic-bezier(.2,.8,.2,1) backwards}
+.lb.on{animation:fadein .18s ease backwards}.lb.on img{animation:zoomin .25s cubic-bezier(.2,.8,.2,1) backwards}
+/* things that answer the hand */
+.rbtn,.hbtn,.btn,.newbtn,.spill,.go,.cta,.bbtn,.hfbtn,.vopen,.act,.inp button,.lfilt button,.vtabs button,.vbar button,.sugs button,.winctl button,.mopt,.fv,.tips span
+  {transition:transform .12s ease,filter .15s,background .2s,color .2s,border-color .2s,box-shadow .2s}
+.hbtn[data-act="prismform"]:hover,.go:not(:disabled):hover,.cta:not(:disabled):hover,.topbar .newbtn:hover,.vopen:hover,.hfbtn:hover{transform:translateY(-1px)}
+.rbtn:active,.hbtn:active,.btn:active,.newbtn:active,.go:not(:disabled):active,.cta:not(:disabled):active,.bbtn:active,.hfbtn:active,.vopen:active,.inp button:active,.mopt:active{transform:scale(.97)}
+.item,.fold,.tile{transition:background .15s,box-shadow .2s}
+.item img,.item .ph{transition:transform .2s}
+.item:hover img{transform:scale(1.12)}
+.tile img{transition:transform .35s cubic-bezier(.2,.8,.2,1)}.tile:hover img{transform:scale(1.04)}
+.hfp .cells button{transition:border-color .15s,transform .2s}.hfp .cells button:hover{transform:translateY(-2px)}
+.hfp .cells button.on::after{animation:zoomin .2s ease backwards}
+.lq,.f input,.f select,.inp{transition:border-color .2s,background .2s,box-shadow .2s}
+.inp:focus-within{box-shadow:0 0 0 3px rgba(232,106,62,.12)}
+.dzone{transition:border-color .2s,background .2s}
+.dicon{transition:transform .3s cubic-bezier(.2,.8,.2,1)}
+.dzone:hover .dicon{transform:translateY(-3px)}
+.dzone:has(.drop.over) .dicon{transform:scale(1.12) translateY(-4px)}
+.drop img{animation:zoomin .35s cubic-bezier(.2,.8,.2,1) backwards}
+.belldot{animation:pulse 2s ease-in-out infinite}
+/* running work: a light passes over the active segment instead of blinking */
+.prog .bar span.now{animation:sheen 1.4s linear infinite;background:linear-gradient(90deg,#f0a07f 0,#f0a07f 35%,#f8cdb9 50%,#f0a07f 65%,#f0a07f 100%) 0 0/340px 100% repeat-x}
+.typing{animation:pulse 1.4s ease-in-out infinite}
+.stage canvas{animation:fadein .5s ease backwards}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+
+/* ---------- the app's own drop-downs (app/dropdown.js): a pill and a soft list instead of the Windows list */
+select.ddsrc{display:none!important}
+.dd{display:inline-flex;align-items:center;gap:8px;min-width:0;max-width:100%;height:34px;padding:0 10px 0 12px;border:1px solid var(--line);border-radius:12px;background:#fff;color:var(--ink);font-size:12.5px;text-align:left;transition:border-color .2s,background .2s}
+.dd>span{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dd svg{width:13px;height:13px;color:var(--muted);transition:transform .2s}
+.dd.open svg{transform:rotate(180deg)}
+.dd:hover,.dd.open{border-color:#cfcfcf}
+.dd:disabled{opacity:.5;cursor:default}
+.plib .dd{width:100%;height:auto;padding:0;border:0;background:none;font-size:13.5px;font-weight:700}
+.plib .dd svg{width:15px;height:15px}
+.cbar .dd{height:26px;padding:0 6px 0 9px;border-color:transparent;border-radius:13px;background:none;color:var(--muted);font-size:11.5px;gap:4px}
+.cbar .dd:hover,.cbar .dd.open{background:#fff;color:var(--ink);border-color:transparent}
+.vbar .dd{height:26px;padding:0 7px 0 10px;border:0;border-radius:13px;background:rgba(255,255,255,.75);font-size:11px;font-weight:600;gap:4px;order:2}
+.nsetup .f .dd{width:100%;height:42px;border-color:#e4e4e4;background:var(--card);font-size:13px;font-weight:400}
+.nsetup .f .dd.open{border-color:#f0a07f;background:#fff}
+.ddpop{position:fixed;z-index:90;max-width:min(420px,calc(100vw - 16px));overflow:auto;padding:6px;border-radius:14px;background:#fff;box-shadow:0 14px 40px rgba(0,0,0,.16),0 0 0 1px rgba(0,0,0,.04);animation:popup .16s cubic-bezier(.2,.8,.2,1) backwards;transform-origin:top left}
+.ddpop.up{transform-origin:bottom left}
+.ddpop button{display:flex;align-items:center;gap:10px;width:100%;padding:8px 10px;border:0;border-radius:9px;background:none;text-align:left;font-size:12.5px;color:var(--ink);transition:background .12s}
+.ddpop button span{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ddpop button small{display:block;font-size:10.5px;color:var(--muted);font-weight:400;overflow:hidden;text-overflow:ellipsis}
+.ddpop button:hover:not(:disabled){background:var(--card)}
+.ddpop button.on{font-weight:700}
+.ddpop button svg{width:14px;height:14px;color:var(--acc)}
+.ddpop button:disabled{color:#b5b5b5;cursor:default}
+.ddnone{padding:10px;font-size:12px;color:var(--muted)}
+
+/* ---------- the top bar's search: a real field with its results under it */
+.swrap{position:relative}
+label.spill{cursor:text;transition:border-color .2s,background .2s,width .25s cubic-bezier(.2,.8,.2,1)}
+label.spill:focus-within{background:#fff;border-color:#f0a07f;width:320px}
+.spill input{flex:1;min-width:0;border:0;outline:0;background:none;font-size:12px;color:var(--ink);padding:0}
+.spill input::placeholder{color:var(--muted)}
+.spop{position:absolute;right:0;top:calc(100% + 8px);z-index:40;width:380px;max-height:min(460px,70vh);overflow:auto;padding:6px;border-radius:16px;background:#fff;box-shadow:0 14px 40px rgba(0,0,0,.16),0 0 0 1px rgba(0,0,0,.04);animation:popup .16s cubic-bezier(.2,.8,.2,1) backwards;transform-origin:top right}
+.spop button{display:flex;align-items:center;gap:10px;width:100%;padding:7px 8px;border:0;border-radius:10px;background:none;text-align:left}
+.spop button.on,.spop button:hover{background:var(--card)}
+.spop img,.spop .ph{width:30px;height:30px;border-radius:8px;object-fit:cover;background:#e2e2e2;flex:none}
+.spop .t{flex:1;min-width:0;display:flex;flex-direction:column}
+.spop b{font-size:12.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.spop small{font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.spop .ver{font:9.5px "IBM Plex Mono",Consolas,monospace;padding:2px 6px;border-radius:6px;background:#eaeaea;color:#6f6f6f;flex:none}
+.spop .ver.drift{background:#f6ebd7;color:#a2650f}.spop .ver.new{background:none;border:1px dashed #b9b9b9}
+.spop .none{padding:14px 10px;font-size:12px;color:var(--muted);text-align:center}

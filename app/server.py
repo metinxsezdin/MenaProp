@@ -1740,7 +1740,7 @@ class Handler(BaseHTTPRequestHandler):
                     .replace('__TOKEN__', TOKEN).replace('__VER__', VERSION))
             return self._send(200, html, 'text/html; charset=utf-8',
                               {'Content-Security-Policy': "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self' blob: data:; frame-ancestors 'none'"})
-        if u.path in ('/app.css', '/app.js', '/viewer.js', '/onboard.css', '/onboard.js', '/winctl.js'):        # the page's own code (no token needed)
+        if u.path in ('/app.css', '/app.js', '/viewer.js', '/onboard.css', '/onboard.js', '/winctl.js', '/dropdown.js'):        # the page's own code (no token needed)
             with open(os.path.join(RES, u.path[1:]), 'rb') as f:
                 return self._send(200, f.read(), 'text/css; charset=utf-8' if u.path.endswith('.css')
                                   else 'text/javascript; charset=utf-8')

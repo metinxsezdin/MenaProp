@@ -19,6 +19,7 @@ function select(id) {
   if (sel && sel !== 'new') drafts[sel] = $('ta').value;
   sel = id; localStorage.setItem('mp.sel', id || '');
   keys = {}; stick = true; $('prismBox').innerHTML = '';
+  const app = document.querySelector('.app'); app.classList.remove('swap'); void app.offsetWidth; app.classList.add('swap');      // the page eases in
   $('ta').value = drafts[id] || ''; autosize();
   render();
   if (id && id !== 'new') setTimeout(() => $('ta').focus(), 30);
@@ -1087,10 +1088,37 @@ $('nvBack').onclick = () => select(lastSel && lastSel !== 'new' ? lastSel : 'mas
 $('nvCancel').onclick = () => { resetNew(); setMode(mode); $('nvBack').onclick(); };
 // top bar: library on / off, search, status pop-up
 $('menuBtn').onclick = () => document.querySelector('.app').classList.toggle('noside');
-$('topSearch').onclick = () => { document.querySelector('.app').classList.remove('noside'); $('lQ').focus(); };
 $('bellBtn').onclick = e => { e.stopPropagation(); $('bellPop').hidden = !$('bellPop').hidden; };
 document.addEventListener('click', e => { if (!e.target.closest('.bellwrap')) $('bellPop').hidden = true; });
-document.addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); $('topSearch').click(); } });
+// the search in the top bar: every object and asset by name or path, from anywhere in the app (Ctrl K)
+let topIdx = 0;
+function topHits() {
+  const q = $('topQ').value.trim().toLowerCase();
+  if (!q) return null;
+  return entries().filter(e => e.path.toLowerCase().includes(q) || e.jobs.some(j => j.name.toLowerCase().includes(q)))
+    .sort((x, y) => (y.jobs.length ? 1 : 0) - (x.jobs.length ? 1 : 0) || x.name.localeCompare(y.name)).slice(0, 12);
+}
+function drawTop() {
+  const hits = topHits(), pop = $('topPop');
+  pop.hidden = hits === null;
+  if (hits === null) return;
+  topIdx = Math.max(0, Math.min(topIdx, hits.length - 1));
+  pop.innerHTML = hits.length ? hits.map((e, i) => `<button type="button" data-go="${esc(e.sel)}" class="${i === topIdx ? 'on' : ''}">${e.img ? `<img src="${e.img}" alt="" loading="lazy">` : '<span class="ph"></span>'}
+      <span class="t"><b>${esc(e.name)}</b><small>${esc(e.path.split('/').slice(0, -1).join(' / ') || e.sub)}</small></span>${badge(e)}</button>`).join('')
+    : `<div class="none">${PLIB.loading && !PLIB.tree ? 'Still reading the Prism project…' : 'Nothing matches'}</div>`;
+}
+function topGo(id) { $('topQ').value = ''; $('topQ').blur(); drawTop(); document.querySelector('.app').classList.remove('noside'); select(id); }
+$('topQ').addEventListener('input', () => { topIdx = 0; drawTop(); });
+$('topQ').addEventListener('focus', drawTop);
+$('topQ').addEventListener('keydown', e => {
+  const hits = topHits() || [];
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); topIdx = (topIdx + (e.key === 'ArrowDown' ? 1 : hits.length - 1)) % Math.max(1, hits.length); drawTop(); const on = $('topPop').querySelector('.on'); if (on) on.scrollIntoView({block: 'nearest'}); }
+  else if (e.key === 'Enter' && hits[topIdx]) { e.preventDefault(); topGo(hits[topIdx].sel); }
+  else if (e.key === 'Escape') { e.stopPropagation(); $('topQ').value = ''; $('topQ').blur(); drawTop(); }
+});
+$('topPop').addEventListener('mousedown', e => { const b = e.target.closest('[data-go]'); if (b) { e.preventDefault(); topGo(b.dataset.go); } });
+document.addEventListener('click', e => { if (!e.target.closest('.swrap')) $('topPop').hidden = true; });
+document.addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); $('topQ').focus(); $('topQ').select(); } });
 async function refresh() {
   try {
     const st = await api('/api/state');

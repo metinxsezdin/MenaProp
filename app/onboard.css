@@ -161,3 +161,33 @@ body.win:not(.maxed) .wingrip{display:block}
 .intro .run{height:50px;padding:0 24px 0 28px;font-size:14px;gap:18px}
 .intro .run svg{width:17px;height:17px}
 .bay.intro-on .ph .logo{visibility:hidden}
+
+/* ---------- motion: calm and short. The rack assembles once (modules, shelf, tools, then the cables plug in);
+   a tool that becomes ready pops; the signal runs along lit cables; the intro lifts away. */
+@keyframes rise{from{opacity:0;transform:translateY(14px)}}
+@keyframes popin{0%{opacity:0;transform:scale(.6)}70%{transform:scale(1.08)}100%{opacity:1;transform:none}}
+@keyframes ring{from{box-shadow:0 0 0 0 color-mix(in srgb,var(--c) 55%,transparent)}to{box-shadow:0 0 0 18px transparent}}
+.e{animation:rise .55s cubic-bezier(.2,.8,.2,1) backwards;animation-delay:var(--d,0ms)}
+.sock.e,.plug.e{animation:popin .45s cubic-bezier(.2,.8,.2,1) backwards;animation-delay:var(--d,0ms)}
+.sock.req.e:not(.in){animation:popin .45s cubic-bezier(.2,.8,.2,1) both,glow 2.2s ease-in-out 1.4s infinite;animation-delay:var(--d,0ms),1.4s}
+.sock.pop{animation:popin .45s cubic-bezier(.2,.8,.2,1) both,ring .7s ease-out .1s both}
+.cable.new{animation:plug .7s cubic-bezier(.3,.7,.2,1) both}
+.pulse{opacity:1}
+.sig{transition:stroke .6s}
+.run,.act,.link,.winctl button{transition:transform .12s,filter .15s,background .2s,color .2s}
+.run:not(:disabled):hover{transform:translateY(-1px)}
+.run:not(:disabled):active,.act:active{transform:scale(.97)}
+.out .tile{transition:transform .2s}
+.out:hover .tile{transform:translateY(-2px)}
+.plug.free{transition:transform .15s,box-shadow .15s}
+.plug.free:hover{transform:scale(1.25)}
+.titles h1,.titles p,.note{transition:color .3s}
+.ask{animation:rise .25s ease both}
+/* intro */
+@keyframes intrologo{0%{opacity:0;transform:scale(.7) rotate(-18deg)}100%{opacity:1;transform:none}}
+.intro{animation:none}
+.intro>*{animation:rise .6s cubic-bezier(.2,.8,.2,1) backwards}
+.intro .ilogo{animation:intrologo .8s cubic-bezier(.2,.8,.2,1) backwards}
+.intro h1{animation-delay:.18s}.intro .isub{animation-delay:.3s}.intro .run{animation-delay:.48s}
+.intro.out{transition:opacity .35s ease,transform .35s ease;opacity:0;transform:translateY(-16px)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
