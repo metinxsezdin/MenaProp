@@ -23,8 +23,9 @@ nc: "bunu 100 kere yapacağız". Every run adds what was learned here. Short, da
   comments.sendToClaude. Each job runs on the computer of the person who added it (their own Claude only takes jobs
   whose owner is them; Tripo credits are theirs). MenaProp.cmd opens Claude Code as the worker with `/loop 3m` as a
   fallback. read_asset saves the image into the session scratchpad (artifact-files/<slug>/<id>.<ext>), so the worker
-  gets the full file without any shared folder. Untested: the comment wake (platform says only the sender's own
-  watching session is woken) and `/loop` given as the initial claude prompt.
+  gets the full file without any shared folder. TESTED 5 Dec: the comment wake does NOT work for local Claude Code
+  (artifact watch/wake is for cloud sessions only; canSendToClaude was not available, no thread was posted). Removed it:
+  the worker polls with /loop; heartbeat in workers/<user id>. Untested: `/loop` given as the initial claude prompt.
 
 - 2026-12-05 TRIPO MCP BILLING (official MCP Guide, read from nc's PDF capture): MCP spends the Studio subscription credits from
   the same pool as the web app, same per-task cost. FREE TRIALS AND FREE RETRIES DO NOT APPLY THROUGH MCP; a retry is a new job

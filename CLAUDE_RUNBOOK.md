@@ -14,23 +14,23 @@ There is no local panel. The panel's link is in %LOCALAPPDATA%/PropPipeline/conf
 `artifact_slug` field, or read it with `get_artifact` from the link). If it is missing, ask the user once for the panel
 link and store both fields there. Never write the link into the repository.
 
-You are started (or woken) in three ways; all mean "process the queue":
-- the user added a job in the panel: the panel sends a comment to Claude, which arrives in this session;
+You are started in two ways; both mean "process the queue":
 - the session starts (MenaProp shortcut);
-- a `/loop` tick while the session waits.
+- a `/loop` tick while the session waits (every few minutes).
+The panel cannot wake a local Claude Code session (artifact comments only wake cloud sessions), so polling is the trigger.
 
 ## Loop
 
 1. `db_whoami` for your own user id. `db_query` collection `jobs` where status == "queued", oldest first. Take only jobs
    whose `owner` is your user id (or that have no owner, if the user agrees): every person runs jobs on their own
    computer with their own Tripo account and credits.
-2. `db_write` merge `meta/worker` {state: "working", lastSeen: <ms>, note}. For the job: status "working", step.
+2. `db_write` merge `workers/<your user id>` {state: "working", lastSeen: <ms>, note} (the panel shows each person their
+   own worker). Write it on EVERY tick, also when the queue is empty (state "idle"). For the job: status "working", step.
 3. Input picture: `read_asset` with the job's `image` id (full size; `thumb` is only a preview). The client saves a copy
    under the session scratchpad `artifact-files/<slug>/<id>.<ext>`; copy that file into the run folder. Read it once.
 4. Do the job (below). After each stage update `step`; append short lines to `log` (keep under 30).
 5. Results: `upload_asset` the model sheet, render and maps from disk; write their ids into `results` {sheet, preview, maps}.
-6. Finish: status "done" or "failed" (+ `error`), `stats.tris`, `credits`, `outDir`. `meta/worker` back to idle.
-   If the job came in as a comment to Claude, reply in that thread in one line (done / failed and why).
+6. Finish: status "done" or "failed" (+ `error`), `stats.tris`, `credits`, `outDir`. `workers/<your user id>` back to idle.
 7. Also send the model sheet and render to the user with SendUserFile.
 db_write needs ifVersion for existing documents; send one db_write at a time. Never read the same image asset twice.
 

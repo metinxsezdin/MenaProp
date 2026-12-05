@@ -173,9 +173,9 @@ function el(tag, cls, text){ const e = document.createElement(tag); if (cls) e.c
 // ---------- data: the artifact's database (jobs) and assets (pictures)
 async function artifactStore(){
   if (!window.claude || !window.claude.use) return null;
-  const got = await Promise.all([window.claude.use('db'), window.claude.use('assets'), window.claude.use('comments'), window.claude.use('user')]);
-  const db = got[0], assets = got[1]; comments = got[2];
-  try { me = got[3] ? await got[3].id() : null; } catch (e) { me = null; }
+  const got = await Promise.all([window.claude.use('db'), window.claude.use('assets'), window.claude.use('user')]);
+  const db = got[0], assets = got[1];
+  try { me = got[2] ? await got[2].id() : null; } catch (e) { me = null; }
   if (!db) return null;
   const fresh = d => Object.assign({}, d, {status: 'queued', step: '', createdAt: Date.now(), source: 'artifact'});
   return {
@@ -184,7 +184,7 @@ async function artifactStore(){
     start(onState, onError){
       const st = {jobs: [], worker: null, config: null, jobsLoaded: false};
       db.collection('jobs').orderBy('createdAt', 'desc').limit(60).onSnapshot(snap => { st.jobs = snap.docs.map(x => ({id: x.id, data: x.data() || {}})); st.jobsLoaded = true; onState(st); }, onError);
-      db.doc('meta/worker').onSnapshot(s => { st.worker = s.exists ? s.data() : null; onState(st); }, () => {});
+      db.doc(me ? 'workers/' + me : 'meta/worker').onSnapshot(s => { st.worker = s.exists ? s.data() : null; onState(st); }, () => {});
       db.doc('meta/config').onSnapshot(s => { st.config = s.exists ? s.data() : null; onState(st); }, () => {});
     },
     async add(job, pend){
@@ -250,19 +250,9 @@ $('add').addEventListener('click', async () => {
   } catch (e) { busy = false; refreshAdd(); $('addNote').textContent = 'Eklenemedi: ' + (e && e.code ? e.code : 'hata'); }
 });
 
-// ---------- tell Claude: a comment sent to Claude wakes the Claude Code session that watches this panel
-async function wakeClaude(id, name, kind){
-  const queued = 'Sırada. Claude oturumu açıldığında kendiliğinden alır.';
-  if (!comments || !comments.sendToClaude) return queued;
-  try {
-    const can = await comments.canSendToClaude();
-    if (can !== 'available') return can === 'writers_only' ? "Sırada. (Claude'a haber vermek için bu panelde Editor olmalısın.)" : queued;
-    const anchor = await comments.anchorFor($('jobs'));
-    await comments.sendToClaude({anchor, text: 'MenaProp job ' + id + ' (' + name + ', ' + (kind === 'prompt' ? 'prompt' : 'full run') + ') was added to the queue. Process it following CLAUDE_RUNBOOK.md.'});
-    return "Claude'a gönderildi; birkaç saniye içinde başlar. Durum aşağıda güncellenir.";
-  } catch (e) {
-    return e && e.code === 'consent_required' ? "Sırada. Claude'a haber vermek için tarayıcının sorduğu izni ver, sonra \"Tekrar sıraya al\" de." : queued;
-  }
+// ---------- no push to Claude: a local Claude Code worker cannot be woken from a page, so it checks the queue itself
+async function wakeClaude(){
+  return 'Sırada. Bilgisayarındaki Claude birkaç dakika içinde alır (MenaProp penceresi açık olmalı).';
 }
 
 // ---------- job board
@@ -346,7 +336,7 @@ function autoCard(){
   add(b("Çalıştır."), " İnen MenaProp-Kur.zip dosyasını aç. İçindeki MenaProp-Kur dosyasını masaüstüne sürükle ve çift tıkla. Windows \"Bu dosyayı çalıştırmak istiyor musunuz?\" diye sorarsa \"Çalıştır\" de.");
   add(b("Bekle ve sorulanlara \"Evet\" de."), " Siyah bir pencere açılır ve gerisini kendisi yapar: eksik programları kurar, MenaProp'u indirir, Tripo'yu bağlar. Arada GitHub ve Tripo giriş pencereleri açılır; giriş yap. Yaklaşık 10 dakika sürer.",
       el("div", "kv", "Sonunda göreceğin şey: yeşil [TAMAM] satırları, kendiliğinden açılan Claude penceresi, masaüstünde MenaProp kısayolu. Kırmızı [EKSIK] satırı varsa yanında ne yapacağın yazar; onu yap, dosyaya tekrar çift tıkla."));
-  add(b("Kullan."), " Masaüstündeki MenaProp kısayoluyla Claude'u aç ve açık bırak. Sonra bu panelde görseli bırak, \"Sıraya ekle\"ye bas; Claude işi kendisi alır.");
+  add(b("Kullan."), " Masaüstündeki MenaProp kısayoluyla Claude'u aç ve açık bırak. Sonra bu panelde görseli bırak, \"Sıraya ekle\"ye bas; Claude birkaç dakika içinde işi kendisi alır.");
 }
 
 // ---------- setup card
@@ -385,7 +375,7 @@ function setupCard(repo){
 
   add(root, 'li', b("Claude'u aç."), " Yeni bir siyah pencere aç (3. adımdaki gibi) ve şunu yapıştır:", cmd('cd /d "%USERPROFILE%\\Documents\\MenaProp" && claude'));
 
-  add(root, 'li', b("Kullan."), " Claude penceresini açık bırak. Bu panelde görseli bırak, \"Sıraya ekle\"ye bas; panel işi Claude'a kendisi gönderir. Sonuç birkaç dakika içinde panelde görünür.");
+  add(root, 'li', b("Kullan."), " Claude penceresini açık bırak. Bu panelde görseli bırak, \"Sıraya ekle\"ye bas; Claude birkaç dakika içinde işi kendisi alır. Sonuç panelde görünür.");
 }
 
 // ---------- state
@@ -393,8 +383,8 @@ let lastJobs = '';
 function showWorker(){
   if (!store || !loaded) return;
   const w = workerInfo;
-  setStatus(w ? 'Claude oturumu: ' + (w.state === 'working' ? 'çalışıyor' : 'boşta') + ', son görülme ' + ago(w.lastSeen) + (w.note ? ' · ' + String(w.note) : '')
-              : 'Bağlı. Claude oturumu henüz bu panele yazmadı.');
+  setStatus(w ? "Senin Claude'un: " + (w.state === 'working' ? 'çalışıyor' : 'boşta') + ', son kontrol ' + ago(w.lastSeen) + (w.note ? ' · ' + String(w.note) : '') + (Date.now() - (w.lastSeen || 0) > 10 * 60000 ? ' · uzun süredir görünmüyor: bilgisayarında MenaProp penceresini aç' : '')
+              : 'Bağlı. Senin bilgisayarındaki Claude henüz bu panele yazmadı (MenaProp penceresini aç).');
 }
 function onState(st){
   if (st.jobsLoaded) loaded = true;

@@ -3,8 +3,8 @@
 This folder is the MenaProp prop pipeline. The person you work with uses its control panel and asks you to do the jobs.
 
 - You are the MenaProp worker on this computer. Jobs arrive from the Prop Panel artifact (claude.ai), never from a local
-  panel. Process the queue following `CLAUDE_RUNBOOK.md`: when the session starts, when a panel comment reaches you
-  ("MenaProp job ... was added to the queue"), and on every `/loop` tick. The user does not need to type anything.
+  panel. Process the queue following `CLAUDE_RUNBOOK.md`: when the session starts and on every `/loop` tick.
+  The user does not need to type anything.
 - If nothing is queued, say so in one line and wait.
 - Reply to the user in Turkish, in plain words; keep technical terms (normal, AO, Painter, Tripo) in English.
 - The user may not be technical. A job added in the panel IS the approval, including its Tripo credits (the panel shows
