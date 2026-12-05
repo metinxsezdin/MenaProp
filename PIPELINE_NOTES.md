@@ -18,6 +18,10 @@ nc: "bunu 100 kere yapacağız". Every run adds what was learned here. Short, da
 
 ## Rules learned
 
+- 2026-12-05 (nc) "Flatten" must answer at once inside the artifact: the panel's "Flatten prompt'u yaz" asks Claude from the
+  page (sample capability, with the image) for the parts line, shows the v5 prompt + parts with a Copy button and saves it
+  to history. Uses the viewer's own Claude usage, no Tripo credits, no local Claude. Only "Full proses" goes to the worker.
+
 - 2026-12-05 (nc) NO LOCAL PANEL, NO "paneli isle". The panel is only the claude.ai artifact. "Sıraya ekle" uploads the full
   image (asset `image`) + preview (`thumb`), stores the job with `owner` = the user's id, and wakes Claude with
   comments.sendToClaude. Each job runs on the computer of the person who added it (their own Claude only takes jobs

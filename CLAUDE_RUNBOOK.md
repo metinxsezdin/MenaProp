@@ -35,9 +35,9 @@ db_write needs ifVersion for existing documents; send one db_write at a time. Ne
 
 ## Job kind "prompt"
 
-Open the input picture (step 3 above), look at it, and write the filled prompt from
-`prompts/flatten_sheet_prompt.md` (current version) into the job's `prompt` field. Add a part list only if the object
-needs one. No credits, no Tripo.
+Done by the panel itself (it asks Claude with the image and saves the finished job). If an old queued prompt job is
+found anyway: open the input picture, write the prompt from `prompts/flatten_sheet_prompt.md` (current version) plus a
+"Pieces of this object: ..." line into the job's `prompt` field. No credits, no Tripo.
 
 ## Job kind "run" (costs Tripo credits, about 45)
 

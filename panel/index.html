@@ -99,8 +99,8 @@ ol#setup>li{margin:12px 0}ol#setup ul{margin:6px 0;padding-left:18px}
       <div id="trayIn"><span class="big">Görseli buraya bırak</span><span class="hint" id="trayHint">ya da tıklayıp seç.</span></div>
     </label>
     <div class="kinds" role="radiogroup" aria-label="İş türü">
-      <label class="kind"><input type="radio" name="kind" value="prompt"><b>Flatten prompt'u yaz</b><span>Görsel bir concept render. Claude bakıp Higgsfield için düz parça sheet prompt'unu yazar.</span></label>
-      <label class="kind"><input type="radio" name="kind" value="run" checked><b>Full proses</b><span>Görsel hazır düz parça sheet'i. Tripo model, texture, Substance, Unity export.</span></label>
+      <label class="kind"><input type="radio" name="kind" value="prompt" checked><b>Flatten prompt'u yaz</b><span>Hemen, burada: görsel bir concept render; Claude bakıp Higgsfield için düz parça sheet prompt'unu yazar.</span></label>
+      <label class="kind"><input type="radio" name="kind" value="run"><b>Full proses</b><span>Görsel hazır düz parça sheet'i. Tripo model, texture, Substance, Unity export.</span></label>
     </div>
     <div class="grid">
       <label class="f">Dosya<input id="fFile" placeholder="görsel bırakınca dolar" autocomplete="off" readonly></label>
@@ -113,6 +113,11 @@ ol#setup>li{margin:12px 0}ol#setup ul{margin:6px 0;padding-left:18px}
     <div class="row">
       <button class="go" id="add" disabled>Sıraya ekle</button>
       <span class="note" id="addNote">Önce bir görsel bırak.</span>
+    </div>
+    <div id="flatOut" hidden style="margin-top:14px">
+      <p class="lbl" style="margin:0 0 6px">Flatten prompt</p>
+      <pre id="flatText"></pre>
+      <div class="row" style="margin-top:8px"><button id="flatCopy" class="go">Kopyala</button><button id="flatStop" class="small" hidden>Durdur</button><span class="note" id="flatNote"></span></div>
     </div>
   </section>
 
@@ -196,6 +201,11 @@ async function artifactStore(){
       const ref = await db.collection('jobs').add(fresh(job));
       return ref.id;
     },
+    async addDone(job, pend){
+      if (assets && pend.blob){ try { job.thumb = (await assets.upload(pend.blob)).id; } catch (e) { job.thumb = ''; } }
+      if (me) job.owner = me;
+      return (await db.collection('jobs').add(Object.assign({}, job, {status: 'done', step: 'prompt hazır', createdAt: Date.now(), source: 'artifact'}))).id;
+    },
     requeue: d => db.collection('jobs').add(fresh({name: d.name, object: d.object || '', kind: d.kind, file: d.file, image: d.image || '', thumb: d.thumb || '', owner: me || d.owner || '', settings: d.settings || {}})).then(r => r.id),
     cancel: id => db.doc('jobs/' + id).update({status: 'cancelled'}),
     remove: id => db.doc('jobs/' + id).delete()
@@ -223,10 +233,13 @@ async function take(f){
   if (!$('fName').value) $('fName').value = slug(f.name);
   refreshAdd();
 }
+function kindNow(){ const k = document.querySelector('input[name=kind]:checked'); return k ? k.value : 'prompt'; }
+document.querySelectorAll('input[name=kind]').forEach(r => r.addEventListener('change', refreshAdd));
 function refreshAdd(){
+  $('add').textContent = kindNow() === 'prompt' ? 'Flatten prompt\'u yaz' : 'Sıraya ekle';
   const ok = !!store && !!pending && !!$('fFile').value.trim() && !!slug($('fName').value) && !busy;
   $('add').disabled = !ok;
-  $('addNote').textContent = !store ? 'Veri bağlantısı yok; iş eklenemez.' : !pending ? 'Önce bir görsel bırak.' : !slug($('fName').value) ? 'Asset adı gerekli.' : busy ? 'Ekleniyor…' : 'Hazır.';
+  $('addNote').textContent = !store ? 'Veri bağlantısı yok; iş eklenemez.' : !pending ? 'Önce bir görsel bırak.' : !slug($('fName').value) ? 'Asset adı gerekli.' : busy ? 'Çalışıyor…' : (kindNow() === 'prompt' ? 'Hazır: prompt burada, hemen yazılır.' : 'Hazır.');
 }
 tray.addEventListener('dragover', e => { e.preventDefault(); tray.classList.add('over'); });
 tray.addEventListener('dragleave', () => tray.classList.remove('over'));
@@ -235,6 +248,7 @@ fileIn.addEventListener('change', () => take(fileIn.files[0]));
 ['fFile', 'fName'].forEach(id => $(id).addEventListener('input', refreshAdd));
 $('add').addEventListener('click', async () => {
   if ($('add').disabled) return;
+  if (kindNow() === 'prompt'){ await flattenHere(); return; }
   busy = true; refreshAdd();
   try {
     const kind = document.querySelector('input[name=kind]:checked').value;
@@ -254,6 +268,39 @@ $('add').addEventListener('click', async () => {
 async function wakeClaude(){
   return "Sırada. Bilgisayarında MenaProp penceresine 'işle' yaz (ya da MenaProp'u aç); Claude işi yapar.";
 }
+
+// ---------- flatten prompt, right here: the page asks Claude with the image (the viewer's own Claude usage)
+let flatCtl = null, sampleFn = null;
+async function flattenHere(){
+  if (!pending || !pending.file) return;
+  if (!sampleFn){ $('addNote').textContent = 'Bu görünümde Claude\'a sorulamıyor; sayfayı claude.ai\'de aç.'; return; }
+  const file = pending.file, name = slug($('fName').value) || slug(file.name) || 'prop', obj = $('fObject').value.trim().slice(0, 120);
+  busy = true; refreshAdd();
+  $('flatOut').hidden = false; $('flatText').textContent = 'Görsele bakıyor…'; $('flatNote').textContent = '';
+  $('flatStop').hidden = false; flatCtl = new AbortController();
+  const ask = 'You are helping a 3D artist. The attached image is a concept render of one game prop' + (obj ? ' (' + obj + ')' : '') + '. '
+    + 'Look at it and list its distinct modular building pieces, the way it would be manufactured, so an image model can draw them as a flat parts sheet. '
+    + 'Rules: each distinct piece once (a piece that repeats is listed once); surfaces that wrap around the object are unrolled into flat strips; '
+    + 'domes, lids and cones become one flat sector; a mirror-symmetric piece is shown as one half when that is simpler; leave out light, flame, glass, liquid. '
+    + 'Reply with ONE line only, in English, exactly in this form and nothing else:\n'
+    + 'Pieces of this object: 1. ..., 2. ..., 3. ...';
+  let parts = '';
+  try {
+    const r = await sampleFn(ask, {images: [file], signal: flatCtl.signal, onText: ({text}) => { parts = text; $('flatText').textContent = PROMPT + '\n\n' + text; }});
+    parts = r.text.trim().split('\n').filter(l => /pieces of this object/i.test(l))[0] || r.text.trim();
+    const full = PROMPT + '\n\n' + parts;
+    $('flatText').textContent = full;
+    $('flatNote').textContent = 'Hazır. Kopyala, concept görseli ekleyip Higgsfield\'a yapıştır.';
+    try { await store.addDone({name, object: obj, kind: 'prompt', file: (file.name || '').slice(0, 200), prompt: full, credits: 0,
+      settings: {}, log: ['panelde hemen yazıldı (Claude, görselle)']}, pending); } catch (e) { $('flatNote').textContent += ' (Geçmişe kaydedilemedi.)'; }
+  } catch (e) {
+    $('flatText').textContent = e && e.text ? PROMPT + '\n\n' + e.text : PROMPT;
+    $('flatNote').textContent = e && e.code === 'cancelled' ? 'Durduruldu.' : e && e.code === 'not_granted' ? 'Claude\'a sorma izni verilmedi.' : 'Yazılamadı (' + (e && e.code ? e.code : 'hata') + '). Tekrar dene.';
+  }
+  $('flatStop').hidden = true; busy = false; refreshAdd();
+}
+$('flatStop').addEventListener('click', () => { if (flatCtl) flatCtl.abort(); });
+$('flatCopy').addEventListener('click', () => copy($('flatText').textContent, $('flatNote')));
 
 // ---------- job board
 function img(ref, cap){
@@ -417,6 +464,7 @@ async function init(){
   $('setupBox').open = !LOCAL;      // new users arrive through the artifact: show the installer first
   try { if (window.claude && window.claude.use) window.claude.use('downloads').then(d => { dlCap = d; }); } catch (e) {}
   try { store = await artifactStore(); } catch (e) { store = null; }
+  try { sampleFn = window.claude && window.claude.use ? await window.claude.use('sample') : null; } catch (e) { sampleFn = null; }
   modeTexts();
   if (!store){ setStatus('Veri bağlantısı kurulamadı. İşler görünmez, yeni iş eklenemez.', true); loaded = true; renderJobs(); refreshAdd(); return; }
   setStatus('Bağlandı, işler okunuyor…');
