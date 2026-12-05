@@ -112,6 +112,13 @@ nc: "bunu 100 kere yapacağız". Every run adds what was learned here. Short, da
 
 ## Later (noted, not scheduled)
 
+- 2026-12-05 (nc): the Tripo MCP may become our own custom one later. We also want an option to generate models AND
+  images LOCALLY (no cloud). Keep the Tripo steps behind one place in the runbook so the backend can be swapped.
+- 2026-12-05 (nc): look at https://github.com/metinxsezdin/3d-skills-mcp (teammate's repo) for anything useful;
+  a separate agent reviews it, findings go here.
+  5 Dec: review blocked. The repo is not readable without sign-in (anonymous clone asks for a login, public API returns 404):
+  private, or the name is different. Needs access for nc's GitHub account or a zip from the teammate.
+
 - 2026-12-05 (nc, "ileriye not, simdilik ignore"): export textures at 4K from Substance and downscale afterwards;
   later the downscale should be one click in the panel artifact.
 

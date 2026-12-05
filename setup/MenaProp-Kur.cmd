@@ -117,15 +117,46 @@ Say 'MenaProp kurulumu basliyor. Bu pencereyi kapatma.' 'Green'
 if (-not (Have winget)) { Write-Host 'Bu Windows''ta winget yok (LTSC gibi): programlar resmi adreslerinden dogrudan indirilecek.' }
 
 Install 'Git' 'Git.Git' { Have git }
-Install 'Python' 'Python.Python.3.12' { Have-Python }
-if (-not (Have-Python)) {       # installed but not on PATH yet: add it for this user
-    $py = Get-ChildItem (Join-Path $env:LOCALAPPDATA 'Programs\Python') -Filter python.exe -Recurse -Depth 1 -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($py) {
-        $dir = $py.DirectoryName
+# Python: never install a second one. If a Python 3.8+ is anywhere on this computer, use it
+# (only put its folder on this user's PATH when the "python" command does not reach it yet).
+function Find-Python {
+    $found = @()
+    foreach ($k in 'HKCU:\SOFTWARE\Python\PythonCore\*\InstallPath', 'HKLM:\SOFTWARE\Python\PythonCore\*\InstallPath', 'HKLM:\SOFTWARE\WOW6432Node\Python\PythonCore\*\InstallPath') {
+        Get-ItemProperty $k -ErrorAction SilentlyContinue | ForEach-Object { if ($_.'(default)') { $found += (Join-Path $_.'(default)' 'python.exe') } }
+    }
+    foreach ($r in @((Join-Path $env:LOCALAPPDATA 'Programs\Python'), $env:ProgramFiles, 'C:\')) {
+        Get-ChildItem $r -Directory -Filter 'Python3*' -ErrorAction SilentlyContinue | ForEach-Object { $found += (Join-Path $_.FullName 'python.exe') }
+    }
+    if (Have py) { try { $p = (& py -3 -c 'import sys; print(sys.executable)' 2>$null); if ($p) { $found += $p.Trim() } } catch { } }
+    $good = @()
+    foreach ($f in ($found | Where-Object { $_ -and (Test-Path $_) -and $_ -notlike '*WindowsApps*' } | Select-Object -Unique)) {
+        try { $v = [version]((Get-Item $f).VersionInfo.ProductVersion -replace '[^0-9.].*$', '') } catch { $v = [version]'0.0' }
+        if ($v -ge [version]'3.8') { $good += [pscustomobject]@{ Path = $f; Version = $v } }
+    }
+    $good | Sort-Object Version -Descending | Select-Object -First 1
+}
+if (Have-Python) { Note 'Python' $true 'zaten kurulu' }
+else {
+    $have = Find-Python
+    if ($have) {
+        $dir = Split-Path $have.Path
         $u = [Environment]::GetEnvironmentVariable('Path', 'User')
         if ($u -notlike ('*' + $dir + '*')) { [Environment]::SetEnvironmentVariable('Path', ($dir + ';' + $u), 'User') }
         Refresh-Path
-        $report = @($report | Where-Object { $_.Name -ne 'Python' }); Note 'Python' (Have-Python) 'kuruldu, PATH ayarlandi'
+        Note 'Python' (Have-Python) ('zaten kurulu (' + $have.Version + '), yeniden kurulmadi; sadece PATH ayarlandi')
+    }
+    else {
+        Install 'Python' 'Python.Python.3.12' { Have-Python }
+        if (-not (Have-Python)) {       # freshly installed but the "python" command is not reachable yet
+            $have = Find-Python
+            if ($have) {
+                $dir = Split-Path $have.Path
+                $u = [Environment]::GetEnvironmentVariable('Path', 'User')
+                if ($u -notlike ('*' + $dir + '*')) { [Environment]::SetEnvironmentVariable('Path', ($dir + ';' + $u), 'User') }
+                Refresh-Path
+                $report = @($report | Where-Object { $_.Name -ne 'Python' }); Note 'Python' (Have-Python) 'kuruldu, PATH ayarlandi'
+            }
+        }
     }
 }
 Install 'ImageMagick' 'ImageMagick.ImageMagick' { Have magick }
