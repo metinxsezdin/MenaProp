@@ -20,7 +20,8 @@ import urllib.parse
 HERE = os.environ.get('PROP_ROOT') or os.path.dirname(os.path.abspath(__file__))
 NOWIN = getattr(subprocess, 'CREATE_NO_WINDOW', 0)     # the exe has no console: child tools must not open one
 CFG = os.path.join(os.environ.get('LOCALAPPDATA', ''), 'PropPipeline', 'config.json')
-TRIPO_HOSTS = ('.tripo3d.com', '.tripo3d.ai')
+# model file hosts: Tripo, and Tencent Cloud Object Storage (Hunyuan 3D results)
+TRIPO_HOSTS = ('.tripo3d.com', '.tripo3d.ai', '.myqcloud.com', '.tencentcos.cn', '.tencentcos.com', '.tencentcloud.com')
 MAX_BYTES = 800_000_000
 
 
@@ -39,7 +40,7 @@ def config():
 def download(url, out_dir, stem):
     u = urllib.parse.urlparse(url)
     if u.scheme != 'https' or not (u.hostname or '').endswith(TRIPO_HOSTS):
-        raise SystemExit('refused: model URLs must be https Tripo links')
+        raise SystemExit('refused: model host is not a known Tripo / Tencent host (%s)' % u.hostname)
     ext = os.path.splitext(u.path)[1].lower()
     if ext not in ('.glb', '.fbx'):
         raise SystemExit('refused: model URL is not a .glb or .fbx file (%s)' % ext)

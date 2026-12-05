@@ -18,6 +18,30 @@ nc: "bunu 100 kere yapacağız". Every run adds what was learned here. Short, da
 
 ## Rules learned
 
+- 2026-12-05 (Metin) APP 0.8.0 CLAUDE CODE FEATURES IN THE CHATS (no terminal, the user's choice): per chat model
+  (--model: sonnet/opus/haiku/fable or a full id), effort (--effort), plan mode (--permission-mode plan), a Stop button
+  (kills the turn's process), the tool calls of each turn listed under the reply, and slash commands. /clear /model
+  /effort /plan /cost /help are answered by the app (server.slash_local); every other /command (skills, /compact,
+  /context, custom commands) goes to Claude Code as the raw prompt, without the app state and JSON schema. The slash
+  menu is filled from Claude Code's init event (cached in claude_info.json). Not there: Claude Code's interactive-only
+  parts (permission prompts, /config dialogs, @file picker, live text streaming).
+- 2026-12-05 (Metin) APP 0.7.0 MASTER CHAT + FULL TOOLS. "Tüm objeler" is a master Claude conversation (master.json in
+  %LOCALAPPDATA%\PropPipeline\app, run in the runs folder): its state lists every object with the tail of its chat, and
+  its structured output has "delegations" [{object, message}] -> the message is posted in that object's chat as a user
+  message (via='master'), the object's agent answers and may act, the answer is shown under the master's reply.
+  Paid actions and Prism publishing still become confirmation cards in the object's chat; the master cannot approve.
+  All chats now run Claude Code with every tool (--permission-mode bypassPermissions: commands, file edits, web, MCP,
+  skills, subagents) because the app cannot show permission prompts; chat.PAID_TOOLS (Tripo's generating MCP tools)
+  are --disallowedTools and chat.FULL_TOOLS_RULES forbids spending credits by another route. This is a prompt rule plus
+  a tool block, not a sandbox.
+- 2026-12-05 (Metin) HUNYUAN Hy3D 3.6 as a second model source (app/hunyuan3d.py, stdlib): Tencent Cloud Token Hub,
+  POST https://tokenhub-intl.tencentcloudmaas.com/v1/api/3d/submit {model hy-3d-3.6, image_base64, face_count
+  1000..2000000, enable_pbr, tex_res 2k/4k/8k, tex_fmt} -> /v1/api/3d/query {id} until status completed -> data[].url
+  (glb) -> the same run_prop flow. Auth: Bearer API key, only in %LOCALAPPDATA%\PropPipeline\app\hunyuan.json (or
+  HUNYUAN_API_KEY), never in the repo or job records. The task id is saved before waiting, so a restart polls instead
+  of paying twice. New-object form shows "Model üretici" only when a key is present. Chat: regenerate = a new Hunyuan
+  task; retexture is Tripo-only. The older API (hunyuan.intl.tencentcloudapi.com, SubmitHunyuanTo3DProJob, TC3 signing)
+  only has models 3.0 / 3.1. NOT yet run with a real key.
 - 2026-12-05 (Metin) PRISM PIPELINE: a finished prop is published to a Prism project as a new product version
   (prism/publish_prism.py, run with Prism's own Python, headless: PrismCore.create(prismArgs=["noUI"]) + changeProject).
   Layout from the project's own templates: <asset>/Export/<product>/vNNNN/<asset>_<product>_vNNNN.fbx + the three Unity

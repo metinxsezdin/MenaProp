@@ -33,7 +33,7 @@ def find_root():
         if os.path.isfile(os.path.join(d, 'run_prop.py')):
             return d
         d = os.path.dirname(d)
-    raise SystemExit('MenaProp klasörü bulunamadı (run_prop.py). MenaProp.exe, MenaProp klasörünün içinde olmalı.')
+    raise SystemExit('MenaProp folder not found (run_prop.py). MenaProp.exe must be inside the MenaProp folder.')
 
 
 ROOT = find_root()
@@ -42,6 +42,7 @@ sys.path.insert(0, HERE)
 sys.path.insert(1, ROOT)
 import tripo_agent  # noqa: E402
 import chat  # noqa: E402
+import hunyuan3d  # noqa: E402
 from run_prop import MATERIAL_PARAMS, material_values  # noqa: E402
 
 APP_DIR = os.path.join(os.environ.get('LOCALAPPDATA', os.path.expanduser('~')), 'PropPipeline', 'app')
@@ -75,7 +76,7 @@ def load_jobs():
     for j in JOBS:                         # the app was closed mid-job: that run is gone
         j.pop('chat_thinking', None)
         if j['status'] in ('tripo', 'pipeline'):
-            j.update(status='failed', error='Uygulama iş sürerken kapandı. "Devam et" ile sürdürebilirsin.')
+            j.update(status='failed', error='The app was closed while the job was running. Use "Continue where it stopped" to go on.')
 
 
 def save_jobs():
@@ -140,17 +141,22 @@ def tripo_status(force=False):
 def new_job(d):
     name = str(d.get('name', '')).strip()
     if not re.fullmatch(r'[A-Za-z0-9_]{1,60}', name):
-        raise ValueError('Asset adı sadece harf, rakam ve _ olabilir (en fazla 60).')
+        raise ValueError('The asset name can only have letters, digits and _ (60 at most).')
     mode = d.get('mode', 'tripo')
     face_limit = int(d.get('faceLimit', 5000))
     if not 500 <= face_limit <= 5000:
-        raise ValueError('Yüz sınırı 500 ile 5000 arasında olmalı.')
+        raise ValueError('The face limit must be between 500 and 5000.')
     high_faces = int(d.get('highFaces', 1000000))
     if not 20000 <= high_faces <= 2000000:
-        raise ValueError('High-poly yüz sayısı 20k ile 2M arasında olmalı.')
+        raise ValueError('The high-poly face count must be between 20k and 2M.')
     size_log2 = int(d.get('sizeLog2', 10))
     if size_log2 not in (10, 11):
-        raise ValueError('Texture boyutu 1024 ya da 2048 olmalı.')
+        raise ValueError('The texture size must be 1024 or 2048.')
+    provider = d.get('provider', 'tripo')
+    if provider not in ('tripo', 'hunyuan'):
+        raise ValueError('unknown model generator')
+    if mode == 'tripo' and provider == 'hunyuan' and not hunyuan3d.configured():
+        raise ValueError('The Hunyuan API key is not set.')
     cfg = config()
     out = os.path.join(cfg['runs'], name + '_tripo')
     n = 2
@@ -158,16 +164,16 @@ def new_job(d):
         out = os.path.join(cfg['runs'], '%s_tripo_%d' % (name, n)); n += 1
     os.makedirs(os.path.join(out, 'input'), exist_ok=True)
     jid = uuid.uuid4().hex[:10]
-    j = {'id': jid, 'name': name, 'mode': mode, 'status': 'queued', 'step': 'Sırada', 'created': now_ms(),
+    j = {'id': jid, 'name': name, 'mode': mode, 'status': 'queued', 'step': 'Queued', 'created': now_ms(),
          'settings': {'faceLimit': face_limit, 'highFaces': high_faces, 'sizeLog2': size_log2},
-         'out_dir': out, 'log': [], 'tripo': {}}
+         'out_dir': out, 'log': [], 'tripo': {}, 'provider': provider if mode == 'tripo' else None}
     if mode == 'tripo':
         m = re.match(r'data:image/(png|jpeg|webp);base64,(.+)', str(d.get('image', '')), re.S)
         if not m:
-            raise ValueError('Görsel PNG, JPG ya da WebP olmalı.')
+            raise ValueError('The image must be PNG, JPG or WebP.')
         data = base64.b64decode(m.group(2))
         if len(data) > 20 * 1024 * 1024:
-            raise ValueError('Görsel 20 MB sınırının üstünde.')
+            raise ValueError('The image is over the 20 MB limit.')
         ext = {'png': '.png', 'jpeg': '.jpg', 'webp': '.webp'}[m.group(1)]
         img = os.path.join(out, 'input', name + ext)
         with open(img, 'wb') as f:
@@ -177,10 +183,10 @@ def new_job(d):
         hf, lf = str(d.get('highFile', '')).strip('" '), str(d.get('lowFile', '')).strip('" ')
         for p in (hf, lf) if lf else (hf,):        # low optional: without it the low is made from the high
             if os.path.splitext(p)[1].lower() not in ('.glb', '.fbx') or not os.path.isfile(p):
-                raise ValueError('Model dosyası bulunamadı ya da .glb/.fbx değil: %s' % p)
+                raise ValueError('Model file not found or not .glb/.fbx: %s' % p)
         j.update(high_file=hf, low_file=lf)
     else:
-        raise ValueError('bilinmeyen iş türü')
+        raise ValueError('unknown job type')
     with LOCK:
         JOBS.insert(0, j)
     save_jobs()
@@ -197,15 +203,15 @@ def kill_tree(p):
 def run_tripo(j, paid=None):
     s = j['settings']
     have = j.get('tripo') or {}
-    update(j, status='tripo', step='Tripo: başlıyor (Claude Code)')
+    update(j, status='tripo', step='Tripo: starting (Claude Code)')
     if paid:
-        log(j, 'Sohbetten onaylanan ücretli iş: %s' % ('yeni HD model' if paid['action'] == 'regenerate' else 'yeni texture'))
+        log(j, 'Paid job approved in the chat: %s' % ('new HD model' if paid['action'] == 'regenerate' else 'new texture'))
     elif have.get('hd_model_id'):
-        log(j, 'Texture\'lı HD model zaten var: sadece indirme linki alınıyor (kredisiz)')
+        log(j, 'A textured HD model already exists: only reading its download link (no credits)')
     elif have.get('high_model_id'):
-        log(j, 'Eski işin HD modeli var: ona texture ekleniyor (bir ücretli iş)')
+        log(j, 'The old job has an HD model: adding a texture to it (one paid job)')
     else:
-        log(j, 'Tripo başladı: texture\'lı HD v3.5 model (bir ücretli iş)')
+        log(j, 'Tripo started: textured HD v3.5 model (one paid job)')
     last = {'label': None}
 
     def step(label, tool):
@@ -224,14 +230,39 @@ def run_tripo(j, paid=None):
         ids['hd_model_id'] = res['hd_model_id']
     update(j, tripo=ids)
     if not res.get('ok') or not res.get('high_url'):
-        raise RuntimeError('Tripo: %s' % (res.get('error') or 'model linki gelmedi'))
-    log(j, 'Tripo tamam: texture\'lı HD %s' % ids.get('hd_model_id', '?')[-8:])
+        raise RuntimeError('Tripo: %s' % (res.get('error') or 'no model link came back'))
+    log(j, 'Tripo done: textured HD %s' % ids.get('hd_model_id', '?')[-8:])
     return res['high_url']
+
+
+def run_hunyuan(j, fresh=False):
+    """Textured HD model from Tencent Hunyuan 3D (paid: one job). A job already submitted is polled, not paid again."""
+    hy = dict(j.get('hunyuan') or {})
+    update(j, status='tripo', step='Hunyuan: starting')
+    if fresh or not hy.get('job_id') or now_ms() - hy.get('submitted', 0) > 23 * 3600 * 1000:
+        if hy.get('job_id') and not fresh and os.path.isdir(os.path.join(j['out_dir'], 'source')) and os.listdir(os.path.join(j['out_dir'], 'source')):
+            return None                          # the job id expired but its model is already downloaded
+        log(j, 'Hunyuan started: textured HD model (one paid job, model %s)' % hunyuan3d.settings()['model'])
+        job_id = hunyuan3d.submit(os.path.join(j['out_dir'], j['image']), j['settings']['highFaces'])
+        hy = {'job_id': job_id, 'submitted': now_ms(), 'model': hunyuan3d.settings()['model']}
+        update(j, hunyuan=hy)                     # saved before waiting: a restart never submits twice
+    else:
+        log(j, 'The Hunyuan job was already submitted: waiting for its result (no credits)')
+
+    def step(label):
+        update(j, step=label)
+        log(j, label)
+
+    url, kind = hunyuan3d.wait(hy['job_id'], on_step=step, stop=lambda: j.get('status') == 'canceled')
+    if kind not in ('glb', 'fbx'):
+        raise RuntimeError('Hunyuan returned a %s file; .glb was expected.' % kind)
+    log(j, 'Hunyuan done')
+    return url
 
 
 def run_pipeline(j, high_url=None, material_only=False):
     s = j['settings']
-    update(j, status='pipeline', step='Materyal yeniden üretiliyor' if material_only else 'Modeller hazırlanıyor')
+    update(j, status='pipeline', step='Rebuilding the material' if material_only else 'Preparing the models')
     head = [sys.executable, '--run-prop'] if FROZEN else [sys.executable, '-I', os.path.join(ROOT, 'run_prop.py')]
     cmd = head + ['--name', j['name'], '--out', j['out_dir'],
                   '--size-log2', str(s['sizeLog2']), '--face-limit', str(s['faceLimit'])]
@@ -247,12 +278,12 @@ def run_pipeline(j, high_url=None, material_only=False):
     else:                                  # re-run without Tripo: the HD downloaded last time
         hs = [f for f in os.listdir(src) if f.startswith('%s_high_src' % j['name'])] if os.path.isdir(src) else []
         if not hs:
-            raise RuntimeError('İndirilmiş model yok; önce Tripo adımı bitmeli.')
+            raise RuntimeError('No downloaded model; the Tripo step must finish first.')
         cmd += ['--high-file', os.path.join(src, hs[0])]
-    steps = [('aligning', 'Blender: low, high üstüne hizalanıyor'), ('making the low', 'Blender: low, HD\'den çıkarılıyor + renk bake'),
-             ('Substance Painter', 'Substance Painter: bake + materyal + export'),
-             ('Painter started', 'Substance Painter çalışıyor (gizli)'), ('result: OK', 'Render ve maps hazırlanıyor'),
-             ('downloaded', 'Modeller indirildi')]
+    steps = [('aligning', 'Blender: aligning the low to the high'), ('making the low', 'Blender: making the low from the HD + colour bake'),
+             ('Substance Painter', 'Substance Painter: bake + material + export'),
+             ('Painter started', 'Substance Painter is running (hidden)'), ('result: OK', 'Render and maps are being prepared'),
+             ('downloaded', 'Models downloaded')]
     env = dict(os.environ, PROP_ROOT=ROOT, PYTHONIOENCODING='utf-8')
     if FROZEN:
         env['PROP_RUNNER'] = sys.executable          # run_job.ps1 starts the Painter runner through the exe
@@ -276,7 +307,7 @@ def run_pipeline(j, high_url=None, material_only=False):
         pass
     update(j, summary=summ)
     if p.returncode != 0:
-        raise RuntimeError((summ or {}).get('error') or 'run_prop.py hata verdi (çıkış %s)' % p.returncode)
+        raise RuntimeError((summ or {}).get('error') or 'run_prop.py failed (exit %s)' % p.returncode)
 
 
 # ------------------------------------------------------------------ Prism Pipeline (prism/publish_prism.py)
@@ -313,7 +344,7 @@ def prism_python():
 def prism_cmd(*args):
     py = prism_python()
     if not py:
-        raise RuntimeError('Prism bulunamadı (C:\\Program Files\\Prism2).')
+        raise RuntimeError('Prism not found (C:\\Program Files\\Prism2).')
     return [py, os.path.join(ROOT, 'prism', 'publish_prism.py')] + list(args)
 
 
@@ -342,13 +373,13 @@ def prism_validate(req):
     """Raises ValueError on a bad request; normalises it in place."""
     proj = str(req.get('project') or '')
     if not proj.lower().endswith('pipeline.json') or not os.path.isfile(proj):
-        raise ValueError('Prism projesi bulunamadı (sürücü bağlı mı?): %s' % proj)
+        raise ValueError('Prism project not found (is the drive connected?): %s' % proj)
     req['asset_path'] = str(req.get('asset_path') or '').strip().strip('/\\').replace('\\', '/')
     if not re.fullmatch(PRISM_ASSET_RE, req['asset_path']):
-        raise ValueError('Asset yolu harf, rakam, _ ve / olabilir (ör. Props/compass1).')
+        raise ValueError('The asset path can have letters, digits, _ and / (e.g. Props/compass1).')
     req['product'] = str(req.get('product') or '').strip()
     if not re.fullmatch(PRISM_PRODUCT_RE, req['product']):
-        raise ValueError('Product adı harf, rakam ve _ olabilir.')
+        raise ValueError('The product name can have letters, digits and _.')
     req['comment'] = str(req.get('comment') or '').strip()[:300]
     return req
 
@@ -367,12 +398,12 @@ def run_prism(j, req):
     low = os.path.join(j['out_dir'], '%s_low.fbx' % j['name'])
     for f in [low] + list(maps.values()):
         if not os.path.isfile(f):
-            raise RuntimeError('Prism için dosya eksik: %s (önce iş bitmeli)' % os.path.basename(f))
+            raise RuntimeError('A file is missing for Prism: %s (the job must finish first)' % os.path.basename(f))
     cfg = config()
     if not cfg.get('blender'):
-        raise RuntimeError('Blender bulunamadı.')
-    update(j, status='pipeline', step='Prism: Unity FBX hazırlanıyor')
-    log(j, 'Prism: Unity FBX (texture\'lar gömülü) hazırlanıyor')
+        raise RuntimeError('Blender not found.')
+    update(j, status='pipeline', step='Prism: preparing the Unity FBX')
+    log(j, 'Prism: preparing the Unity FBX (textures embedded)')
     pdir = os.path.join(j['out_dir'], 'prism')
     os.makedirs(pdir, exist_ok=True)
     fbx = os.path.join(pdir, '%s_unity.fbx' % j['name'])
@@ -381,10 +412,10 @@ def run_prism(j, req):
                         maps['AlbedoTransparency'], maps['MetallicSmoothness'], maps['Normal']],
                        capture_output=True, text=True, encoding='utf-8', errors='replace', creationflags=NOWIN)
     if p.returncode != 0 or not os.path.isfile(fbx):
-        raise RuntimeError('Unity FBX yapılamadı: %s' % (p.stdout + p.stderr).strip()[-300:])
-    update(j, step='Prism: yayınlanıyor')
-    log(j, 'Prism: %s · %s · %s yayınlanıyor' % (os.path.basename(os.path.dirname(os.path.dirname(req['project']))),
-                                                req['asset_path'], req['product']))
+        raise RuntimeError('Could not make the Unity FBX: %s' % (p.stdout + p.stderr).strip()[-300:])
+    update(j, step='Prism: publishing')
+    log(j, 'Prism: publishing %s · %s · %s' % (os.path.basename(os.path.dirname(os.path.dirname(req['project']))),
+                                              req['asset_path'], req['product']))
     preview = os.path.join(j['out_dir'], '%s_preview_persp.png' % j['name'])
     cmd = prism_cmd('--project', req['project'], '--asset-path', req['asset_path'], '--product', req['product'],
                     '--model', fbx, '--comment', req.get('comment') or 'MenaProp',
@@ -404,14 +435,14 @@ def run_prism(j, req):
             log(j, 'Prism: ' + line[:200])
     p.wait()
     if p.returncode != 0 or not result:
-        raise RuntimeError('Prism yayını başarısız: %s' % ('; '.join(errors)[-300:] or 'çıkış %s' % p.returncode))
+        raise RuntimeError('Prism publish failed: %s' % ('; '.join(errors)[-300:] or 'exit %s' % p.returncode))
     hist = ((j.get('prism') or {}).get('history') or [])[-19:]
     hist.append({'version': result['version'], 'project': result['project'], 'asset_path': result['asset_path'],
                  'product': result['product'], 't': now_ms(), 'comment': req.get('comment') or ''})
     update(j, prism={'project': req['project'], 'project_name': result['project'], 'asset_path': result['asset_path'],
                      'product': result['product'], 'version': result['version'], 'history': hist})
     settings_set(prism_project=req['project'])
-    log(j, 'Prism tamam: %s %s %s' % (result['asset_path'], result['product'], result['version']))
+    log(j, 'Prism done: %s %s %s' % (result['asset_path'], result['product'], result['version']))
     return result
 
 
@@ -431,14 +462,14 @@ def worker():
                 req = j.pop('prism_request', None) or {}
                 try:
                     r = run_prism(j, req)
-                    update(j, status='done', step='Bitti', error='')
-                    chat_add(j, 'prism', 'Prism\'e gönderildi: %s · %s · %s %s' % (
+                    update(j, status='done', step='Done', error='')
+                    chat_add(j, 'prism', 'Sent to Prism: %s · %s · %s %s' % (
                         r['project'], r['asset_path'], r['product'], r['version']), prism=r)
                 except Exception as e:  # noqa: BLE001
                     if j.get('status') != 'canceled':
-                        update(j, status='done', step='Bitti', error='')
-                        log(j, 'Prism HATA: %s' % e)
-                        chat_note(j, 'Prism\'e gönderilemedi: %s' % str(e)[:300])
+                        update(j, status='done', step='Done', error='')
+                        log(j, 'Prism ERROR: %s' % e)
+                        chat_note(j, 'Could not send to Prism: %s' % str(e)[:300])
                 finally:
                     PROCS.pop(j['id'], None)
                     follow = j.pop('followup', None)
@@ -446,27 +477,29 @@ def worker():
                         schedule(j, follow)
                 continue
             try:
+                hy = j.get('provider') == 'hunyuan'
                 if want == 'paid':
-                    run_pipeline(j, run_tripo(j, paid=j.pop('paid_request')))
+                    paid = j.pop('paid_request')
+                    run_pipeline(j, run_hunyuan(j, fresh=True) if hy else run_tripo(j, paid=paid))
                 elif want == 'material':
                     run_pipeline(j, material_only=True)
                 elif j['mode'] == 'tripo' and want != 'pipeline':
-                    run_pipeline(j, run_tripo(j))
+                    run_pipeline(j, run_hunyuan(j) if hy else run_tripo(j))
                 else:
                     run_pipeline(j)
-                update(j, status='done', step='Bitti', error='', finished=now_ms())
-                log(j, 'Bitti')
+                update(j, status='done', step='Done', error='', finished=now_ms())
+                log(j, 'Done')
                 # the chat-centred UI shows every finished run as a result card in the object's conversation
-                chat_add(j, 'result', {'material': 'Materyal güncellendi.',
-                                       'pipeline': 'Yeniden çalıştırma bitti.',
-                                       'paid': 'Tripo işi ve devamı bitti.'}.get(want, 'Hazır.') if (from_chat or want)
-                         else 'Hazır.', finished=j['finished'])
+                chat_add(j, 'result', {'material': 'Material updated.',
+                                       'pipeline': 'Re-run finished.',
+                                       'paid': 'New model finished.'}.get(want, 'Ready.') if (from_chat or want)
+                         else 'Ready.', finished=j['finished'])
             except Exception as e:  # noqa: BLE001  every failure ends up on the job card
                 if j.get('status') == 'canceled':
                     continue
-                update(j, status='failed', step='Hata', error=str(e)[:600], finished=now_ms())
-                log(j, 'HATA: %s' % e)
-                chat_note(j, 'Çalıştırma başarısız oldu: %s' % str(e)[:300])
+                update(j, status='failed', step='Error', error=str(e)[:600], finished=now_ms())
+                log(j, 'ERROR: %s' % e)
+                chat_note(j, 'The run failed: %s' % str(e)[:300])
             finally:
                 PROCS.pop(j['id'], None)
                 follow = j.pop('followup', None)
@@ -499,7 +532,7 @@ def schedule(j, kind, from_chat=True):
             j['followup'] = kind
         save_jobs()
         return False
-    update(j, status='queued', step='Sırada', error='', resume=kind, from_chat=from_chat)
+    update(j, status='queued', step='Queued', error='', resume=kind, from_chat=from_chat)
     WAKE.set()
     return True
 
@@ -517,9 +550,9 @@ def apply_actions(j, actions):
                 material_values(new)                       # validates (SystemExit on a bad key / value)
                 update(j, material=new)
                 started = schedule(j, 'material')
-                chat_note(j, 'Materyal %s: %s' % ('sıfırlanıyor' if not new else 'değişiyor',
+                chat_note(j, 'Material %s: %s' % ('resetting' if not new else 'changing',
                                                   ', '.join('%s=%s' % (k, json.dumps(v)) for k, v in params.items()))
-                          + ('' if started else ' (iş bitince çalışacak)'))
+                          + ('' if started else ' (will run when the job finishes)'))
             elif kind == 'rerun':
                 s = dict(j['settings'])
                 if 'faceLimit' in params:
@@ -528,48 +561,245 @@ def apply_actions(j, actions):
                     s['sizeLog2'] = int(params['sizeLog2'])
                 update(j, settings=s)
                 started = schedule(j, 'pipeline')
-                chat_note(j, 'Kredisiz yeniden çalıştırma: %d yüz, %d px%s' % (s['faceLimit'], 2 ** s['sizeLog2'],
-                                                                             '' if started else ' (iş bitince)'))
+                chat_note(j, 'Re-run without credits: %d faces, %d px%s' % (s['faceLimit'], 2 ** s['sizeLog2'],
+                                                                          '' if started else ' (when the job finishes)'))
             elif kind == 'publish_prism':
                 req = dict(prism_defaults(j))
                 req.update({k: str(params[k]) for k in ('asset_path', 'product', 'comment') if params.get(k)})
                 if not req.get('project'):
-                    chat_note(j, 'Prism projesi seçili değil: sonuç kartındaki "Prism\'e gönder" ile bir kez seç.')
+                    chat_note(j, 'No Prism project is selected: pick one once with the "Send to Prism" button.')
                     continue
                 prism_validate(req)
                 name = os.path.basename(os.path.dirname(os.path.dirname(req['project'])))
-                text = a.get('summary') or 'Prism\'e gönder: %s · %s · %s' % (name, req['asset_path'], req['product'])
+                text = a.get('summary') or 'Send to Prism: %s · %s · %s' % (name, req['asset_path'], req['product'])
                 chat_add(j, 'confirm', text, action={'type': kind, 'params': req}, state='pending')
             elif kind in chat.PAID:
                 if j['mode'] != 'tripo':
-                    chat_note(j, 'Bu iş kendi dosyalarınla yapıldı; Tripo adımı yok.')
+                    chat_note(j, 'This job was made from your own files; there is no Tripo step.')
+                    continue
+                if j.get('provider') == 'hunyuan' and kind == 'retexture':
+                    chat_note(j, 'This object was made with Hunyuan; retexturing exists only for Tripo objects.')
                     continue
                 p = {k: params[k] for k in ('highFaces', 'texture_quality', 'texture_prompt') if k in params}
                 if kind == 'retexture' and not (j.get('tripo') or {}).get('hd_model_id'):
-                    chat_note(j, 'Yeniden boyamak için önce bir HD model gerekli.')
+                    chat_note(j, 'Retexturing needs an HD model first.')
                     continue
-                text = a.get('summary') or ('Yeni HD model üret' if kind == 'regenerate' else 'Yeni texture üret')
+                text = a.get('summary') or ('Make a new HD model' if kind == 'regenerate' else 'Make a new texture')
                 chat_add(j, 'confirm', text, action={'type': kind, 'params': p}, state='pending')
         except (SystemExit, ValueError, TypeError) as e:
-            chat_note(j, 'Uygulanamadı (%s): %s' % (kind, e))
+            chat_note(j, 'Could not apply (%s): %s' % (kind, e))
+
+
+CHAT_PROCS = {}            # chat key (job id or 'master') -> the running Claude Code process
+CHAT_STOPPED = set()
+
+
+def chat_options(holder, key, on_tool, raw):
+    """Claude Code options of one chat (its own model / effort / mode), as chat._claude takes them."""
+    return {'model': holder.get('chat_model') or 'sonnet', 'effort': holder.get('chat_effort'),
+            'mode': holder.get('chat_mode'), 'raw': raw, 'on_tool': on_tool,
+            'on_proc': lambda p: CHAT_PROCS.__setitem__(key, p), 'stopped': lambda: key in CHAT_STOPPED}
+
+
+def usage_add(holder, meta):
+    u = dict(holder.get('chat_usage') or {'ms': 0, 'turns': 0, 'messages': 0})
+    u.pop('cost', None)              # no money figure: the chats run on the claude.ai subscription, not the API
+    u.update(ms=u.get('ms', 0) + (meta.get('ms') or 0),
+             turns=u.get('turns', 0) + (meta.get('turns') or 0), messages=u.get('messages', 0) + 1)
+    return u
+
+
+def slash_local(text, get, setv, note, clear):
+    """The slash commands the app answers itself (Claude Code's own ones need its terminal). True when handled.
+    Every other /command (skills, /compact, /context, custom commands) goes to Claude Code as it is."""
+    cmd, _, arg = text[1:].partition(' ')
+    cmd, arg = cmd.lower(), arg.strip()
+    if cmd in ('clear', 'reset', 'new'):
+        clear()
+        note('Chat cleared; Claude no longer remembers this conversation.')
+    elif cmd == 'model':
+        if not arg:
+            note('Model: **%s**. Options: %s (or a full model name).' % (get('chat_model') or 'sonnet', ', '.join(chat.MODELS)))
+        elif arg.lower() in chat.MODELS or re.fullmatch(r'claude-[a-z0-9.\-]{3,60}', arg.lower()):
+            setv('chat_model', arg.lower())
+            note('Model is now **%s**.' % arg.lower())
+        else:
+            note('Unknown model: %s. Options: %s.' % (arg[:40], ', '.join(chat.MODELS)))
+    elif cmd == 'effort':
+        if not arg:
+            note('Effort: **%s**. Options: auto, %s.' % (get('chat_effort') or 'auto', ', '.join(chat.EFFORTS)))
+        elif arg.lower() in chat.EFFORTS + ('auto',):
+            setv('chat_effort', None if arg.lower() == 'auto' else arg.lower())
+            note('Effort is now **%s**.' % arg.lower())
+        else:
+            note('Unknown effort: %s.' % arg[:40])
+    elif cmd == 'plan':
+        on = get('chat_mode') != 'plan'
+        setv('chat_mode', 'plan' if on else None)
+        note('Plan mode **%s**: Claude %s.' % ('on' if on else 'off', 'plans first and runs nothing' if on else 'runs tools directly'))
+    elif cmd in ('cost', 'usage'):
+        u = get('chat_usage') or {}
+        note('This chat: %d messages, %d steps, %.1f min of Claude time. It runs on your claude.ai subscription, not the API.' % (
+            u.get('messages', 0), u.get('turns', 0), u.get('ms', 0) / 60000.0))
+    elif cmd == 'help':
+        note('App commands: /clear, /model, /effort, /plan, /usage, /help. To stop a reply, press the red button. Other / commands (skills, /compact, '
+             '/context, your own commands) go to Claude Code as they are; a list appears when you start typing with /.')
+    else:
+        return False
+    return True
 
 
 def chat_turn(j, text):
+    trace = []
+
     def progress(label):
         update(j, chat_thinking=label)
+
+    def on_tool(tool):
+        trace.append(tool)
+        update(j, chat_trace=trace[-8:])
+
     try:
-        update(j, chat_thinking='düşünüyor')
+        CHAT_STOPPED.discard(j['id'])
+        update(j, chat_thinking='is thinking', chat_trace=[])
         view = dict(j, prism_defaults=prism_defaults(j))      # read-only copy with what the chat should know
-        reply, actions, session = chat.run_turn(view, text, MATERIAL_PARAMS, progress)
+        opts = chat_options(j, j['id'], on_tool, raw=text.startswith('/'))
+        reply, actions, session, meta = chat.run_turn(view, text, MATERIAL_PARAMS, progress, opts)
         if session:
             update(j, chat_session=session)
-        chat_add(j, 'assistant', reply or '(boş yanıt)')
+        update(j, chat_usage=usage_add(j, meta))
+        chat_add(j, 'assistant', reply or '(empty reply)', tools=trace[-40:], model=meta.get('model'))
         apply_actions(j, actions)
+        return reply, actions
     except Exception as e:  # noqa: BLE001
-        chat_note(j, 'Claude yanıt veremedi: %s' % str(e)[:300])
+        chat_note(j, 'Stopped.' if j['id'] in CHAT_STOPPED else 'Claude could not reply: %s' % str(e)[:300])
+        return None, []
     finally:
         CHAT_BUSY.discard(j['id'])
-        update(j, chat_thinking=None)
+        CHAT_PROCS.pop(j['id'], None)
+        update(j, chat_thinking=None, chat_trace=[])
+
+
+def chat_stop(key):
+    CHAT_STOPPED.add(key)
+    kill_tree(CHAT_PROCS.get(key))
+
+
+# ------------------------------------------------------------------ master chat (sees every object; object chats are its agents)
+MASTER_FILE = os.path.join(APP_DIR, 'master.json')
+MASTER = {'chat': [], 'session': None, 'busy': False, 'thinking': None, 'trace': [],
+          'chat_model': None, 'chat_effort': None, 'chat_mode': None, 'chat_usage': None}
+MASTER_KEEP = ('session', 'chat_model', 'chat_effort', 'chat_mode', 'chat_usage')
+
+
+def master_load():
+    try:
+        with open(MASTER_FILE, encoding='utf-8') as f:
+            d = json.load(f)
+        MASTER.update(chat=d.get('chat') or [], **{k: d.get(k) for k in MASTER_KEEP})
+    except (OSError, ValueError):
+        pass
+
+
+def master_save():
+    with LOCK:
+        os.makedirs(APP_DIR, exist_ok=True)
+        tmp = MASTER_FILE + '.tmp'
+        with open(tmp, 'w', encoding='utf-8') as f:
+            json.dump(dict({k: MASTER[k] for k in MASTER_KEEP}, chat=MASTER['chat'][-200:]), f, ensure_ascii=False, indent=1)
+        os.replace(tmp, MASTER_FILE)
+
+
+def master_add(role, text, **extra):
+    m = dict({'id': uuid.uuid4().hex[:8], 'role': role, 'text': text, 't': now_ms()}, **extra)
+    with LOCK:
+        MASTER['chat'].append(m)
+    master_save()
+    return m
+
+
+def master_delegate(d):
+    """Send the master's message to one object's chat (as its user) and put the agent's answer in the master chat."""
+    want = str(d['object']).strip().lower()
+    with LOCK:
+        j = next((x for x in JOBS if x['name'].lower() == want or x['id'] == want), None)
+    if not j:
+        return master_add('note', 'Object not found: %s' % d['object'])
+    if j['id'] in CHAT_BUSY:
+        return master_add('note', '%s is replying to another message right now; not delivered.' % j['name'])
+    CHAT_BUSY.add(j['id'])
+    text = str(d['message'])[:4000]
+    chat_add(j, 'user', text, via='master')
+    slot = master_add('agent', '', job=j['id'], name=j['name'], asked=text, state='working')
+    reply, actions = chat_turn(j, text)
+    kinds = [a.get('type') for a in actions]
+    with LOCK:
+        slot.update(text=reply or 'No reply received.', state='done' if reply is not None else 'failed', actions=kinds,
+                    needs_confirm=any(k in chat.PAID or k == 'publish_prism' for k in kinds))
+    master_save()
+
+
+def master_turn(text):
+    trace = []
+
+    def progress(label):
+        MASTER['thinking'] = label
+
+    def on_tool(tool):
+        trace.append(tool)
+        MASTER['trace'] = trace[-8:]
+
+    try:
+        CHAT_STOPPED.discard('master')
+        MASTER.update(thinking='is thinking', trace=[])
+        with LOCK:
+            jobs = [dict(j) for j in JOBS[:60]]
+        runs = config().get('runs') or (os.path.dirname(jobs[0]['out_dir']) if jobs else '')
+        os.makedirs(runs, exist_ok=True)
+        opts = chat_options(MASTER, 'master', on_tool, raw=text.startswith('/'))
+        reply, dels, session, meta = chat.run_master_turn(text, jobs, MATERIAL_PARAMS, runs, MASTER['session'], progress, opts)
+        if session:
+            MASTER['session'] = session
+        MASTER['chat_usage'] = usage_add(MASTER, meta)
+        master_add('assistant', reply or '(empty reply)', tools=trace[-40:], model=meta.get('model'))
+        if dels:
+            MASTER['thinking'] = 'is asking the objects'
+            ts = [threading.Thread(target=master_delegate, args=(d,), daemon=True) for d in dels]
+            for th in ts:
+                th.start()
+            for th in ts:
+                th.join()
+    except Exception as e:  # noqa: BLE001
+        master_add('note', 'Stopped.' if 'master' in CHAT_STOPPED else 'Claude could not reply: %s' % str(e)[:300])
+    finally:
+        CHAT_PROCS.pop('master', None)
+        MASTER.update(busy=False, thinking=None, trace=[])
+
+
+def chat_set(d, setv):
+    """Model / effort / mode from the pickers under the message box."""
+    if 'model' in d:
+        m = str(d['model'] or '').lower()
+        if m and m not in chat.MODELS and not re.fullmatch(r'claude-[a-z0-9.\-]{3,60}', m):
+            raise ValueError('Unknown model.')
+        setv('chat_model', m or None)
+    if 'effort' in d:
+        e = str(d['effort'] or '').lower()
+        if e and e not in chat.EFFORTS:
+            raise ValueError('Unknown effort.')
+        setv('chat_effort', e or None)
+    if 'mode' in d:
+        setv('chat_mode', 'plan' if d['mode'] == 'plan' else None)
+
+
+def master_set(k, v):
+    MASTER[k] = v
+    master_save()
+
+
+def master_clear():
+    MASTER.update(chat=[], session=None, chat_usage=None)
+    master_save()
 
 
 # ------------------------------------------------------------------ http
@@ -656,7 +886,13 @@ class Handler(BaseHTTPRequestHandler):
                                     'painter_version': cfg.get('painter_version', ''),
                                     'blender': bool(cfg.get('blender') and os.path.isfile(cfg['blender'])),
                                     'runs': cfg.get('runs', ''), 'claude': bool(tripo_agent.find_claude()),
-                                    'material_params': {k: v[0] for k, v in MATERIAL_PARAMS.items()}})
+                                    'material_params': {k: v[0] for k, v in MATERIAL_PARAMS.items()},
+                                    'hunyuan': hunyuan3d.configured(), 'hunyuan_model': hunyuan3d.settings()['model'],
+                                    'master': {'chat': MASTER['chat'][-100:], 'busy': MASTER['busy'],
+                                               'thinking': MASTER['thinking'], 'trace': MASTER['trace'],
+                                               'chat_model': MASTER['chat_model'], 'chat_effort': MASTER['chat_effort'],
+                                               'chat_mode': MASTER['chat_mode']},
+                                    'claude': dict(chat.INFO, models=chat.MODELS, efforts=chat.EFFORTS)})
         m = re.fullmatch(r'/files/([0-9a-f]{10})/(.+)', u.path)
         if m:
             j = job(m.group(1))
@@ -693,46 +929,79 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, public(new_job(d)))
             if u.path == '/api/tripo-check':
                 return self._send(200, {'tripo': tripo_status(force=True)})
+            if u.path == '/api/master/chat':
+                text = str(d.get('text', '')).strip()
+                if not text or len(text) > 4000:
+                    raise ValueError('The message is empty or too long.')
+                if MASTER['busy']:
+                    raise ValueError('Claude is still replying to the previous message.')
+                if text.startswith('/') and slash_local(text, MASTER.get, master_set, lambda s: master_add('note', s), master_clear):
+                    return self._send(200, {'ok': True})
+                MASTER['busy'] = True
+                master_add('user', text)
+                threading.Thread(target=master_turn, args=(text,), daemon=True).start()
+                return self._send(200, {'ok': True})
+            if u.path == '/api/master/clear':
+                if MASTER['busy']:
+                    raise ValueError('Cannot clear while Claude is replying.')
+                master_clear()
+                return self._send(200, {'ok': True})
+            if u.path == '/api/master/chatset':
+                chat_set(d, master_set)
+                return self._send(200, {'ok': True})
+            if u.path == '/api/master/chatstop':
+                chat_stop('master')
+                return self._send(200, {'ok': True})
             if u.path == '/api/prism-projects':
                 return self._send(200, prism_projects(force=bool(d.get('force'))))
-            m = re.fullmatch(r'/api/jobs/([0-9a-f]{10})/(cancel|resume|rerun|open|delete|chat|confirm|prism|material)', u.path)
+            m = re.fullmatch(r'/api/jobs/([0-9a-f]{10})/(cancel|resume|rerun|open|delete|chat|confirm|prism|material|chatset|chatstop)', u.path)
             if m:
                 j = job(m.group(1))
                 if not j:
-                    return self._send(404, {'error': 'iş yok'})
+                    return self._send(404, {'error': 'no such job'})
                 act = m.group(2)
                 if act == 'material':                 # the Materyal panel: same free path as the chat's set_material
                     if not os.path.isdir(os.path.join(j['out_dir'], 'substance')):
-                        raise ValueError('Bu objenin henüz materyali yok; iş bitince ayarla.')
+                        raise ValueError('This object has no material yet; set it when the job finishes.')
                     params = d.get('params') or {}
                     if not isinstance(params, dict) or (not params and not d.get('reset')):
-                        raise ValueError('Değişen bir değer yok.')
+                        raise ValueError('No value has changed.')
                     if d.get('reset'):
                         params = {'reset': True}
                     else:
                         try:
                             material_values(params)              # validates before anything is queued
                         except (SystemExit, TypeError) as e:
-                            raise ValueError('Geçersiz materyal değeri: %s' % e)
+                            raise ValueError('Invalid material value: %s' % e)
                     apply_actions(j, [{'type': 'set_material', 'params': params}])
                     return self._send(200, {'ok': True})
                 if act == 'prism':
                     if j['status'] in ('queued', 'tripo', 'pipeline'):
-                        raise ValueError('Obje hâlâ çalışıyor; bitince gönder.')
+                        raise ValueError('The object is still running; send it when it finishes.')
                     if not os.path.isfile(os.path.join(j['out_dir'], '%s_low.fbx' % j['name'])):
-                        raise ValueError('Bu objenin bitmiş bir sonucu yok.')
+                        raise ValueError('This object has no finished result.')
                     req = prism_validate({k: d.get(k) for k in ('project', 'asset_path', 'product', 'comment')})
                     update(j, prism_request=req)
                     schedule(j, 'prism', from_chat=False)
-                    chat_note(j, 'Prism\'e gönderiliyor: %s · %s · %s' % (
+                    chat_note(j, 'Sending to Prism: %s · %s · %s' % (
                         os.path.basename(os.path.dirname(os.path.dirname(req['project']))), req['asset_path'], req['product']))
+                    return self._send(200, {'ok': True})
+                if act == 'chatset':
+                    chat_set(d, lambda k, v: update(j, **{k: v}))
+                    return self._send(200, {'ok': True})
+                if act == 'chatstop':
+                    chat_stop(j['id'])
                     return self._send(200, {'ok': True})
                 if act == 'chat':
                     text = str(d.get('text', '')).strip()
                     if not text or len(text) > 4000:
-                        raise ValueError('Mesaj boş ya da çok uzun.')
+                        raise ValueError('The message is empty or too long.')
                     if j['id'] in CHAT_BUSY:
-                        raise ValueError('Claude hâlâ önceki mesajı yanıtlıyor.')
+                        raise ValueError('Claude is still replying to the previous message.')
+                    if text.startswith('/') and slash_local(
+                            text, j.get, lambda k, v: update(j, **{k: v}), lambda s: chat_note(j, s),
+                            lambda: update(j, chat=[], chat_session=None, chat_usage=None)):
+                        return self._send(200, {'ok': True})
                     CHAT_BUSY.add(j['id'])
                     chat_add(j, 'user', text)
                     threading.Thread(target=chat_turn, args=(j, text), daemon=True).start()
@@ -740,47 +1009,48 @@ class Handler(BaseHTTPRequestHandler):
                 if act == 'confirm':
                     msg = next((c for c in j.get('chat', []) if c.get('id') == d.get('msg_id') and c.get('role') == 'confirm'), None)
                     if not msg or msg.get('state') != 'pending':
-                        raise ValueError('Bu onay artık geçerli değil.')
+                        raise ValueError('This confirmation is no longer valid.')
                     if not d.get('accept'):
                         msg['state'] = 'declined'
                         update(j)
-                        chat_note(j, 'Vazgeçildi: %s' % msg['text'])
+                        chat_note(j, 'Cancelled: %s' % msg['text'])
                         return self._send(200, {'ok': True})
                     if msg['action']['type'] == 'publish_prism':
                         req = prism_validate(dict(msg['action'].get('params') or {}))
                         msg['state'] = 'approved'
                         update(j, prism_request=req)
                         started = schedule(j, 'prism')
-                        chat_note(j, 'Onaylandı, Prism\'e gönderim %s.' % ('başlıyor' if started else 'bu iş bitince başlayacak'))
+                        chat_note(j, 'Approved, Prism publish %s.' % ('is starting' if started else 'will start when this job finishes'))
                         return self._send(200, {'ok': True})
                     if j.get('paid_request'):
-                        raise ValueError('Bu obje için onaylanmış bir ücretli iş zaten bekliyor.')
+                        raise ValueError('An approved paid job is already waiting for this object.')
                     n = int(j.get('tripo_attempt') or 1) + 1
                     paid = dict(msg['action'].get('params') or {}, action=msg['action']['type'], attempt=n)
                     msg['state'] = 'approved'
                     update(j, tripo_attempt=n, paid_request=paid)
                     started = schedule(j, 'paid')
-                    chat_note(j, 'Onaylandı, Tripo işi %s: %s' % ('başlıyor' if started else 'bu iş bitince başlayacak', msg['text']))
+                    chat_note(j, 'Approved, %s job %s: %s' % ('Hunyuan' if j.get('provider') == 'hunyuan' else 'Tripo',
+                                                                 'is starting' if started else 'will start when this job finishes', msg['text']))
                     return self._send(200, {'ok': True})
                 if act == 'open':
                     os.startfile(j['out_dir'])                         # noqa: S606  local folder, our own path
                 elif act == 'cancel':
                     if j['status'] in ('queued', 'tripo', 'pipeline'):
                         was = j['status']
-                        update(j, status='canceled', step='İptal edildi', error='')
+                        update(j, status='canceled', step='Cancelled', error='')
                         kill_tree(PROCS.get(j['id']))
-                        log(j, 'İptal edildi' + (' (başlamış Tripo işleri Tripo tarafında sürebilir)' if was == 'tripo' else ''))
+                        log(j, 'Cancelled' + (' (Tripo tasks that already started may keep running on Tripo)' if was == 'tripo' else ''))
                 elif act in ('resume', 'rerun'):
                     if j['status'] in ('tripo', 'pipeline', 'queued'):
-                        raise ValueError('İş zaten sürüyor ya da sırada.')
+                        raise ValueError('The job is already running or queued.')
                     # resume: run again from where it stopped (same Tripo keys = no second charge for finished tasks)
                     # rerun: only the free part (align, Painter, render) with the models already downloaded
-                    update(j, status='queued', step='Sırada', error='', resume='pipeline' if act == 'rerun' else None)
-                    log(j, 'Tekrar sıraya alındı (%s)' % ('kredisiz: sadece hizalama + Painter' if act == 'rerun' else 'kaldığı yerden'))
+                    update(j, status='queued', step='Queued', error='', resume='pipeline' if act == 'rerun' else None)
+                    log(j, 'Queued again (%s)' % ('no credits: only align + Painter' if act == 'rerun' else 'from where it stopped'))
                     WAKE.set()
                 elif act == 'delete':
                     if j['status'] in ('tripo', 'pipeline'):
-                        raise ValueError('Çalışan iş silinemez; önce iptal et.')
+                        raise ValueError('A running job cannot be deleted; cancel it first.')
                     with LOCK:
                         JOBS.remove(j)
                     save_jobs()                                          # the run folder on disk is kept
@@ -826,6 +1096,7 @@ def start():
     """Start the server and the job worker in background threads. Returns (url, stop). Used by app/main.py (window)."""
     os.makedirs(APP_DIR, exist_ok=True)
     load_jobs()
+    master_load()
     save_jobs()
     srv = None
     for port in PORTS:
@@ -835,7 +1106,7 @@ def start():
         except OSError:
             continue
     if not srv:
-        raise SystemExit('Boş port bulunamadı (8765-8784).')
+        raise SystemExit('No free port found (8765-8784).')
     port = srv.server_address[1]
     with open(INSTANCE, 'w', encoding='utf-8') as f:
         json.dump({'port': port, 'token': TOKEN, 'pid': os.getpid()}, f)
@@ -862,11 +1133,11 @@ def main():
     fix_streams()
     inst = running_instance()
     if inst and '--new' not in sys.argv:
-        print('MenaProp zaten açık; pencere açılıyor.')
+        print('MenaProp is already open; opening a window.')
         open_window('http://127.0.0.1:%d/?t=%s' % (inst['port'], inst['token']))
         return
     url, stop = start()
-    print('MenaProp %s çalışıyor: bu pencereyi kapatınca uygulama da kapanır.' % VERSION)
+    print('MenaProp %s is running: closing this window also closes the app.' % VERSION)
     if '--no-window' not in sys.argv:
         open_window(url)
     else:

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="tr">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -18,7 +18,7 @@
 }}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
-html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:14px/1.5 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;overflow:hidden}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:14px/1.5 "Segoe UI",system-ui,sans-serif;overflow:hidden}
 button,input,select,textarea{font:inherit;color:inherit}
 button{cursor:pointer}
 .app{display:grid;grid-template-columns:250px minmax(0,1fr) minmax(340px,34%);height:100vh}
@@ -75,6 +75,28 @@ button{cursor:pointer}
 .res img{width:52px;height:52px;border-radius:8px;object-fit:cover;background:#2a2a2a}
 .res b{display:block;font-weight:600}.res small{color:var(--muted);font-size:12px}
 .note + .note{margin-top:-9px}
+.cbar{display:flex;align-items:center;gap:6px;padding:0 4px}
+.cbar select,.cbar button{height:26px;padding:0 8px;border:1px solid transparent;border-radius:7px;background:none;color:var(--muted);font-size:12px}
+.cbar select:hover,.cbar button:hover{border-color:var(--line);color:var(--ink)}
+.cbar button.on{background:var(--tint);color:var(--acc);border-color:transparent;font-weight:600}
+.cbar .sp{flex:1}.cbar .inf{font-size:11.5px;color:var(--muted)}
+.inp button.stop{background:var(--bad);font-size:13px}
+.slashwrap{position:relative}
+.slash{position:absolute;left:0;right:0;bottom:calc(100% + 6px);z-index:8;max-height:260px;overflow:auto;padding:5px;background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:0 8px 28px rgba(0,0,0,.14)}
+.slash button{display:flex;gap:10px;width:100%;padding:6px 10px;border:0;border-radius:7px;background:none;text-align:left;font-size:13px}
+.slash button.on,.slash button:hover{background:var(--hover)}
+.slash b{font:600 12.5px Consolas,ui-monospace,monospace}.slash span{color:var(--muted);font-size:12.5px}
+.thread{overflow-x:hidden}.m.assistant{min-width:0;align-self:stretch}
+details.tools{margin:0 2px 4px;font-size:12px;color:var(--muted);max-width:100%;overflow:hidden}
+details.tools summary{cursor:pointer;list-style:none}details.tools summary::-webkit-details-marker{display:none}
+.tl{font:11.5px/1.6 Consolas,ui-monospace,monospace;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tl b{color:var(--ink);font-weight:600}
+.trace{align-self:stretch;padding:0 4px}
+.ph.mst{display:flex;align-items:center;justify-content:center;background:var(--acc);color:var(--acc-ink);font-weight:700}
+.agent{align-self:stretch;border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:var(--panel)}
+.agent .ah{display:flex;align-items:center;gap:8px;margin-bottom:4px}.agent .ah b{font-weight:650}
+.agent .ah img{width:26px;height:26px;border-radius:6px;object-fit:cover;background:var(--soft)}
+.agent .ask{color:var(--muted);font-size:12.5px;margin-bottom:6px}.agent .ans{white-space:pre-wrap;word-break:break-word}
 .sw{display:inline-block;width:10px;height:10px;border-radius:3px;border:1px solid var(--line);vertical-align:-1px}
 .card .det{margin-top:6px;color:var(--muted);font-size:12.5px}
 .m.user .concept{max-width:260px;max-height:260px;border-radius:12px;display:block;cursor:zoom-in;background:var(--soft)}
@@ -194,7 +216,8 @@ details.set{margin-top:14px} details.set summary{cursor:pointer;color:var(--mute
 <div class="app">
   <aside class="side">
     <div class="brand"><b>MenaProp</b><span id="ver"></span></div>
-    <button class="newbtn" id="newBtn">+ Yeni obje</button>
+    <button class="item" id="masterBtn" style="margin:0 8px 6px;width:auto"><span class="ph mst">M</span><span class="t"><div class="n">All objects</div><div class="s" id="masterSub">Main chat</div></span><i class="dot" id="masterDot" hidden></i></button>
+    <button class="newbtn" id="newBtn">+ New object</button>
     <div class="list" id="list"></div>
     <div class="tools" id="chips"></div>
   </aside>
@@ -205,34 +228,37 @@ details.set{margin-top:14px} details.set summary{cursor:pointer;color:var(--mute
     <div class="composer" id="composer" hidden>
       <div class="col">
         <div class="sugs" id="sugs"></div>
-        <form class="inp" id="form"><textarea id="ta" rows="1" placeholder="Mesaj yaz"></textarea><button id="send" title="Gönder (Enter)">↑</button></form>
+        <div class="slashwrap"><div class="slash" id="slash" hidden></div>
+        <form class="inp" id="form"><textarea id="ta" rows="1" placeholder="Write a message"></textarea><button id="send" title="Send (Enter)">↑</button></form></div>
+        <div class="cbar"><select id="cModel" title="Model (/model)"></select><select id="cEffort" title="Effort (/effort)"></select><button type="button" id="cPlan" title="Plan mode: Claude plans first and runs nothing (/plan)">Plan</button><span class="sp"></span><span class="inf" id="cInfo"></span></div>
       </div>
     </div>
 
     <div class="newv" id="newv" hidden>
       <div class="box">
-        <h2>Yeni obje</h2>
+        <h2>New object</h2>
        <div id="paneTripo">
           <label class="drop" id="drop">
             <input type="file" id="file" accept="image/png,image/jpeg,image/webp">
-            <span class="big" id="dropBig">Konsept görselini bırak ya da tıkla</span>
-            <span class="hint2" id="dropHint">Objenin tamamı görünsün · PNG / JPG / WebP · en fazla 20 MB</span>
+            <span class="big" id="dropBig">Drop the concept image or click</span>
+            <span class="hint2" id="dropHint">Show the whole object · PNG / JPG / WebP · up to 20 MB</span>
           </label>
         </div>
         <div id="paneFiles" hidden>
-          <label class="f">High-poly dosyası, texture'lı (.glb / .fbx, tam yol)<input id="fHighFile" placeholder="C:\...\high.glb" autocomplete="off"></label>
-          <label class="f">Low-poly dosyası (isteğe bağlı; boşsa high'dan çıkarılır)<input id="fLowFile" placeholder="boş bırak" autocomplete="off"></label>
+          <label class="f">High-poly file, textured (.glb / .fbx, full path)<input id="fHighFile" placeholder="C:\...\high.glb" autocomplete="off"></label>
+          <label class="f">Low-poly file (optional; if empty it is made from the high)<input id="fLowFile" placeholder="leave empty" autocomplete="off"></label>
         </div>
-        <label class="f">Obje adı (harf, rakam, _)<input id="fName" placeholder="lantern1" autocomplete="off"></label>
-        <details class="set"><summary>Ayarlar</summary>
+        <label class="f">Object name (letters, digits, _)<input id="fName" placeholder="lantern1" autocomplete="off"></label>
+        <label class="f" id="provRow" hidden>Model generator<select id="fProv"><option value="tripo">Tripo</option><option value="hunyuan">Hunyuan 3D</option></select></label>
+        <details class="set"><summary>Settings</summary>
           <div class="row3">
-            <label class="f">Low yüz sınırı<input id="fFaces" type="number" min="500" max="5000" step="100" value="5000"></label>
-            <label class="f">High-poly detayı<select id="fHigh"><option value="500000">500k</option><option value="1000000" selected>1M</option><option value="2000000">2M</option></select></label>
+            <label class="f">Low face limit<input id="fFaces" type="number" min="500" max="5000" step="100" value="5000"></label>
+            <label class="f">High-poly detail<select id="fHigh"><option value="500000">500k</option><option value="1000000" selected>1M</option><option value="2000000">2M</option></select></label>
             <label class="f">Texture<select id="fSize"><option value="10" selected>1024</option><option value="11">2048</option></select></label>
           </div>
-          <p style="margin:12px 0 0"><button class="link" id="modeLink" type="button">Kendi model dosyalarımla başla (Tripo yok)</button></p>
+          <p style="margin:12px 0 0"><button class="link" id="modeLink" type="button">Start with my own model files (no Tripo)</button></p>
         </details>
-        <button class="go" id="start" disabled>Başlat</button>
+        <button class="go" id="start" disabled>Start</button>
         <p class="err" id="err"></p>
         <p class="cost" id="costNote"></p>
       </div>
@@ -241,26 +267,27 @@ details.set{margin-top:14px} details.set summary{cursor:pointer;color:var(--mute
 
   <aside class="view" id="view">
     <nav class="vtabs" id="vtabs">
-      <button data-tab="3d">3D</button><button data-tab="img">Görseller</button><button data-tab="mat" id="tabMat">Materyal</button><button data-tab="log">Kayıt</button>
-      <span class="sp"></span><button id="vFull" title="Paneli büyüt">Büyüt</button>
+      <button data-tab="3d">3D</button><button data-tab="img">Images</button><button data-tab="mat" id="tabMat">Material</button><button data-tab="log">Log</button>
+      <span class="sp"></span><button id="vFull" title="Enlarge the panel">Enlarge</button>
     </nav>
     <div class="vpane" data-pane="3d">
       <div class="stage" id="stage">
         <div class="vbar">
-          <select id="vMode" title="Görünüm"><option value="pbr">Materyal</option><option value="basecolor">Base colour</option><option value="normal">Normal</option><option value="clay">Kil (şekil)</option></select>
-          <button id="vWire" title="Tel kafes">Tel kafes</button>
+          <select id="vMode" title="View"><option value="pbr">Material</option><option value="basecolor">Base colour</option><option value="normal">Normal</option><option value="clay">Clay (shape)</option></select>
+          <button id="vWire" title="Wireframe">Wireframe</button>
           <span class="sp"></span>
-          <button id="vSpin" class="on" title="Otomatik döndür">Döndür</button>
-          <button id="vBg" title="Arka planı aç/koyu yap">Açık</button>
-          <button id="vReset" title="Kamerayı ortala">Ortala</button>
+          <button id="vSpin" class="on" title="Auto-rotate">Rotate</button>
+          <button id="vBg" title="Light / dark background">Light</button>
+          <button id="vReset" title="Centre the camera">Centre</button>
         </div>
-        <div class="vmsg" id="vMsg">Bir obje seç</div>
+        <div class="vmsg" id="vMsg">Select an object</div>
       </div>
       <div class="vstats" id="vstats"></div>
     </div>
     <div class="vpane scroll" data-pane="img" hidden><div id="gallery"></div></div>
     <div class="vpane scroll" data-pane="mat" hidden><div id="matpanel"></div></div>
     <div class="vpane scroll" data-pane="log" hidden><div id="logpanel"></div></div>
+    <div class="vpane scroll" data-pane="all" hidden><div id="allpanel"></div></div>
   </aside>
 </div>
 <div class="lb" id="lb"><img id="lbImg" alt=""></div>
@@ -279,6 +306,7 @@ async function api(path, body) {
   if (!r.ok) throw new Error(d.error || ('HTTP ' + r.status));
   return d;
 }
+let MASTER = {chat: [], busy: false, thinking: null};
 let JOBS = [], sel = localStorage.getItem('mp.sel') || null, keys = {}, drafts = {}, stick = true;
 const running = j => j.status === 'tripo' || j.status === 'pipeline';
 const current = () => JOBS.find(j => j.id === sel);
@@ -294,9 +322,9 @@ function select(id) {
 // ---------------- left: objects
 function statusText(j) {
   if (j.chat_thinking) return 'Claude ' + j.chat_thinking + '…';
-  if ((j.chat || []).some(m => m.role === 'confirm' && m.state === 'pending')) return 'Onayını bekliyor';
-  return {queued: 'Sırada', tripo: j.step || 'Tripo', pipeline: j.step || 'Çalışıyor', done: 'Hazır · ' + ago(j.finished),
-          failed: 'Hata', canceled: 'İptal edildi'}[j.status] || j.status;
+  if ((j.chat || []).some(m => m.role === 'confirm' && m.state === 'pending')) return 'Waiting for your approval';
+  return {queued: 'Queued', tripo: j.step || 'Tripo', pipeline: j.step || 'Running', done: 'Ready · ' + ago(j.finished),
+          failed: 'Error', canceled: 'Cancelled'}[j.status] || j.status;
 }
 function dotClass(j) {
   if ((j.chat || []).some(m => m.role === 'confirm' && m.state === 'pending')) return 'ask';
@@ -305,24 +333,27 @@ function dotClass(j) {
 function ago(ms) {
   if (!ms) return '';
   const s = Math.round((Date.now() - ms) / 1000);
-  if (s < 60) return 'az önce'; if (s < 3600) return Math.round(s / 60) + ' dk önce';
-  if (s < 86400) return Math.round(s / 3600) + ' sa önce'; return new Date(ms).toLocaleDateString('tr-TR');
+  if (s < 60) return 'just now'; if (s < 3600) return Math.round(s / 60) + ' min ago';
+  if (s < 86400) return Math.round(s / 3600) + ' h ago'; return new Date(ms).toLocaleDateString('en-GB');
 }
 function renderList() {
-  $('newBtn').classList.toggle('on', sel === 'new');
+  $('newBtn').classList.toggle('on', sel === 'new'); $('masterBtn').classList.toggle('on', sel === 'master');
+  $('masterSub').textContent = MASTER.thinking ? 'Claude ' + MASTER.thinking + '…' : 'Main chat';
+  $('masterDot').hidden = !MASTER.busy; $('masterDot').className = 'dot run';
   const h = JOBS.map(j => {
     const f = j.files || {};
     return `<button class="item ${j.id === sel ? 'on' : ''}" data-sel="${j.id}">`
       + (f.input ? `<img src="${fileUrl(j, f.input)}" alt="">` : f.preview ? `<img src="${fileUrl(j, f.preview)}" alt="">` : '<span class="ph"></span>')
       + `<span class="t"><div class="n">${esc(j.name)}</div><div class="s">${esc(statusText(j))}</div></span><i class="dot ${dotClass(j)}"></i></button>`;
-  }).join('') || '<div class="empty" style="padding:20px 8px">Henüz obje yok</div>';
+  }).join('') || '<div class="empty" style="padding:20px 8px">No objects yet</div>';
   if (keys.list !== h) { $('list').innerHTML = h; keys.list = h; }
 }
 $('list').addEventListener('click', e => { const b = e.target.closest('[data-sel]'); if (b) select(b.dataset.sel); });
 $('newBtn').onclick = () => select('new');
+$('masterBtn').onclick = () => select('master');
 
 // ---------------- middle: the conversation of one object
-const STEPS = ['Tripo', 'Low + renk', 'Painter', 'Sonuç'];
+const STEPS = ['Model', 'Low + colour', 'Painter', 'Result'];
 function stepIndex(j) {
   if (j.status === 'tripo') return 0;
   const s = j.step || '';
@@ -332,10 +363,10 @@ function stepIndex(j) {
 }
 function stats(j) {
   const s = (j.summary || {}).steps || {}, al = s.align || {}, pa = s.painter || {}, a = al.after || {}, out = [];
-  if (al.faces != null) out.push(`Low <b>${al.faces}</b> yüz`);
+  if (al.faces != null) out.push(`Low <b>${al.faces}</b> faces`);
   if (al.high_tris != null) out.push(`High <b>${(al.high_tris / 1000).toFixed(0)}k</b> tri`);
-  if (a.low_to_high) out.push(`Low–high farkı <b>${Math.max(a.low_to_high.p95_pct, a.high_to_low.p95_pct).toFixed(2)}%</b>`);
-  if (pa.checks_passed != null) out.push(`Painter <b>${pa.checks_passed}</b> kontrol${(pa.checks_failed || []).length ? ', ' + pa.checks_failed.length + ' kaldı' : ' geçti'}`);
+  if (a.low_to_high) out.push(`Low–high gap <b>${Math.max(a.low_to_high.p95_pct, a.high_to_low.p95_pct).toFixed(2)}%</b>`);
+  if (pa.checks_passed != null) out.push(`Painter <b>${pa.checks_passed}</b> checks passed${(pa.checks_failed || []).length ? ', ' + pa.checks_failed.length + ' failed' : ''}`);
   if ((j.settings || {}).sizeLog2) out.push(`Texture <b>${2 ** j.settings.sizeLog2}</b>`);
   return out;
 }
@@ -347,21 +378,32 @@ function resultCard(j, m) {
 }
 function prismCard(m) {
   const r = m.prism || {};
-  return `<div class="note">Prism'e gönderildi: <b>${esc(r.project)}</b> · ${esc(r.asset_path)} · ${esc(r.product)} <b>${esc(r.version)}</b></div>`;
+  return `<div class="note">Sent to Prism: <b>${esc(r.project)}</b> · ${esc(r.asset_path)} · ${esc(r.product)} <b>${esc(r.version)}</b></div>`;
+}
+// tool calls of a turn, as Claude Code lists them
+const toolName = n => n.startsWith('mcp__') ? n.split('__').slice(1).join(' · ') : n;
+const toolLine = x => `<div class="tl"><b>${esc(toolName(x.name || ''))}</b> ${esc(x.detail || '')}</div>`;
+function toolsHtml(tools) {
+  if (!tools || !tools.length) return '';
+  return `<details class="tools"><summary>${tools.length} tool${tools.length === 1 ? '' : 's'} used ▸</summary>${tools.map(toolLine).join('')}</details>`;
+}
+function traceHtml(trace, thinking) {
+  if (!thinking) return '';
+  return `<div class="trace">${(trace || []).slice(-5).map(toolLine).join('')}</div><div class="typing">Claude ${esc(thinking)}…</div>`;
 }
 // "Materyal değişiyor: oxide_amount=0.65, oxide_color=[...]" -> Turkish labels and a colour swatch
 function prettyNote(text) {
   return md(text).replace(/(\w+)=(\[[\d.,\s]+\]|[\d.]+|true)/g, (all, k, v) => {
-    const label = MAT_LABELS[k]; if (!label) return k === 'reset' ? 'varsayılan' : all;
+    const label = MAT_LABELS[k]; if (!label) return k === 'reset' ? 'defaults' : all;
     if (v[0] === '[') { try { return `${label} <i class="sw" style="background:${toHex(JSON.parse(v))}"></i>`; } catch (e) { return label; } }
     return `${label} ${(+v).toFixed(2)}`;
   });
 }
 function intro(j) {
   const f = j.files || {}, s = j.settings || {};
-  const what = j.mode === 'files' ? 'Kendi modellerimle başla' : 'Bu görselden prop yap';
+  const what = j.mode === 'files' ? 'Start with my own models' : 'Make a prop from this image';
   return `<div class="m user">${f.input ? `<img class="concept" src="${fileUrl(j, f.input)}" data-zoom alt="">` : ''}
-    <div class="bub">${what}: <b>${esc(j.name)}</b>${s.faceLimit ? ` · ${s.faceLimit} yüz · ${2 ** (s.sizeLog2 || 10)} px` : ''}</div></div>`;
+    <div class="bub">${what}: <b>${esc(j.name)}</b>${s.faceLimit ? ` · ${s.faceLimit} faces ·${2 ** (s.sizeLog2 || 10)} px` : ''}</div></div>`;
 }
 function renderMsgs(j) {
   const chat = j.chat || [];
@@ -369,14 +411,14 @@ function renderMsgs(j) {
   const lastRes = results[results.length - 1];
   const out = [intro(j)];
   // jobs from before the chat-centred UI have no result message: show their result right after the start
-  if (!results.length && j.files && (j.files.preview || j.files.maps)) out.push(resultCard(j, {text: 'Hazır.', finished: j.finished}));
+  if (!results.length && j.files && (j.files.preview || j.files.maps)) out.push(resultCard(j, {text: 'Ready.', finished: j.finished}));
   for (const m of chat) {
-    if (m.role === 'user') out.push(`<div class="m user"><div class="bub">${esc(m.text)}</div></div>`);
-    else if (m.role === 'assistant') out.push(`<div class="m assistant"><span class="who">Claude</span><div class="bub">${md(m.text)}</div></div>`);
+    if (m.role === 'user') out.push(`<div class="m user">${m.via === 'master' ? '<span class="who">From the main chat</span>' : ''}<div class="bub">${esc(m.text)}</div></div>`);
+    else if (m.role === 'assistant') out.push(`<div class="m assistant"><span class="who">Claude</span>${toolsHtml(m.tools)}<div class="bub">${md(m.text)}</div></div>`);
     else if (m.role === 'note') {
       // notes that only repeat what a later row says add nothing
-      if (/^(Materyal güncellendi|Yeniden çalıştırma bitti|Tripo işi ve devamı bitti)/.test(m.text)) continue;
-      if (/^(Prism'e gönderiliyor|Onaylandı, Prism)/.test(m.text) && chat.slice(chat.indexOf(m) + 1).some(x => x.role === 'prism')) continue;
+      if (/^(Materyal güncellendi|Yeniden çalıştırma bitti|Tripo işi ve devamı bitti|Material updated|Re-run finished|Tripo job and the rest finished|New model finished)/.test(m.text)) continue;
+      if (/^(Prism'e gönderiliyor|Onaylandı, Prism|Sending to Prism|Approved, Prism)/.test(m.text) && chat.slice(chat.indexOf(m) + 1).some(x => x.role === 'prism')) continue;
       out.push(`<div class="note">${prettyNote(m.text)}</div>`);
     }
     else if (m.role === 'result') { if (m === lastRes) out.push(resultCard(j, m)); }   // older results add nothing
@@ -385,13 +427,13 @@ function renderMsgs(j) {
       const a = m.action || {}, p = a.params || {}, isPrism = a.type === 'publish_prism';
       const det = isPrism ? [(p.project || '').split(/[\\/]/).slice(-3, -2)[0], p.asset_path, p.product].filter(Boolean).map(esc).join(' · ')
                           : [p.texture_prompt ? '“' + esc(p.texture_prompt) + '”' : '', p.texture_quality === 'detailed' ? '4K texture' : '',
-                             p.highFaces ? (p.highFaces / 1000) + 'k yüz' : ''].filter(Boolean).join(' · ');
+                             p.highFaces ? (p.highFaces / 1000) + 'k faces' : ''].filter(Boolean).join(' · ');
       if (m.state !== 'pending') {     // answered: one line is enough
-        out.push(`<div class="note">${m.state === 'approved' ? 'Onaylandı' : 'Vazgeçildi'}: ${esc(m.text)}</div>`);
+        out.push(`<div class="note">${m.state === 'approved' ? 'Approved' : 'Cancelled'}: ${esc(m.text)}</div>`);
         continue;
       }
-      out.push(`<div class="card confirm"><div class="h">${isPrism ? 'Prism\'e gönderilsin mi?' : 'Tripo kredisi harcar'}</div><div>${esc(m.text)}</div>${det ? `<div class="det">${det}</div>` : ''}
-        <div class="btns"><button class="btn pri" data-confirm="${m.id}" data-accept="1" data-kind="${isPrism ? 'prism' : 'paid'}">Onayla</button><button class="btn" data-confirm="${m.id}">Vazgeç</button></div></div>`);
+      out.push(`<div class="card confirm"><div class="h">${isPrism ? 'Send to Prism?' : 'Spends ' + (j.provider === 'hunyuan' ? 'Hunyuan' : 'Tripo') + ' credits'}</div><div>${esc(m.text)}</div>${det ? `<div class="det">${det}</div>` : ''}
+        <div class="btns"><button class="btn pri" data-confirm="${m.id}" data-accept="1" data-kind="${isPrism ? 'prism' : 'paid'}">Approve</button><button class="btn" data-confirm="${m.id}">Cancel</button></div></div>`);
     }
   }
   return out.join('');
@@ -399,43 +441,76 @@ function renderMsgs(j) {
 function renderTail(j) {
   const out = [];
   if (running(j) && /^Prism/.test(j.step || '')) {
-    out.push(`<div class="card prog"><div class="h">Prism'e gönderiliyor</div><div class="bar"><span class="now"></span></div><div class="step">${esc(j.step)}</div></div>`);
+    out.push(`<div class="card prog"><div class="h">Sending to Prism</div><div class="bar"><span class="now"></span></div><div class="step">${esc(j.step)}</div></div>`);
   } else if (running(j) || j.status === 'queued') {
     const idx = stepIndex(j), first = j.mode === 'files' ? 1 : 0;
     const bars = STEPS.map((n, i) => `<span class="${i < first || i < idx ? 'done' : i === idx ? 'now' : ''}"></span>`).join('');
-    out.push(`<div class="card prog"><div class="h">${j.status === 'queued' ? 'Sırada' : 'Çalışıyor'}</div><div class="bar">${bars}</div>
+    out.push(`<div class="card prog"><div class="h">${j.status === 'queued' ? 'Queued' : 'Running'}</div><div class="bar">${bars}</div>
       <div class="lbl">${STEPS.map(n => `<span>${n}</span>`).join('')}</div><div class="step">${esc(j.step || '')}</div>
-      <div class="btns"><button class="btn" data-act="cancel">İptal</button></div></div>`);
+      <div class="btns"><button class="btn" data-act="cancel">Cancel</button></div></div>`);
   } else if (j.status === 'failed') {
-    out.push(`<div class="card fail"><div class="h">Bir adım başarısız oldu</div><div class="msgtxt">${esc(j.error || '')}</div>
-      <div class="btns"><button class="btn pri" data-act="resume">Kaldığı yerden devam et</button></div></div>`);
+    out.push(`<div class="card fail"><div class="h">A step failed</div><div class="msgtxt">${esc(j.error || '')}</div>
+      <div class="btns"><button class="btn pri" data-act="resume">Continue where it stopped</button></div></div>`);
   } else if (j.status === 'canceled') {
-    out.push(`<div class="note">İptal edildi. <button class="link" data-act="resume">Kaldığı yerden devam et</button></div>`);
+    out.push(`<div class="note">Cancelled. <button class="link" data-act="resume">Continue where it stopped</button></div>`);
   }
-  if (j.chat_thinking) out.push(`<div class="typing">Claude ${esc(j.chat_thinking)}…</div>`);
+  out.push(traceHtml(j.chat_trace, j.chat_thinking));
   return out.join('');
 }
 function renderHead(j) {
   const f = j.files || {}, canRerun = !running(j) && j.status !== 'queued';
   // only what applies right now: no greyed-out rows
-  const items = ['<button data-act="open">Klasörü aç</button>'];
-  if (canRerun && (Object.keys(j.tripo || {}).length || j.mode === 'files')) items.push('<button data-act="rerun">Kredisiz baştan çalıştır</button>');
-  if (j.status === 'failed' || j.status === 'canceled') items.push('<button data-act="resume">Kaldığı yerden devam et</button>');
-  if (running(j) || j.status === 'queued') items.push('<button data-act="cancel">İptal et</button>');
-  if (!running(j)) items.push('<button class="danger" data-act="delete">Listeden kaldır</button>');
+  const items = ['<button data-act="open">Open folder</button>'];
+  if (canRerun && (Object.keys(j.tripo || {}).length || j.hunyuan || j.mode === 'files')) items.push('<button data-act="rerun">Run again without credits</button>');
+  if (j.status === 'failed' || j.status === 'canceled') items.push('<button data-act="resume">Continue where it stopped</button>');
+  if (running(j) || j.status === 'queued') items.push('<button data-act="cancel">Cancel</button>');
+  if (!running(j)) items.push('<button class="danger" data-act="delete">Remove from list</button>');
   return `${f.input ? `<img src="${fileUrl(j, f.input)}" alt="">` : ''}
     <div><div class="n">${esc(j.name)}</div><div class="s">${esc(statusText(j))}</div></div>
     <span class="sp"></span>
     ${f.glb ? '<button class="hbtn only-narrow" data-act="view3d">3D</button>' : ''}
-    ${canRerun && f.maps ? '<button class="hbtn" data-act="prismform">Prism\'e gönder</button>' : ''}
-    <div class="menu" id="menu"><button class="hbtn" data-act="menu" title="Diğer">⋯</button><div class="pop">${items.join('')}</div></div>`;
+    ${canRerun && f.maps ? '<button class="hbtn" data-act="prismform">Send to Prism</button>' : ''}
+    <div class="menu" id="menu"><button class="hbtn" data-act="menu" title="More">⋯</button><div class="pop">${items.join('')}</div></div>`;
 }
 function suggestions(j) {
   if ((j.chat || []).some(m => m.role === 'user')) return [];
   if (j.status !== 'done') return [];
-  return ['Nasıl görünüyor? Eksik var mı?', 'Oksidi biraz azalt', 'Metal daha parlak olsun', 'Daha az poligon: 3000 yüz'];
+  return ['How does it look? Anything missing?', 'Reduce the oxide a little', 'Make the metal shinier', 'Fewer polygons: 3000 faces'];
+}
+// ---------------- master chat: sees every object; the object chats answer as its agents
+function renderMaster() {
+  $('newv').hidden = true; $('chead').hidden = $('thread').hidden = $('composer').hidden = false;
+  const chat = MASTER.chat || [];
+  const hk = `<span class="ph mst" style="width:38px;height:38px;border-radius:8px">M</span>
+    <div><div class="n">All objects</div><div class="s">${JOBS.length} object${JOBS.length === 1 ? '' : 's'}${MASTER.thinking ? ' · Claude ' + esc(MASTER.thinking) + '…' : ''}</div></div>
+    <span class="sp"></span>${chat.length ? '<button class="hbtn" data-act="masterclear">Clear</button>' : ''}`;
+  if (keys.head !== hk) { $('chead').innerHTML = hk; keys.head = hk; }
+  const mk = 'master|' + chat.length + '|' + chat.map(m => (m.state || '') + (m.text || '').length).join(',');
+  if (keys.msgs !== mk) {
+    $('msgs').innerHTML = chat.map(m => {
+      if (m.role === 'user') return `<div class="m user"><div class="bub">${esc(m.text)}</div></div>`;
+      if (m.role === 'assistant') return `<div class="m assistant"><span class="who">Claude</span>${toolsHtml(m.tools)}<div class="bub">${md(m.text)}</div></div>`;
+      if (m.role === 'agent') {
+        const j = JOBS.find(x => x.id === m.job), f = (j && j.files) || {};
+        const tail = m.state === 'working' ? '<span class="typing">replying…</span>'
+          : `<div class="ans">${md(m.text)}</div>${m.needs_confirm ? `<div class="btns"><button class="btn pri" data-open="${m.job}">Waiting for approval: open the object</button></div>` : ''}`;
+        return `<div class="agent"><div class="ah">${j && f.input ? `<img src="${fileUrl(j, f.input)}" alt="">` : ''}<b>${esc(m.name)}</b><span class="sp" style="flex:1"></span><button class="link" data-open="${m.job}">Open</button></div>
+          <div class="ask">${esc(m.asked)}</div>${tail}</div>`;
+      }
+      return `<div class="note">${md(m.text)}</div>`;
+    }).join('') || '<div class="empty">Ask about all objects, or give all of them a task at once.</div>';
+    keys.msgs = mk;
+  }
+  const tk = traceHtml(MASTER.trace, MASTER.thinking);
+  if (keys.tail !== tk) { $('tail').innerHTML = tk; keys.tail = tk; }
+  const sg = chat.length || !JOBS.length ? '' : ['Compare the objects: which one is better?', 'Reduce the oxide a little on all of them', 'Which objects have not gone to Prism?']
+    .map(s => `<button type="button" data-sug="${esc(s)}">${esc(s)}</button>`).join('');
+  if (keys.sugs !== sg) { $('sugs').innerHTML = sg; keys.sugs = sg; }
+  composerState(MASTER, MASTER.busy);
+  if (stick) $('thread').scrollTop = $('thread').scrollHeight;
 }
 function renderChat() {
+  if (sel === 'master') return renderMaster();
   const j = current(), isNew = sel === 'new' || !j;
   $('newv').hidden = !isNew; $('chead').hidden = $('thread').hidden = $('composer').hidden = isNew;
   if (isNew) { if (sel !== 'new' && !JOBS.length) sel = 'new'; return; }
@@ -449,20 +524,87 @@ function renderChat() {
   if (keys.tail !== tk) { $('tail').innerHTML = tk; keys.tail = tk; }
   const sg = suggestions(j).map(s => `<button type="button" data-sug="${esc(s)}">${esc(s)}</button>`).join('');
   if (keys.sugs !== sg) { $('sugs').innerHTML = sg; keys.sugs = sg; }
-  $('send').disabled = !!j.chat_busy;
-  $('ta').placeholder = j.chat_busy ? 'Claude yanıtlıyor…' : 'Mesaj yaz';
+  composerState(j, j.chat_busy);
   if (stick) th.scrollTop = th.scrollHeight;
 }
 $('thread').addEventListener('scroll', () => { const t = $('thread'); stick = t.scrollTop + t.clientHeight >= t.scrollHeight - 30; });
 $('thread').addEventListener('load', () => { if (stick) $('thread').scrollTop = $('thread').scrollHeight; }, true);
+
+// ---------------- Claude Code controls under the message box: model, effort, plan mode, stop, slash commands
+let CLAUDE = {slash_commands: [], models: ['sonnet', 'opus', 'haiku', 'fable'], efforts: ['low', 'medium', 'high', 'xhigh', 'max']};
+const APP_CMDS = [['clear', 'Clear the chat; Claude starts fresh'], ['model', 'Change the model'], ['effort', 'Change the thinking effort'],
+                  ['plan', 'Turn plan mode on/off'], ['usage', 'Usage of this chat'], ['compact', 'Summarise the conversation to free space'],
+                  ['context', 'Show context usage'], ['help', 'Commands']];
+const holder = () => sel === 'master' ? MASTER : current();
+const chatUrl = what => sel === 'master' ? `/api/master/${what}` : `/api/jobs/${sel}/${what}`;
+let busyNow = false;
+function composerState(h, busy) {
+  busyNow = !!busy;
+  const s = $('send');
+  s.textContent = busy ? '■' : '↑'; s.title = busy ? 'Stop' : 'Send (Enter)'; s.classList.toggle('stop', !!busy); s.disabled = false;
+  $('ta').placeholder = busy ? 'Claude is replying…' : 'Write a message · / for commands';
+  const mk = CLAUDE.models.join() + CLAUDE.efforts.join();
+  if (keys.copts !== mk) {
+    $('cModel').innerHTML = CLAUDE.models.map(m => `<option value="${m}">${m[0].toUpperCase() + m.slice(1)}</option>`).join('');
+    $('cEffort').innerHTML = '<option value="">Effort: auto</option>' + CLAUDE.efforts.map(e => `<option value="${e}">Effort: ${e}</option>`).join('');
+    keys.copts = mk;
+  }
+  const model = h.chat_model || 'sonnet';
+  if (![...$('cModel').options].some(o => o.value === model)) $('cModel').add(new Option(model, model));
+  if (document.activeElement !== $('cModel')) $('cModel').value = model;
+  if (document.activeElement !== $('cEffort')) $('cEffort').value = h.chat_effort || '';
+  $('cPlan').classList.toggle('on', h.chat_mode === 'plan');
+}
+async function chatSet(body) { try { await api(chatUrl('chatset'), body); refresh(); } catch (err) { alert(err.message); } }
+$('cModel').onchange = () => chatSet({model: $('cModel').value});
+$('cEffort').onchange = () => chatSet({effort: $('cEffort').value});
+$('cPlan').onclick = () => chatSet({mode: $('cPlan').classList.contains('on') ? '' : 'plan'});
+
+let slashIdx = 0;
+function slashItems() {
+  const v = $('ta').value;
+  if (!/^\/[\w:-]*$/.test(v)) return [];
+  const q = v.slice(1).toLowerCase(), seen = new Set(), out = [];
+  for (const [c, d] of APP_CMDS) { seen.add(c); if (c.startsWith(q)) out.push([c, d]); }
+  for (const c of CLAUDE.slash_commands || []) if (!seen.has(c) && c.toLowerCase().includes(q)) { seen.add(c); out.push([c, '']); }
+  return out.slice(0, 40);
+}
+function renderSlash() {
+  const items = slashItems(), box = $('slash');
+  box.hidden = !items.length;
+  if (!items.length) return;
+  slashIdx = Math.min(slashIdx, items.length - 1);
+  box.innerHTML = items.map(([c, d], i) => `<button type="button" class="${i === slashIdx ? 'on' : ''}" data-cmd="${esc(c)}"><b>/${esc(c)}</b><span>${esc(d)}</span></button>`).join('');
+  const on = box.querySelector('.on'); if (on) on.scrollIntoView({block: 'nearest'});
+}
+function pickSlash(c) { $('ta').value = '/' + c + ' '; $('slash').hidden = true; autosize(); $('ta').focus(); }
+$('slash').addEventListener('mousedown', e => { const b = e.target.closest('[data-cmd]'); if (b) { e.preventDefault(); pickSlash(b.dataset.cmd); } });
+$('ta').addEventListener('input', () => { slashIdx = 0; renderSlash(); });
+$('ta').addEventListener('blur', () => setTimeout(() => { $('slash').hidden = true; }, 150));
+$('ta').addEventListener('keydown', e => {
+  if ($('slash').hidden) return;
+  const items = slashItems(); if (!items.length) return;
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); slashIdx = (slashIdx + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length; renderSlash(); }
+  else if (e.key === 'Tab' || (e.key === 'Enter' && $('ta').value.slice(1) !== items[slashIdx][0])) { e.preventDefault(); e.stopImmediatePropagation(); pickSlash(items[slashIdx][0]); }
+  else if (e.key === 'Escape') { e.stopPropagation(); $('slash').hidden = true; }
+});
 
 function autosize() { const t = $('ta'); t.style.height = 'auto'; t.style.height = Math.min(t.scrollHeight, 180) + 'px'; }
 $('ta').addEventListener('input', autosize);
 $('ta').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('form').requestSubmit(); } });
 $('form').addEventListener('submit', async e => {
   e.preventDefault();
+  $('slash').hidden = true;
+  if (busyNow) { try { await api(chatUrl('chatstop'), {}); } catch (err) { alert(err.message); } return; }
+  if (sel === 'master') {
+    const text = $('ta').value.trim(); if (!text) return;
+    $('send').disabled = true;
+    try { await api('/api/master/chat', {text}); $('ta').value = ''; drafts.master = ''; autosize(); stick = true; refresh(); }
+    catch (err) { alert(err.message); $('send').disabled = false; }
+    return;
+  }
   const j = current(), text = $('ta').value.trim();
-  if (!j || !text || j.chat_busy) return;
+  if (!j || !text) return;
   $('send').disabled = true;
   try { await api(`/api/jobs/${j.id}/chat`, {text}); $('ta').value = ''; drafts[j.id] = ''; autosize(); stick = true; refresh(); }
   catch (err) { alert(err.message); $('send').disabled = false; }
@@ -473,11 +615,13 @@ $('sugs').addEventListener('click', e => { const b = e.target.closest('[data-sug
 document.querySelector('.chat').addEventListener('click', async e => {
   const z = e.target.closest('[data-zoom]');
   if (z) { $('lbImg').src = z.src; $('lb').classList.add('on'); return; }
+  const o = e.target.closest('[data-open]'); if (o) { select(o.dataset.open); return; }
+  if (e.target.closest('[data-act="masterclear"]')) { if (confirm('Clear the main chat? The object chats stay.')) { try { await api('/api/master/clear', {}); keys = {}; refresh(); } catch (err) { alert(err.message); } } return; }
   const j = current(); if (!j) return;
   const c = e.target.closest('button[data-confirm]');
   if (c) {
     const accept = !!c.dataset.accept;
-    if (accept && c.dataset.kind !== 'prism' && !confirm('Bu iş Tripo kredisi harcar. Onaylıyor musun?')) return;
+    if (accept && c.dataset.kind !== 'prism' && !confirm('This job spends ' + (j.provider === 'hunyuan' ? 'Hunyuan' : 'Tripo') + ' credits. Approve?')) return;
     c.disabled = true;
     try { await api(`/api/jobs/${j.id}/confirm`, {msg_id: c.dataset.confirm, accept}); stick = true; refresh(); }
     catch (err) { alert(err.message); c.disabled = false; }
@@ -492,10 +636,10 @@ document.querySelector('.chat').addEventListener('click', async e => {
   if (act === 'prismclose') { $('prismBox').innerHTML = ''; return; }
   if (act === 'prismsend') { sendPrism(j, b); return; }
   if (act === 'prismreload') { loadPrismProjects(true); return; }
-  if (act === 'view3d') { showTab('3d'); $('view').classList.add('open'); $('vFull').textContent = 'Kapat (Esc)'; window.dispatchEvent(new Event('resize')); return; }
-  if (act === 'cancel' && !confirm('İş iptal edilsin mi? Başlamış Tripo işleri Tripo tarafında sürebilir.')) return;
-  if (act === 'resume' && !confirm('İş kaldığı yerden devam etsin mi? Biten Tripo işleri tekrar ücretlendirilmez; bitmemiş olanlar yeniden başlayabilir.')) return;
-  if (act === 'delete' && !confirm(`"${j.name}" listeden kaldırılsın mı? Dosyaları klasöründe kalır.`)) return;
+  if (act === 'view3d') { showTab('3d'); $('view').classList.add('open'); $('vFull').textContent = 'Close (Esc)'; window.dispatchEvent(new Event('resize')); return; }
+  if (act === 'cancel' && !confirm('Cancel the job? Tripo tasks that already started may keep running on Tripo.')) return;
+  if (act === 'resume' && !confirm('Continue the job where it stopped? Finished Tripo tasks are not charged again; unfinished ones may start again.')) return;
+  if (act === 'delete' && !confirm(`Remove "${j.name}" from the list? Its files stay in its folder.`)) return;
   b.disabled = true;
   try { await api(`/api/jobs/${j.id}/${act}`, {}); if (act === 'delete') select(null); stick = true; refresh(); }
   catch (err) { alert(err.message); b.disabled = false; }
@@ -503,35 +647,35 @@ document.querySelector('.chat').addEventListener('click', async e => {
 // ---------------- Prism Pipeline: publish the finished prop as a product version
 async function loadPrismProjects(force) {
   const sel = $('pProject'); if (!sel) return;
-  sel.innerHTML = '<option>Prism projeleri okunuyor…</option>'; sel.disabled = true;
+  sel.innerHTML = '<option>Reading Prism projects…</option>'; sel.disabled = true;
   try {
     const d = await api('/api/prism-projects', {force: !!force});
     const j = current(), want = (j && j.prism_defaults && j.prism_defaults.project) || d.selected;
-    if (!d.available) { sel.innerHTML = '<option value="">Prism bulunamadı</option>'; return; }
-    sel.innerHTML = d.projects.map(p => `<option value="${esc(p.config)}" ${p.config === want ? 'selected' : ''} ${p.reachable ? '' : 'disabled'}>${esc(p.name)}${p.reachable ? '' : ' (sürücü bağlı değil)'}${p.config === d.current ? ' · Prism\'de açık' : ''}</option>`).join('')
-      || '<option value="">Prism\'de proje yok</option>';
+    if (!d.available) { sel.innerHTML = '<option value="">Prism not found</option>'; return; }
+    sel.innerHTML = d.projects.map(p => `<option value="${esc(p.config)}" ${p.config === want ? 'selected' : ''} ${p.reachable ? '' : 'disabled'}>${esc(p.name)}${p.reachable ? '' : ' (drive not connected)'}${p.config === d.current ? ' · open in Prism' : ''}</option>`).join('')
+      || '<option value="">No projects in Prism</option>';
     sel.disabled = false;
   } catch (e) { sel.innerHTML = `<option value="">${esc(e.message)}</option>`; }
 }
 function openPrism(j) {
   const d = j.prism_defaults || {}, last = j.prism;
-  $('prismBox').innerHTML = `<div class="card"><div class="h">Prism'e gönder</div>
-    <div class="stats" style="margin:0 0 4px">Ekibin Prism projesine yeni bir product versiyonu yazar: texture'ları gömülü Unity FBX + Unity map'leri. Unity, Prism araçlarıyla bunu içe alır.</div>
-    <label class="f">Prism projesi<span style="display:flex;gap:6px"><select id="pProject" style="flex:1"></select><button class="btn" type="button" data-act="prismreload" title="Yeniden oku">↻</button></span></label>
+  $('prismBox').innerHTML = `<div class="card"><div class="h">Send to Prism</div>
+    <div class="stats" style="margin:0 0 4px">Writes a new product version to the team's Prism project: a Unity FBX with the textures embedded + the Unity maps. Unity imports it with its Prism tools.</div>
+    <label class="f">Prism project<span style="display:flex;gap:6px"><select id="pProject" style="flex:1"></select><button class="btn" type="button" data-act="prismreload" title="Reload">↻</button></span></label>
     <div class="row3" style="grid-template-columns:1fr 1fr">
-      <label class="f">Asset yolu<input id="pAsset" value="${esc(d.asset_path)}" autocomplete="off"></label>
+      <label class="f">Asset path<input id="pAsset" value="${esc(d.asset_path)}" autocomplete="off"></label>
       <label class="f">Product<input id="pProduct" value="${esc(d.product)}" autocomplete="off"></label>
     </div>
-    <label class="f">Versiyon notu<input id="pComment" placeholder="ör. ilk versiyon, oksit azaltıldı" autocomplete="off"></label>
-    ${last ? `<div class="stats">Son gönderim: <b>${esc(last.project_name)}</b> · ${esc(last.asset_path)} · ${esc(last.product)} <b>${esc(last.version)}</b></div>` : ''}
-    <div class="btns"><button class="btn pri" data-act="prismsend">Gönder</button><button class="btn" data-act="prismclose">Vazgeç</button></div>
+    <label class="f">Version note<input id="pComment" placeholder="e.g. first version, less oxide" autocomplete="off"></label>
+    ${last ? `<div class="stats">Last publish: <b>${esc(last.project_name)}</b> · ${esc(last.asset_path)} · ${esc(last.product)} <b>${esc(last.version)}</b></div>` : ''}
+    <div class="btns"><button class="btn pri" data-act="prismsend">Send</button><button class="btn" data-act="prismclose">Cancel</button></div>
     <p class="err" id="pErr" style="text-align:left"></p></div>`;
   loadPrismProjects(false);
   stick = true; setTimeout(() => { $('thread').scrollTop = $('thread').scrollHeight; $('pComment').focus(); }, 30);
 }
 async function sendPrism(j, b) {
   const body = {project: $('pProject').value, asset_path: $('pAsset').value.trim(), product: $('pProduct').value.trim(), comment: $('pComment').value.trim()};
-  if (!body.project) { $('pErr').textContent = 'Bir Prism projesi seç.'; return; }
+  if (!body.project) { $('pErr').textContent = 'Select a Prism project.'; return; }
   b.disabled = true; $('pErr').textContent = '';
   try { await api(`/api/jobs/${j.id}/prism`, body); $('prismBox').innerHTML = ''; stick = true; refresh(); }
   catch (e) { $('pErr').textContent = e.message; b.disabled = false; }
@@ -540,7 +684,7 @@ document.addEventListener('click', e => { if (!e.target.closest('#menu') && $('m
 $('lb').onclick = () => $('lb').classList.remove('on');
 document.addEventListener('keydown', e => {
   if (e.key !== 'Escape') return;
-  $('lb').classList.remove('on'); $('view').classList.remove('open', 'full'); $('vFull').textContent = 'Büyüt';
+  $('lb').classList.remove('on'); $('view').classList.remove('open', 'full'); $('vFull').textContent = 'Enlarge';
   window.dispatchEvent(new Event('resize'));
 });
 
@@ -549,12 +693,16 @@ let mode = 'tripo', image = null;
 function setMode(m) {
   mode = m;
   $('paneTripo').hidden = m !== 'tripo'; $('paneFiles').hidden = m !== 'files';
-  $('modeLink').textContent = m === 'tripo' ? 'Kendi model dosyalarımla başla (Tripo yok)' : 'Konsept görselinden başla (Tripo)';
-  $('costNote').textContent = m === 'tripo' ? 'Tripo kredisi harcar (bir ücretli iş).'
-                                            : 'Kredi harcamaz: low çıkarma, Substance bake ve render kendi dosyalarınla.';
+  $('modeLink').textContent = m === 'tripo' ? 'Start with my own model files (no Tripo)' : 'Start from a concept image (Tripo)';
+  $('provRow').hidden = m !== 'tripo' || !HUNYUAN;
+  const hy = HUNYUAN && $('fProv').value === 'hunyuan';
+  $('costNote').textContent = m !== 'tripo' ? 'Spends no credits.' : hy ? `Spends Hunyuan credits (one paid job, model ${HUNYUAN_MODEL}).` : 'Spends Tripo credits (one paid job).';
   if (m === 'files') document.querySelector('details.set').open = true;
   validate();
 }
+let HUNYUAN = false, HUNYUAN_MODEL = '';
+$('fProv').value = localStorage.getItem('mp.prov') || 'tripo';
+$('fProv').onchange = () => { localStorage.setItem('mp.prov', $('fProv').value); setMode(mode); };
 $('modeLink').onclick = () => setMode(mode === 'tripo' ? 'files' : 'tripo');
 function validate() {
   const nameOk = /^[A-Za-z0-9_]{1,60}$/.test($('fName').value.trim());
@@ -563,14 +711,14 @@ function validate() {
 ['fName', 'fHighFile', 'fLowFile'].forEach(id => $(id).addEventListener('input', validate));
 function takeFile(f) {
   if (!f) return;
-  if (!/^image\/(png|jpeg|webp)$/.test(f.type)) { $('err').textContent = 'PNG, JPG ya da WebP olmalı.'; return; }
-  if (f.size > 20 * 1024 * 1024) { $('err').textContent = 'Görsel 20 MB sınırının üstünde.'; return; }
+  if (!/^image\/(png|jpeg|webp)$/.test(f.type)) { $('err').textContent = 'Must be PNG, JPG or WebP.'; return; }
+  if (f.size > 20 * 1024 * 1024) { $('err').textContent = 'The image is over the 20 MB limit.'; return; }
   const rd = new FileReader();
   rd.onload = () => {
     image = rd.result; $('err').textContent = '';
     const d = $('drop'); d.querySelectorAll('img').forEach(x => x.remove());
     const im = new Image(); im.src = image; im.alt = ''; d.prepend(im);
-    $('dropBig').textContent = f.name; $('dropHint').textContent = 'Değiştirmek için tıkla ya da yeni görsel bırak';
+    $('dropBig').textContent = f.name; $('dropHint').textContent = 'Click or drop a new image to change it';
     if (!$('fName').value) $('fName').value = f.name.replace(/\.[^.]+$/, '').replace(/[^A-Za-z0-9_]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 60);
     validate();
   };
@@ -584,12 +732,12 @@ drop.addEventListener('drop', e => takeFile(e.dataTransfer.files[0]));
 $('start').onclick = async () => {
   $('start').disabled = true; $('err').textContent = '';
   const body = {mode, name: $('fName').value.trim(), faceLimit: +$('fFaces').value, highFaces: +$('fHigh').value, sizeLog2: +$('fSize').value};
-  if (mode === 'tripo') body.image = image; else { body.highFile = $('fHighFile').value.trim(); body.lowFile = $('fLowFile').value.trim(); }
+  if (mode === 'tripo') { body.image = image; body.provider = HUNYUAN ? $('fProv').value : 'tripo'; } else { body.highFile = $('fHighFile').value.trim(); body.lowFile = $('fLowFile').value.trim(); }
   try {
     const j = await api('/api/jobs', body);
     image = null; $('fName').value = ''; $('fHighFile').value = ''; $('fLowFile').value = '';
     $('drop').querySelectorAll('img').forEach(x => x.remove());
-    $('dropBig').textContent = 'Konsept görselini bırak ya da tıkla'; $('dropHint').textContent = 'Objenin tamamı görünsün · PNG / JPG / WebP · en fazla 20 MB';
+    $('dropBig').textContent = 'Drop the concept image or click'; $('dropHint').textContent = 'Show the whole object · PNG / JPG / WebP · up to 20 MB';
     await refresh(); select(j.id);
   } catch (e) { $('err').textContent = e.message; }
   validate();
@@ -601,7 +749,7 @@ function renderView() {
   const j = current();
   const glb = j && j.files && j.files.glb ? fileUrl(j, j.files.glb) : null;
   if (window.viewer) {
-    const msg = !j ? 'Bir obje seç' : running(j) || j.status === 'queued' ? 'Çalışıyor…' : 'Bu objenin 3D modeli yok';
+    const msg = !j ? 'Select an object' : running(j) || j.status === 'queued' ? 'Running…' : 'This object has no 3D model';
     const vk = glb || msg;
     if (keys.view !== vk) { keys.view = vk; glb ? window.viewer.show(glb) : window.viewer.clear(msg); }
   }
@@ -609,6 +757,21 @@ function renderView() {
   const sh = st.map(x => `<span>${x}</span>`).join('');
   if (keys.vstats !== sh) { $('vstats').innerHTML = sh; $('vstats').hidden = !sh; keys.vstats = sh; }
   renderGallery(j); renderMaterial(j); renderLog(j);
+  // master chat: the panel shows every object instead of one object's tabs
+  const all = sel === 'master';
+  if (keys.allMode !== all) {
+    keys.allMode = all;
+    document.querySelectorAll('#vtabs [data-tab]').forEach(b => b.hidden = all);
+    document.querySelectorAll('#view [data-pane]').forEach(p => p.hidden = all ? p.dataset.pane !== 'all' : p.dataset.pane !== vtab);
+    window.dispatchEvent(new Event('resize'));
+  }
+  if (all) {
+    const h = JOBS.length ? `<div class="gal">${JOBS.map(o => {
+      const f = o.files || {}, src = f.preview || f.front || f.input;
+      return `<figure data-open="${o.id}" style="cursor:pointer">${src ? `<img loading="lazy" src="${fileUrl(o, src)}" alt="">` : '<img alt="">'}<figcaption><b style="color:var(--ink)">${esc(o.name)}</b> · ${esc(statusText(o))}</figcaption></figure>`;
+    }).join('')}</div>` : '<div class="empty">No objects yet</div>';
+    if (keys.all !== h) { $('allpanel').innerHTML = h; keys.all = h; }
+  }
 }
 
 // tabs of the right panel (remembered)
@@ -624,13 +787,13 @@ $('vtabs').addEventListener('click', e => { const b = e.target.closest('[data-ta
 showTab(vtab);
 
 function renderGallery(j) {
-  let h = '<div class="empty">Bir obje seç</div>';
+  let h = '<div class="empty">Select an object</div>';
   if (j) {
     const f = j.files || {};
-    const items = [['preview', 'Render (3/4)'], ['front', 'Render (önden)'], ['sheet', 'Low-poly şekli'], ['input', 'Konsept görseli'], ['maps', 'Unity map\'leri', 'wide']]
+    const items = [['preview', 'Render (3/4)'], ['front', 'Render (front)'], ['sheet', 'Low-poly shape'], ['input', 'Concept image'], ['maps', 'Unity maps', 'wide']]
       .filter(([k]) => f[k]);
     h = items.length ? `<div class="gal">${items.map(([k, t, c]) => `<figure class="${c || ''}"><img loading="lazy" src="${fileUrl(j, f[k])}" data-zoom alt=""><figcaption>${t}</figcaption></figure>`).join('')}</div>`
-                     : `<div class="empty">${running(j) || j.status === 'queued' ? 'Çalışıyor…' : 'Görsel yok'}</div>`;
+                     : `<div class="empty">${running(j) || j.status === 'queued' ? 'Running…' : 'No images'}</div>`;
   }
   if (keys.gal !== h) { $('gallery').innerHTML = h; keys.gal = h; }
 }
@@ -640,8 +803,8 @@ function renderLog(j) {
   if (j) {
     const w = ((((j.summary || {}).steps || {}).align || {}).warnings || []);
     h = (w.length ? `<div class="warnbox">${w.map(esc).join('<br>')}</div>` : '')
-      + `<div class="btns" style="margin:0"><button class="btn" data-act="open">Klasörü aç</button></div>`
-      + `<pre class="logpre">${esc((j.log || []).join('\n')) || 'Kayıt yok'}</pre>`;
+      + `<div class="btns" style="margin:0"><button class="btn" data-act="open">Open folder</button></div>`
+      + `<pre class="logpre">${esc((j.log || []).join('\n')) || 'No log'}</pre>`;
   }
   if (keys.log !== h) {
     const pane = $('logpanel').parentElement, atBottom = pane.scrollTop + pane.clientHeight >= pane.scrollHeight - 20;
@@ -652,6 +815,7 @@ function renderLog(j) {
 document.querySelector('.view').addEventListener('click', async e => {
   const z = e.target.closest('[data-zoom]');
   if (z) { $('lbImg').src = z.src; $('lb').classList.add('on'); return; }
+  const o = e.target.closest('[data-open]'); if (o) { select(o.dataset.open); return; }
   const b = e.target.closest('#logpanel button[data-act="open"]');
   if (b && current()) { try { await api(`/api/jobs/${current().id}/open`, {}); } catch (err) { alert(err.message); } }
 });
@@ -659,13 +823,13 @@ document.querySelector('.view').addEventListener('click', async e => {
 // ---------------- Materyal: the Designer material's values, free to change (material-only run, ~20 s)
 let MATP = {};
 const MAT_GROUPS = [
-  ['Metal', [['silver_amount', 'Gümüş kaplama', 'Tripo rengi ↔ tam gümüş'], ['silver_bright', 'Metal parlaklığı'], ['rough_metal', 'Metal pürüzlülüğü', 'düşük = ayna gibi']]],
-  ['Oksit', [['oxide_amount', 'Oksit miktarı'], ['oxide_color', 'Oksit rengi'], ['cavity_reach', 'Oksidin yayılması', 'sadece derin ↔ geniş'],
-                          ['rough_oxide', 'Oksit pürüzlülüğü'], ['metal_oxide', 'Oksidin metalikliği']]],
-  ['Parlak kenarlar', [['polish_amount', 'Parlatma miktarı'], ['polish_color', 'Parlatma rengi'], ['edge_low', 'Kenar eşiği', 'düşük = daha çok kenar'],
-                       ['rough_polish', 'Kenar pürüzlülüğü']]],
-  ['Sedef / emaye', [['nonmetal_low', 'Başlangıç eşiği', 'bu parlaklıktan sonrası metal sayılmaz'], ['nonmetal_high', 'Tam eşik'],
-                                           ['rough_nonmetal', 'Pürüzlülük']]],
+  ['Metal', [['silver_amount', 'Silver plating', 'Tripo colour ↔ full silver'], ['silver_bright', 'Metal brightness'], ['rough_metal', 'Metal roughness', 'low = mirror-like']]],
+  ['Oxide', [['oxide_amount', 'Oxide amount'], ['oxide_color', 'Oxide colour'], ['cavity_reach', 'Oxide spread', 'deep only ↔ wide'],
+                          ['rough_oxide', 'Oxide roughness'], ['metal_oxide', 'Oxide metalness']]],
+  ['Polished edges', [['polish_amount', 'Polish amount'], ['polish_color', 'Polish colour'], ['edge_low', 'Edge threshold', 'low = more edges'],
+                       ['rough_polish', 'Edge roughness']]],
+  ['Mother-of-pearl / enamel', [['nonmetal_low', 'Start threshold', 'above this brightness it no longer counts as metal'], ['nonmetal_high', 'Full threshold'],
+                                           ['rough_nonmetal', 'Roughness']]],
 ];
 const MAT_LABELS = Object.fromEntries(MAT_GROUPS.flatMap(g => g[1]).map(r => [r[0], r[1].toLowerCase()]));
 let matDraft = null;          // {id, values} while the user is editing
@@ -688,8 +852,8 @@ function renderMaterial(j, force) {
   if (!force && keys.mat === k) return;
   if (!force && dirty) { updateMatBar(j); return; }  // never rebuild under the user's fingers
   keys.mat = k;
-  if (!j) { pane.innerHTML = '<div class="empty">Bir obje seç</div>'; return; }
-  if (!has) { pane.innerHTML = `<div class="empty">${running(j) || j.status === 'queued' ? 'Çalışıyor…' : 'Bu objenin materyali yok'}</div>`; return; }
+  if (!j) { pane.innerHTML = '<div class="empty">Select an object</div>'; return; }
+  if (!has) { pane.innerHTML = `<div class="empty">${running(j) || j.status === 'queued' ? 'Running…' : 'This object has no material'}</div>`; return; }
   const now = matNow(j);
   matDraft = {id: j.id, values: JSON.parse(JSON.stringify(now))};
   const row = ([key, label, hint]) => {
@@ -700,13 +864,13 @@ function renderMaterial(j, force) {
     return `<div class="mrow" title="${esc(hint || '')}"><div class="lbl ${changed ? 'changed' : ''}">${esc(label)}</div>${input}<span class="val" data-v="${key}">${isColor ? '' : (+v).toFixed(2)}</span></div>`;
   };
   pane.innerHTML = MAT_GROUPS.map(([title, rows]) => `<div class="mgroup"><h4>${esc(title)}</h4>${rows.filter(r => r[0] in MATP).map(row).join('')}</div>`).join('')
-    + `<div class="mbar"><span class="txt" id="matTxt"></span><button class="btn" data-mat="undo">Geri al</button><button class="btn" data-mat="reset">Varsayılan</button><button class="btn pri" data-mat="apply">Uygula</button></div>`;
+    + `<div class="mbar"><span class="txt" id="matTxt"></span><button class="btn" data-mat="undo">Undo</button><button class="btn" data-mat="reset">Defaults</button><button class="btn pri" data-mat="apply">Apply</button></div>`;
   updateMatBar(j);
 }
 function updateMatBar(j) {
   const n = Object.keys(matChanges(j)).length, busy = j && (running(j) || j.status === 'queued');
   const txt = $('matTxt'); if (!txt) return;
-  txt.textContent = n ? `${n} değişiklik${busy ? ' · iş bitince uygulanır' : ''}` : (busy ? 'Çalışıyor…' : '');
+  txt.textContent = n ? `${n} change${n === 1 ? '' : 's'}${busy ? ' · applied when the job finishes' : ''}` : (busy ? 'Running…' : '');
   document.querySelector('[data-mat="apply"]').disabled = !n;
   document.querySelector('[data-mat="undo"]').disabled = !n;
   document.querySelector('[data-mat="reset"]').disabled = !j || !Object.keys(j.material || {}).length;
@@ -722,7 +886,7 @@ $('matpanel').addEventListener('click', async e => {
   const b = e.target.closest('[data-mat]'), j = current(); if (!b || !j) return;
   if (b.dataset.mat === 'undo') { matDraft = null; renderMaterial(j, true); return; }
   const body = b.dataset.mat === 'reset' ? {reset: true} : {params: matChanges(j)};
-  if (b.dataset.mat === 'reset' && !confirm('Materyal varsayılan değerlere dönsün mü?')) return;
+  if (b.dataset.mat === 'reset' && !confirm('Reset the material to its default values?')) return;
   b.disabled = true;
   try { await api(`/api/jobs/${j.id}/material`, body); matDraft = null; keys.mat = null; stick = true; refresh(); }
   catch (err) { alert(err.message); b.disabled = false; }
@@ -731,20 +895,20 @@ $('matpanel').addEventListener('click', async e => {
 $('vFull').onclick = () => {
   const v = $('view'), on = !(v.classList.contains('full') || v.classList.contains('open'));
   v.classList.toggle('full', on); if (!on) v.classList.remove('open');
-  $('vFull').textContent = on ? 'Küçült (Esc)' : 'Büyüt';
+  $('vFull').textContent = on ? 'Shrink (Esc)' : 'Enlarge';
   window.dispatchEvent(new Event('resize'));
 };
 window.addEventListener('viewer-ready', () => { keys.view = null; renderView(); });
 
 // ---------------- status + polling
 function chips(st) {
-  const t = {connected: ['ok', 'Tripo'], 'needs-login': ['warn', 'Tripo: giriş gerekli'], missing: ['bad', 'Tripo ekli değil'],
-             'no-claude': ['bad', 'Claude Code yok'], unknown: ['warn', 'Tripo ?'], null: ['', 'Tripo…']}[st.tripo] || ['', 'Tripo'];
+  const t = {connected: ['ok', 'Tripo'], 'needs-login': ['warn', 'Tripo: sign-in needed'], missing: ['bad', 'Tripo not added'],
+             'no-claude': ['bad', 'Claude Code missing'], unknown: ['warn', 'Tripo ?'], null: ['', 'Tripo…']}[st.tripo] || ['', 'Tripo'];
   // quiet when everything is fine: only problems are shown
-  const h = [t[0] === 'warn' || t[0] === 'bad' ? `<span class="chip ${t[0]}" title="Yeniden kontrol et" id="tripoChip" style="cursor:pointer"><i></i>${t[1]}</span>` : '',
-    st.painter ? '' : `<span class="chip bad"><i></i>Painter yok</span>`,
-    st.blender ? '' : `<span class="chip bad"><i></i>Blender yok</span>`,
-    st.claude ? '' : `<span class="chip bad"><i></i>Claude Code yok</span>`].join('');
+  const h = [t[0] === 'warn' || t[0] === 'bad' ? `<span class="chip ${t[0]}" title="Check again" id="tripoChip" style="cursor:pointer"><i></i>${t[1]}</span>` : '',
+    st.painter ? '' : `<span class="chip bad"><i></i>Painter missing</span>`,
+    st.blender ? '' : `<span class="chip bad"><i></i>Blender missing</span>`,
+    st.claude ? '' : `<span class="chip bad"><i></i>Claude Code missing</span>`].join('');
   if (keys.chips !== h) {
     $('chips').innerHTML = h; $('chips').hidden = !h; keys.chips = h;
     if ($('tripoChip')) $('tripoChip').onclick = async () => { $('tripoChip').lastChild.textContent = 'Tripo…'; try { await api('/api/tripo-check', {}); } catch (e) {} keys.chips = null; refresh(); };
@@ -755,10 +919,11 @@ async function refresh() {
   try {
     const st = await api('/api/state');
     $('ver').textContent = 'v' + st.version;
-    JOBS = st.jobs; MATP = st.material_params || {}; chips(st);
-    if (sel !== 'new' && !current()) sel = JOBS.length ? JOBS[0].id : 'new';
+    JOBS = st.jobs; MATP = st.material_params || {}; MASTER = st.master || MASTER; if (st.claude) CLAUDE = st.claude; chips(st);
+    if (HUNYUAN !== !!st.hunyuan || HUNYUAN_MODEL !== st.hunyuan_model) { HUNYUAN = !!st.hunyuan; HUNYUAN_MODEL = st.hunyuan_model || ''; setMode(mode); }
+    if (sel !== 'new' && sel !== 'master' && !current()) sel = JOBS.length ? 'master' : 'new';
     render();
-  } catch (e) { $('chips').hidden = false; $('chips').innerHTML = `<span class="chip bad"><i></i>Uygulama kapalı: MenaProp'u yeniden aç</span>`; keys.chips = null; }
+  } catch (e) { $('chips').hidden = false; $('chips').innerHTML = `<span class="chip bad"><i></i>The app is closed: open MenaProp again</span>`; keys.chips = null; }
 }
 refresh(); setInterval(refresh, 1500);
 </script>
@@ -823,13 +988,13 @@ renderer.setAnimationLoop(() => { if (model && stage.clientWidth) { controls.upd
 window.viewer = {
   show(url) {
     const id = ++loadId;
-    msg.textContent = 'Yükleniyor…'; msg.style.display = 'flex';
+    msg.textContent = 'Loading…'; msg.style.display = 'flex';
     new GLTFLoader().load(url, gltf => {
       if (id !== loadId) return;
       drop(); model = gltf.scene; scene.add(model); resize(); frame(model);
       applyMode(document.getElementById('vMode').value);
       msg.style.display = 'none';
-    }, undefined, err => { if (id === loadId) msg.textContent = 'Model yüklenemedi: ' + (err && err.message || err); });
+    }, undefined, err => { if (id === loadId) msg.textContent = 'Could not load the model: ' + (err && err.message || err); });
   },
   clear(text) { loadId++; drop(); renderer.clear(); msg.textContent = text; msg.style.display = 'flex'; },
 };
@@ -842,7 +1007,7 @@ function setBg(light) {
   stage.classList.toggle('light', light);
   const col = light ? 0xd9d7d2 : 0x1a1a1a;
   scene.background = new THREE.Color(col); renderer.setClearColor(col);
-  bgBtn.textContent = light ? 'Koyu' : 'Açık';
+  bgBtn.textContent = light ? 'Dark' : 'Light';
   localStorage.setItem('mp.bg', light ? 'light' : 'dark');
 }
 bgBtn.onclick = () => setBg(!stage.classList.contains('light'));

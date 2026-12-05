@@ -26,7 +26,7 @@ def prism_root():
     for r in PRISM_ROOTS:
         if r and os.path.isfile(os.path.join(r, 'Scripts', 'PrismCore.py')):
             return r
-    raise SystemExit('ERROR Prism bulunamadı (C:\\Program Files\\Prism2).')
+    raise SystemExit('ERROR Prism not found (C:\\Program Files\\Prism2).')
 
 
 def recent_projects():
@@ -70,12 +70,12 @@ def main():
         return
     for k in ('project', 'asset_path', 'product', 'model'):
         if not getattr(a, k):
-            raise SystemExit('ERROR --%s gerekli' % k.replace('_', '-'))
+            raise SystemExit('ERROR --%s is required' % k.replace('_', '-'))
     if not os.path.isfile(a.project):
-        raise SystemExit('ERROR Prism projesi bulunamadı: %s (sürücü bağlı mı?)' % a.project)
+        raise SystemExit('ERROR Prism project not found: %s (is the drive connected?)' % a.project)
     for f in [a.model] + a.file + ([a.preview] if a.preview else []):
         if not os.path.isfile(f):
-            raise SystemExit('ERROR dosya yok: %s' % f)
+            raise SystemExit('ERROR file not found: %s' % f)
 
     root = prism_root()
     sys.path.insert(0, os.path.join(root, 'Scripts'))
@@ -84,8 +84,8 @@ def main():
     core = PrismCore.create(app='Standalone', prismArgs=['noUI', 'noProjectBrowser'])
     core.changeProject(a.project)
     if not getattr(core, 'projectPath', None):
-        raise SystemExit('ERROR Prism projesi açılamadı: %s' % a.project)
-    print('Prism %s, proje %s (%.1f sn)' % (core.version, core.projectName, time.time() - t))
+        raise SystemExit('ERROR could not open the Prism project: %s' % a.project)
+    print('Prism %s, project %s (%.1f s)' % (core.version, core.projectName, time.time() - t))
 
     asset_path = a.asset_path.strip('/\\').replace('\\', '/')
     entity = {'type': 'asset', 'asset_path': asset_path, 'asset': os.path.basename(asset_path)}
@@ -93,22 +93,22 @@ def main():
     created = False
     if not os.path.isdir(asset_dir):
         if a.dry_run:
-            print('asset oluşturulacak: %s' % asset_path)
+            print('asset will be created: %s' % asset_path)
         else:
             res = core.entities.createEntity(dict(entity), silent=True) or {}
             if res.get('error'):
-                raise SystemExit('ERROR asset oluşturulamadı: %s' % res['error'])
+                raise SystemExit('ERROR could not create the asset: %s' % res['error'])
             created = True
-            print('asset oluşturuldu: %s' % asset_path)
+            print('asset created: %s' % asset_path)
 
     version = core.products.getNextAvailableVersion(dict(entity), a.product)
     target = core.products.generateProductPath(entity=dict(entity), task=a.product, extension='.fbx', version=version,
                                                comment=a.comment, user=core.user)
     if not target:
-        raise SystemExit('ERROR Prism product yolu üretilemedi')
+        raise SystemExit('ERROR could not build the Prism product path')
     vdir = os.path.dirname(target)
     if os.path.exists(vdir) and os.listdir(vdir):
-        raise SystemExit('ERROR bu versiyon klasörü zaten dolu: %s' % vdir)
+        raise SystemExit('ERROR this version folder is not empty: %s' % vdir)
     result = {'project': core.projectName, 'asset_path': asset_path, 'product': a.product, 'version': version,
               'model': target.replace('\\', '/'), 'files': [], 'created_asset': created, 'dry_run': a.dry_run}
     if a.dry_run:
@@ -124,13 +124,13 @@ def main():
     info = {'product': a.product, 'version': version, 'comment': a.comment, 'source': a.source,
             'preferredFile': os.path.basename(target)}
     core.saveVersionInfo(filepath=vdir, details=info)
-    print('versiyon yazıldı: %s' % vdir)
+    print('version written: %s' % vdir)
     try:
         core.products.updateMasterVersion(target)
         result['master'] = True
     except Exception as e:  # noqa: BLE001  the numbered version is the real publish; master is a convenience copy
         result['master'] = False
-        print('uyarı: master güncellenemedi: %s' % e)
+        print('warning: could not update master: %s' % e)
 
     if a.preview:
         prv = core.entities.getEntityPreviewPath(dict(entity))
@@ -144,7 +144,7 @@ def main():
                     img.save(prv)
                     result['preview'] = True
             except Exception as e:  # noqa: BLE001
-                print('uyarı: önizleme yazılamadı: %s' % e)
+                print('warning: could not write the preview: %s' % e)
     print('RESULT ' + json.dumps(result, ensure_ascii=False))
 
 

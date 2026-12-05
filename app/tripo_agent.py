@@ -31,14 +31,14 @@ SCHEMA = {
 }
 
 LABELS = {  # tool name -> what the app shows
-    'tripo_create_image_upload_grant': 'Tripo: görsel yükleniyor',
-    'tripo_image_to_model': 'Tripo: model işi başlatıldı',
-    'tripo_get_model_task': 'Tripo: iş bekleniyor',
-    'tripo_get_model_task_progress': 'Tripo: iş bekleniyor',
-    'tripo_texture_model': 'Tripo: HD modele texture başlatıldı',
-    'tripo_get_model_asset': 'Tripo: model linkleri alınıyor',
-    'tripo_get_model_task_by_idempotency_key': 'Tripo: önceki iş aranıyor',
-    'Bash': 'Tripo: dosya gönderiliyor / bekleniyor',
+    'tripo_create_image_upload_grant': 'Tripo: uploading the image',
+    'tripo_image_to_model': 'Tripo: model task started',
+    'tripo_get_model_task': 'Tripo: waiting for the task',
+    'tripo_get_model_task_progress': 'Tripo: waiting for the task',
+    'tripo_texture_model': 'Tripo: texture for the HD model started',
+    'tripo_get_model_asset': 'Tripo: reading the model links',
+    'tripo_get_model_task_by_idempotency_key': 'Tripo: looking for the earlier task',
+    'Bash': 'Tripo: sending the file / waiting',
 }
 
 
@@ -99,6 +99,16 @@ Call tripo_get_model_asset(model_id="{hd_id}") and return its model_url. Final s
 hd_model_id="{hd_id}", high_url=<model_url>. If the call fails: ok=false and error = one short sentence."""
 
 
+
+def subscription_env():
+    """Environment for Claude Code processes: the user's claude.ai login only. API keys are removed, so a key that is
+    set on the machine one day can never make the app's chats bill the API."""
+    env = dict(os.environ)
+    for k in ('ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL', 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX'):
+        env.pop(k, None)
+    return env
+
+
 def find_claude():
     for name in ('claude', 'claude.exe', 'claude.cmd'):
         p = shutil.which(name)
@@ -118,7 +128,7 @@ def run(image, key_prefix, high_faces, work_dir, on_step, on_proc=None, model='s
       {'action': 'regenerate' | 'retexture', 'attempt': n, 'texture_quality': ..., 'texture_prompt': ..., 'high_faces': ...}"""
     exe = find_claude()
     if not exe:
-        raise RuntimeError('Claude Code bulunamadı (kurulum: MenaProp-Kur.cmd)')
+        raise RuntimeError('Claude Code not found (setup: MenaProp-Kur.cmd)')
     os.makedirs(work_dir, exist_ok=True)
     existing = existing or {}
     if paid:
@@ -127,7 +137,7 @@ def run(image, key_prefix, high_faces, work_dir, on_step, on_proc=None, model='s
         size = os.path.getsize(image)
         if paid['action'] == 'retexture':
             if not existing.get('hd_model_id'):
-                raise RuntimeError('yeniden boyamak için önce bir HD model gerekli')
+                raise RuntimeError('retexturing needs an HD model first')
             text = prompt(os.path.abspath(image), size, ctype, key_prefix, high_faces, existing['hd_model_id'],
                           'retexture', paid.get('attempt', 1), paid.get('texture_quality', 'standard'),
                           paid.get('texture_prompt'))
@@ -141,10 +151,10 @@ def run(image, key_prefix, high_faces, work_dir, on_step, on_proc=None, model='s
         ext = os.path.splitext(image)[1].lower()
         ctype = {'.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp'}.get(ext)
         if not ctype:
-            raise RuntimeError('görsel PNG, JPG ya da WebP olmalı')
+            raise RuntimeError('the image must be PNG, JPG or WebP')
         size = os.path.getsize(image)
         if size > 20 * 1024 * 1024:
-            raise RuntimeError('görsel 20 MB sınırının üstünde')
+            raise RuntimeError('the image is over the 20 MB limit')
         old = existing.get('high_model_id')
         text, allowed = prompt(os.path.abspath(image), size, ctype, key_prefix, high_faces,
                                untextured_hd=old, mode='texture' if old else 'new'), ALLOWED
@@ -153,7 +163,7 @@ def run(image, key_prefix, high_faces, work_dir, on_step, on_proc=None, model='s
            '--allowedTools', *allowed, '--no-session-persistence', '--json-schema', json.dumps(SCHEMA)]
     if model:
         cmd += ['--model', model]
-    p = subprocess.Popen(cmd, cwd=work_dir, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+    p = subprocess.Popen(cmd, cwd=work_dir, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=subscription_env(),
                          encoding='utf-8', errors='replace', creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
     if on_proc:
         on_proc(p)
@@ -180,13 +190,13 @@ def run(image, key_prefix, high_faces, work_dir, on_step, on_proc=None, model='s
         timer.cancel()
     if result is None:
         err = (p.stderr.read() or '').strip()[-300:]
-        raise RuntimeError('Claude Code sonuç vermedi (çıkış %s) %s' % (p.returncode, err))
+        raise RuntimeError('Claude Code gave no result (exit %s) %s' % (p.returncode, err))
     out = result.get('structured_output')
     if not isinstance(out, dict):
         try:
             out = json.loads(result.get('result') or '')
         except ValueError:
-            raise RuntimeError('Claude Code beklenen sonucu vermedi: %s' % str(result.get('result'))[:200])
+            raise RuntimeError('Claude Code did not give the expected result: %s' % str(result.get('result'))[:200])
     if result.get('permission_denials'):
-        on_step('Tripo: izin verilmeyen bir adım engellendi', 'denied')
+        on_step('Tripo: a step that is not allowed was blocked', 'denied')
     return out
