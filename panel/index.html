@@ -1,0 +1,303 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Prop Panel</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: calm production tool, a workshop panel, not a poster
+   IDEA: a jeweller's workbench tray: drop the piece, send it on, watch it come back
+   COLOUR and TYPE: oxidised silver greys + one patina teal accent; Inter
+   LAYOUT: one column: new job, job board, prompt, how it works */
+:root{color-scheme:light dark;
+  --bg:light-dark(#f4f5f6,#121416);--card:light-dark(#ffffff,#1b1e21);--ink:light-dark(#16181b,#e8eaec);
+  --quiet:light-dark(#5d646c,#9aa1a8);--rule:light-dark(#d3d7db,#30353a);--acc:light-dark(#0b6b66,#4fc3b8);
+  --acc-ink:light-dark(#ffffff,#0b1615);--tint:light-dark(#e6f2f1,#16302e);--done:light-dark(#1f7a3a,#5fd38a);
+  --bad:light-dark(#a3271f,#ff8a80);--warn:light-dark(#8a5a00,#f0c060)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+.wrap{max-width:900px;margin:0 auto;padding:clamp(20px,4vw,44px) max(4vw,16px);display:grid;gap:18px}
+h1{font-size:30px;line-height:1.1;margin:0;text-wrap:balance}
+h2{font-size:18px;margin:0 0 10px}
+.sub{color:var(--quiet);margin:6px 0 0;font-size:15px}
+.note{font-size:13px;color:var(--quiet);margin:0}
+a{color:var(--acc)}
+.card{background:var(--card);border:1px solid var(--rule);border-radius:12px;padding:18px}
+.banner{border-radius:10px;padding:10px 14px;font-size:14px;background:var(--tint);border:1px solid var(--rule)}
+.banner.bad{color:var(--bad)}
+.tray{border:2px dashed var(--rule);border-radius:12px;min-height:150px;display:grid;place-items:center;text-align:center;padding:16px;cursor:pointer;transition:background .15s,border-color .15s;position:relative}
+.tray.over{border-color:var(--acc);background:var(--tint)}
+.tray img{max-height:220px;max-width:100%;border-radius:8px;display:block}
+.tray .big{font-size:18px;font-weight:600;display:block;margin-bottom:4px}
+.tray .hint{color:var(--quiet);font-size:14px}
+input[type=file]{position:absolute;width:1px;height:1px;opacity:0}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:14px}
+@media(max-width:620px){.grid{grid-template-columns:1fr}}
+label.f{display:grid;gap:4px;font-size:13px;color:var(--quiet)}
+label.f input,label.f select{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--rule);border-radius:8px;padding:9px 10px;min-height:42px}
+.kinds{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:14px}
+@media(max-width:620px){.kinds{grid-template-columns:1fr}}
+.kind{border:2px solid var(--rule);border-radius:10px;padding:10px 12px;cursor:pointer;display:block}
+.kind:has(input:checked){border-color:var(--acc);background:var(--tint)}
+.kind b{display:block}.kind span{font-size:13px;color:var(--quiet)}
+.kind input{position:absolute;opacity:0}
+.row{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:14px}
+button{font:600 15px Inter,sans-serif;min-height:42px;padding:0 16px;border-radius:10px;border:1px solid var(--rule);background:var(--card);color:var(--ink);cursor:pointer}
+button.go{background:var(--acc);color:var(--acc-ink);border-color:transparent}
+button[disabled]{opacity:.5;cursor:default}
+button.small{min-height:34px;padding:0 10px;font-size:13px}
+:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.job{border-top:1px solid var(--rule);padding:14px 0;display:grid;gap:8px}
+.job:first-child{border-top:0;padding-top:0}
+.jhead{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap}
+.jname{font-weight:700}
+.chip{font-size:12px;font-weight:600;border-radius:999px;padding:2px 10px;border:1px solid var(--rule);color:var(--quiet);white-space:nowrap}
+.chip.working{color:var(--acc);border-color:var(--acc)}.chip.done{color:var(--done);border-color:var(--done)}
+.chip.failed{color:var(--bad);border-color:var(--bad)}.chip.queued{color:var(--warn);border-color:var(--warn)}
+.thumbs{display:flex;gap:8px;flex-wrap:wrap}
+.thumbs button{padding:0;border-radius:8px;overflow:hidden;min-height:0;background:var(--bg)}
+.thumbs img{display:block;height:110px;width:auto;max-width:260px;object-fit:cover}
+.thumbs figure{margin:0}.thumbs figcaption{font-size:11px;color:var(--quiet);text-align:center;padding:2px 4px}
+pre{white-space:pre-wrap;word-break:break-word;background:var(--bg);border:1px solid var(--rule);border-radius:8px;padding:10px;font:12.5px/1.5 ui-monospace,Consolas,monospace;margin:0;max-height:260px;overflow:auto}
+details summary{cursor:pointer;font-size:13px;color:var(--quiet)}
+.kv{font-size:13px;color:var(--quiet)}
+ol.how{margin:0;padding-left:20px;font-size:14px}ol.how li{margin:4px 0}
+.box{position:fixed;inset:0;background:rgba(0,0,0,.82);display:none;place-items:center;padding:20px;z-index:10;cursor:zoom-out}
+.box.on{display:grid}.box img{max-width:100%;max-height:100%;border-radius:8px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Prop paneli</h1>
+    <p class="sub">Görseli bırak, iş sıraya girsin. Claude Code işi alır: Tripo model, Substance bake ve oxidized silver, Unity export. Sonuç buraya döner.</p>
+    <p class="note" style="margin-top:8px">Nasıl çalıştığı, kurallar ve geçmiş: <a id="docLink" href="https://claude.ai/artifact/6PCPD6ygcLEpNGwrAHCxTc">Prop Production Workflow dokümanı</a></p>
+  </header>
+
+  <div class="banner" id="status">Bağlanıyor…</div>
+
+  <section class="card">
+    <h2>Yeni iş</h2>
+    <label class="tray" id="tray" tabindex="0">
+      <input type="file" id="file" accept="image/*">
+      <div id="trayIn"><span class="big">Görseli buraya bırak</span><span class="hint">ya da tıklayıp seç. Dosyanın aslı gelen klasöründe kalmalı (aşağıda yazıyor).</span></div>
+    </label>
+    <div class="kinds" role="radiogroup" aria-label="İş türü">
+      <label class="kind"><input type="radio" name="kind" value="prompt"><b>Flatten prompt'u yaz</b><span>Görsel bir concept render. Claude bakıp Higgsfield için düz parça sheet prompt'unu yazar.</span></label>
+      <label class="kind"><input type="radio" name="kind" value="run" checked><b>Full proses</b><span>Görsel hazır düz parça sheet'i. Tripo model, texture, Substance, Unity export.</span></label>
+    </div>
+    <div class="grid">
+      <label class="f">Dosya adı (gelen klasöründe)<input id="fFile" placeholder="test_v5_exploded_lantern1.png" autocomplete="off"></label>
+      <label class="f">Asset adı (ASCII)<input id="fName" placeholder="lantern1" autocomplete="off"></label>
+      <label class="f">Obje (serbest, prompt için)<input id="fObject" placeholder="antique silver lantern" autocomplete="off"></label>
+      <label class="f">Yüz sınırı (en fazla 5000)<input id="fFaces" type="number" min="500" max="5000" step="100" value="5000"></label>
+      <label class="f">Normal derinliği<select id="fDepth"><option value="2">2 (ince)</option><option value="4" selected>4 (varsayılan)</option><option value="8">8 (güçlü)</option></select></label>
+      <label class="f">Unity texture boyutu<select id="fSize"><option value="1024" selected>1024 (varsayılan, mobil)</option><option value="2048">2048 (hero prop)</option></select></label>
+    </div>
+    <div class="row">
+      <button class="go" id="add" disabled>Sıraya ekle</button>
+      <span class="note" id="addNote">Önce bir görsel bırak.</span>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>İşler</h2>
+    <div id="jobs"><p class="note">Yükleniyor…</p></div>
+  </section>
+
+  <section class="card">
+    <h2>Flatten prompt (v5)</h2>
+    <p class="note" style="margin-bottom:8px">Concept render'ı referans olarak ekle, bunu yapıştır. Her obje için aynı; düz açılım ve oxidized silver içinde.</p>
+    <pre id="promptBox"></pre>
+    <div class="row"><button id="copyPrompt">Kopyala</button><span class="note" id="copyNote"></span></div>
+  </section>
+
+  <section class="card">
+    <h2>Nasıl çalışır</h2>
+    <ol class="how">
+      <li>Görseli gelen klasörüne kaydet: <b id="cfgInbox">(ayar okunuyor)</b></li>
+      <li>Aynı dosyayı buraya bırak. Burada sadece küçük bir önizleme saklanır; Claude asıl dosyayı klasörden okur.</li>
+      <li>Sıraya ekle, sonra Claude Code oturumuna <b>paneli işle</b> yaz. Bu sayfa Claude'u kendisi uyandıramaz.</li>
+      <li>Durum, model görüntüsü ve render bu sayfaya döner. Dosyalar: <b id="cfgRuns">(ayar okunuyor)</b></li>
+    </ol>
+    <p class="note" style="margin-top:8px">Paket: <b id="cfgPkg">M:\Menaworks\Plug-ins\PropPipeline</b>. Tripo adımları kredi harcar (bir full proses için referans değer yaklaşık 45).</p>
+  </section>
+</div>
+<div class="box" id="box" role="dialog" aria-label="Büyük görsel"><img id="boxImg" alt=""></div>
+<script>
+{
+const PROMPT = [
+"Flat UV-unwrap parts sheet of the object in the reference image.",
+"",
+"Break the object down into its separate modular building pieces, the way it would be manufactured and assembled, and show each distinct piece once, isolated, next to the others. A piece that repeats on the object is shown only one time, as a single reusable module. Use the reference only for the design: keep the exact shapes, proportions and ornament of every piece, complete what the reference hides, and do not add, remove or redesign anything. Do not copy the reference's perspective or its ellipses. Leave out everything that is not a solid piece of the object (light, flame, glow, glass, liquid, background).",
+"",
+"IMPORTANT, the pieces are NOT drawn as 3D objects. Think of a UV unwrap, a sewing pattern or an unfolded papercraft net: every surface of the object is cut along one seam, peeled off and pressed completely flat on a table, then photographed from exactly above. The sheet shows flat 2D shapes with shallow relief, like stamped metal plates.",
+"- Nothing is wrapped, rolled, bent or curved in depth. No cylinders, no rings, no hoops, no bowls, no domes, no cones, no cages, no tubes.",
+"- Anything that goes around the object becomes a straight flat rectangle: straight horizontal top and bottom edges, straight vertical ends, its pattern evenly sized and spaced from one end to the other.",
+"- Anything dome-, lid- or cone-shaped becomes one flat sector, like a slice cut from sheet metal.",
+"- Strictly orthographic and front-on: zero perspective, no ellipses, no visible top, bottom, inner or side faces, no thickness visible. Holes are pure white background.",
+"",
+"Material: antique oxidized silver on every piece, always, whatever the reference shows. Satin grey silver on the raised surfaces, dark oxidized tarnish in every recess, groove and carved line, so the relief reads clearly. Painted look, matte: no mirror reflections, no specular highlights, no glare, no environment reflections. Flat even front lighting, no cast shadows, no drop shadows, no gradients across flat smooth areas.",
+"",
+"Pure white background, pieces arranged in a tidy grid with wide white gaps between them, same scale for all pieces, nothing cropped. Square image, 1:1 aspect ratio. No text, no labels, no numbers, no arrows, no extra objects."
+].join("\n");
+const LABEL = {queued:'sırada', working:'çalışıyor', done:'bitti', failed:'hata', cancelled:'iptal'};
+const $ = id => document.getElementById(id);
+let db = null, assets = null, jobs = [], pending = null, busy = false, loaded = false;
+
+$('promptBox').textContent = PROMPT;
+function copy(text, noteEl){
+  try { navigator.clipboard.writeText(text).then(() => { noteEl.textContent = 'Kopyalandı.'; }, () => { noteEl.textContent = 'Kopyalanamadı; metni elle seç.'; }); }
+  catch (e) { noteEl.textContent = 'Kopyalanamadı; metni elle seç.'; }
+}
+$('copyPrompt').addEventListener('click', () => copy(PROMPT, $('copyNote')));
+
+function setStatus(text, bad){ const s = $('status'); s.textContent = text; s.classList.toggle('bad', !!bad); }
+function ago(ms){ if (!ms) return 'hiç'; const m = Math.round((Date.now() - ms) / 60000); return m < 1 ? 'az önce' : m < 60 ? m + ' dk önce' : Math.round(m / 60) + ' sa önce'; }
+function slug(s){ return String(s || '').replace(/\.[a-z0-9]+$/i, '').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 40); }
+
+// ---------- new job
+const tray = $('tray'), fileIn = $('file');
+async function take(f){
+  if (!f || !/^image\//.test(f.type)) return;
+  let blob = null, url = '';
+  try {
+    const bmp = await createImageBitmap(f);
+    const k = Math.min(1, 720 / Math.max(bmp.width, bmp.height));
+    const c = document.createElement('canvas'); c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+    c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+    blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.85));
+    url = URL.createObjectURL(blob);
+  } catch (e) { blob = null; }
+  pending = {blob, fileName: f.name};
+  const box = $('trayIn'); box.replaceChildren();
+  if (url){ const im = document.createElement('img'); im.src = url; im.alt = 'Bırakılan görsel'; box.append(im); }
+  else { const s = document.createElement('span'); s.className = 'hint'; s.textContent = f.name; box.append(s); }
+  $('fFile').value = f.name;
+  if (!$('fName').value) $('fName').value = slug(f.name);
+  refreshAdd();
+}
+function refreshAdd(){
+  const ok = !!db && !!pending && !!$('fFile').value.trim() && !!slug($('fName').value) && !busy;
+  $('add').disabled = !ok;
+  $('addNote').textContent = !db ? 'Veri bağlantısı yok; iş eklenemez.' : !pending ? 'Önce bir görsel bırak.' : !slug($('fName').value) ? 'Asset adı gerekli.' : busy ? 'Ekleniyor…' : 'Hazır.';
+}
+tray.addEventListener('dragover', e => { e.preventDefault(); tray.classList.add('over'); });
+tray.addEventListener('dragleave', () => tray.classList.remove('over'));
+tray.addEventListener('drop', e => { e.preventDefault(); tray.classList.remove('over'); take(e.dataTransfer.files[0]); });
+fileIn.addEventListener('change', () => take(fileIn.files[0]));
+['fFile', 'fName'].forEach(id => $(id).addEventListener('input', refreshAdd));
+$('add').addEventListener('click', async () => {
+  if ($('add').disabled) return;
+  busy = true; refreshAdd();
+  try {
+    let thumb = '';
+    if (assets && pending.blob){ try { thumb = (await assets.upload(pending.blob)).id; } catch (e) { thumb = ''; } }
+    const kind = document.querySelector('input[name=kind]:checked').value;
+    const faces = Math.max(500, Math.min(5000, parseInt($('fFaces').value, 10) || 5000));
+    await db.collection('jobs').add({
+      name: slug($('fName').value), object: $('fObject').value.trim().slice(0, 120), kind,
+      file: $('fFile').value.trim().slice(0, 200), thumb,
+      settings: {faceLimit: faces, depthCm: Number($('fDepth').value), exportSize: Number($('fSize').value)},
+      status: 'queued', step: '', createdAt: Date.now()
+    });
+    pending = null; $('fFile').value = ''; $('fName').value = '';
+    const box = $('trayIn'); box.replaceChildren();
+    const b = document.createElement('span'); b.className = 'big'; b.textContent = 'Sıraya eklendi. Yeni görsel bırakabilirsin.'; box.append(b);
+    $('addNote').textContent = 'Eklendi. Claude Code oturumuna "paneli işle" yaz.';
+  } catch (e) { $('addNote').textContent = 'Eklenemedi: ' + (e && e.code ? e.code : 'hata'); }
+  busy = false; $('add').disabled = true;
+});
+
+// ---------- job board
+function img(id, cap){
+  const fig = document.createElement('figure'); const b = document.createElement('button'); b.type = 'button';
+  const im = document.createElement('img'); im.src = '/_blob/' + encodeURIComponent(id); im.alt = cap; im.loading = 'lazy';
+  b.append(im); b.addEventListener('click', () => { $('boxImg').src = im.src; $('box').classList.add('on'); });
+  const fc = document.createElement('figcaption'); fc.textContent = cap; fig.append(b, fc); return fig;
+}
+function el(tag, cls, text){ const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+function renderJobs(){
+  const root = $('jobs'); root.replaceChildren();
+  if (!jobs.length){ root.append(el('p', 'note', loaded ? 'Henüz iş yok. Yukarıdan bir görsel bırak.' : 'Yükleniyor…')); return; }
+  for (const j of jobs){
+    const d = j.data, st = LABEL[d.status] ? d.status : 'queued';
+    const box = el('div', 'job');
+    const head = el('div', 'jhead');
+    head.append(el('span', 'jname', String(d.name || '(adsız)')), el('span', 'chip ' + st, LABEL[st]),
+      el('span', 'kv', (d.kind === 'prompt' ? 'prompt' : 'full proses') + ' · ' + String(d.file || '') + ' · ' + ago(d.createdAt)));
+    box.append(head);
+    if (d.step) box.append(el('div', 'kv', 'Adım: ' + String(d.step)));
+    if (d.stats && typeof d.stats === 'object'){
+      const bits = []; if (d.stats.tris != null) bits.push(d.stats.tris + ' tri'); if (d.credits != null) bits.push('yaklaşık ' + d.credits + ' kredi (referans)'); if (d.outDir) bits.push(String(d.outDir));
+      if (bits.length) box.append(el('div', 'kv', bits.join(' · ')));
+    }
+    const th = el('div', 'thumbs');
+    if (d.thumb) th.append(img(String(d.thumb), 'girdi'));
+    const r = d.results && typeof d.results === 'object' ? d.results : {};
+    if (r.sheet) th.append(img(String(r.sheet), 'model'));
+    if (r.preview) th.append(img(String(r.preview), 'render'));
+    if (r.maps) th.append(img(String(r.maps), 'map\'ler'));
+    if (th.children.length) box.append(th);
+    if (d.prompt){
+      const pre = el('pre', '', String(d.prompt)); const row = el('div', 'row'); row.style.marginTop = '0';
+      const cb = el('button', 'small', 'Prompt\'u kopyala'); const cn = el('span', 'note', '');
+      cb.addEventListener('click', () => copy(String(d.prompt), cn)); row.append(cb, cn); box.append(pre, row);
+    }
+    if (d.error) box.append(el('div', 'kv', 'Hata: ' + String(d.error)));
+    if (Array.isArray(d.log) && d.log.length){
+      const det = el('details'); det.append(el('summary', '', 'Kayıt (' + d.log.length + ')')); det.append(el('pre', '', d.log.map(String).join('\n'))); box.append(det);
+    }
+    const row = el('div', 'row'); row.style.marginTop = '0';
+    if (st === 'queued'){ const c = el('button', 'small', 'İptal'); c.addEventListener('click', () => db.doc('jobs/' + j.id).update({status: 'cancelled'}).catch(() => {})); row.append(c); }
+    if (st === 'done' || st === 'failed' || st === 'cancelled'){
+      const again = el('button', 'small', 'Tekrar sıraya al');
+      again.addEventListener('click', () => db.collection('jobs').add({name: d.name, object: d.object || '', kind: d.kind, file: d.file, thumb: d.thumb || '', settings: d.settings || {}, status: 'queued', step: '', createdAt: Date.now()}).catch(() => {}));
+      const del = el('button', 'small', 'Listeden sil');
+      del.addEventListener('click', () => { if (del.dataset.sure){ db.doc('jobs/' + j.id).delete().catch(() => {}); } else { del.dataset.sure = '1'; del.textContent = 'Emin misin? Tekrar bas'; } });
+      row.append(again, del);
+    }
+    if (row.children.length) box.append(row);
+    root.append(box);
+  }
+}
+$('box').addEventListener('click', () => $('box').classList.remove('on'));
+document.addEventListener('keydown', e => { if (e.key === 'Escape') $('box').classList.remove('on'); });
+
+// ---------- data
+let workerInfo = null, timer = null;
+function showWorker(){
+  if (!db) return;
+  const w = workerInfo;
+  setStatus(w ? 'Claude oturumu: ' + (w.state === 'working' ? 'çalışıyor' : 'boşta') + ', son görülme ' + ago(w.lastSeen) + (w.note ? ' · ' + String(w.note) : '')
+              : 'Bağlı. Claude oturumu henüz bu panele yazmadı.');
+}
+async function init(){
+  if (!window.claude || !window.claude.use){ setStatus('Bu görünümde veri bağlantısı yok. Sayfayı claude.ai üzerinde aç.', true); loaded = true; renderJobs(); refreshAdd(); return; }
+  const got = await Promise.all([window.claude.use('db'), window.claude.use('assets')]);
+  db = got[0]; assets = got[1];
+  if (!db){ setStatus('Veri bağlantısı kurulamadı (oturum kapalı olabilir). İşler görünmez, yeni iş eklenemez.', true); loaded = true; renderJobs(); refreshAdd(); return; }
+  setStatus('Bağlandı, işler okunuyor…');
+  timer = setTimeout(() => { if (!loaded) setStatus('Veriye henüz ulaşılamıyor; bağlantı gelince kendiliğinden dolacak.', true); }, 10000);
+  db.collection('jobs').orderBy('createdAt', 'desc').limit(60).onSnapshot(snap => {
+    jobs = snap.docs.map(x => ({id: x.id, data: x.data() || {}}));
+    if (!snap.metadata.fromCache || !loaded){ loaded = true; clearTimeout(timer); }
+    renderJobs(); showWorker();
+  }, e => { loaded = true; clearTimeout(timer); setStatus('İşler okunamadı (' + (e && e.code ? e.code : 'hata') + ').', true); renderJobs(); });
+  db.doc('meta/worker').onSnapshot(s => { workerInfo = s.exists ? s.data() : null; showWorker(); }, () => {});
+  db.doc('meta/config').onSnapshot(s => {
+    const c = s.exists ? s.data() : null; if (!c) return;
+    if (c.inbox) $('cfgInbox').textContent = String(c.inbox);
+    if (c.runs) $('cfgRuns').textContent = String(c.runs);
+    if (c.package) $('cfgPkg').textContent = String(c.package);
+  }, () => {});
+  refreshAdd();
+}
+setInterval(showWorker, 60000);
+init();
+}
+</script>
+</body>
+</html>

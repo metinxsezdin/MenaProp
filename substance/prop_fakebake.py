@@ -1,0 +1,402 @@
+# Prop fake-bake pipeline for Substance 3D Painter (asset chat, DRAFT, 2026-12-04).
+#
+# Turns a Tripo model + its silver-look base colour into game textures, the way nc did the compass by hand
+# (D:\menaworks\Nameless_Gate\compass_automation.zip, compas_02.spp):
+#
+#   1 setup     new project from the Tripo mesh (its own UVs), Tripo base colour as a fill + anchor
+#   2 shape     "FakeHeight" group: fill that references the anchor -> Height, levels, blur, Height To Normal
+#               (the dark cavities of the silver look become height = the "high-poly bake" look)
+#   3 normal    export that normal (height folded in), re-import it, set it as the Normal mesh map
+#   4 bake      bake AO, curvature (from the normal map), world-space normal, position, thickness
+#               with the low-poly as its own high-poly; hide the FakeHeight group (the detail now lives in the normal)
+#   5 export    Unity URP: AlbedoTransparency, MetallicSmoothness (smoothness in alpha), Normal (OpenGL)
+#
+# Left by hand on purpose (nc): paint and decal fixes, the final material look. The "Gold Damaged" smart
+# material in compas_02.spp was only a test and is not part of this.
+# Not here yet: MCP glue. Each stage is a plain function, so an MCP tool (or the Python console) can call them.
+#
+# Run inside Painter (Python console or as a plugin):
+#   import importlib, prop_fakebake as pf; importlib.reload(pf)
+#   job = pf.PropJob(mesh="D:/.../compass_low.fbx", basecolor="D:/.../compass_basecolor.png", out_dir="D:/.../out", name="compass")
+#   pf.run_all(job)                 # or stage by stage: pf.setup(job); pf.shape(job); pf.normal_pass(job); ...
+#
+# Painter version: written against 12.2.0 (API sources in
+# C:/Program Files/Adobe/Adobe Substance 3D Painter/resources/python/modules/substance_painter).
+# nc: the version may change soon. Everything version-sensitive sits in VERSION-SENSITIVE below; the script logs
+# the Painter version and the real baker property names on every run, so a new version shows what moved.
+# Lines marked VERIFY are unchecked against a live Painter.
+
+import dataclasses
+import os
+
+import substance_painter.baking as baking
+import substance_painter.event as event
+import substance_painter.export as export
+import substance_painter.layerstack as ls
+import substance_painter.logging as log
+import substance_painter.project as project
+import substance_painter.resource as resource
+import substance_painter.textureset as ts
+from substance_painter.levels import LevelsParamsMono
+
+# ---------------------------------------------------------------- VERSION-SENSITIVE
+TESTED_VERSION = (12, 2, 0)
+# Shelf queries for the starter filters nc used (names seen inside compas_02.spp).
+QUERY_BLUR = 'Blur'                       # filter UI name
+QUERY_HEIGHT_TO_NORMAL = 'Height To Normal'  # filter UI name
+# Baker common-parameter names we try, in order (they changed between versions before).
+LOW_AS_HIGH_KEYS = ('LowAsHigh', 'UseLowAsHigh', 'UseLowPolyAsHighPoly')  # VERIFY on 12.2: see the logged keys
+OUTPUT_SIZE_KEY = 'OutputSize'
+# Export virtual maps.
+NORMAL_VIRTUAL = 'Normal_OpenGL'      # normal with height folded in, OpenGL (Unity)
+GLOSS_VIRTUAL = 'Glossiness'          # 1 - roughness, for the MetallicSmoothness alpha  # VERIFY
+# ----------------------------------------------------------------------------------
+
+
+@dataclasses.dataclass
+class PropJob:
+    mesh: str                       # low-poly from Tripo (fbx/obj/glb), with Tripo's UVs
+    basecolor: str                  # Tripo silver-look base colour (PNG/JPG)
+    out_dir: str
+    name: str                       # asset name, ASCII, e.g. "compass"
+    size_log2: int = 10             # 1024 by default (mobile); 11 = 2048 for hero props
+    work_size_log2: int = 12        # working/bake resolution inside Painter
+    # shape stage (values to tune against nc's compass; first guesses)
+    height_in_min: float = 0.0      # levels on the luminance-derived height (neutral, as in the tuning variants)
+    height_in_max: float = 1.0
+    height_gamma: float = 1.0
+    blur_intensity: float = 0.6
+    height_depth: float = 4.0       # Height To Normal 'Height_Depth__cm_' (16 = first run, too strong; nc to pick 2-4)
+    # surface (uniform until nc defines the material rules)
+    metallic: float = 1.0
+    roughness: float = 0.35
+    # filled in while running
+    normal_png: str = ''
+    files: dict = dataclasses.field(default_factory=dict)
+    variants: list = None           # for normal_variants(): list of dicts, see DEFAULT_VARIANTS
+
+
+ANCHOR_NAME = 'basecolor_anchor'
+GROUP_NAME = 'FakeHeight'
+
+
+def _say(msg):
+    log.info('[prop_fakebake] ' + msg)
+
+
+def _version_check():
+    try:
+        import substance_painter.application as app
+        v = app.version_info()
+    except Exception:  # noqa: BLE001  version_info is missing in some builds
+        v = None
+    _say('Painter version %s (tested %s)' % (v, TESTED_VERSION))
+    if v and tuple(v[:2]) != TESTED_VERSION[:2]:
+        _say('WARNING: untested Painter version, check the VERIFY lines and the logged baker keys')
+
+
+def _find(name, kind='filter'):
+    """Shelf resource by its exact UI name (version-proof: tries a few query forms, then filters by gui_name).
+    kind: 'filter', 'smartmask', 'smartmaterial' (the u: token of the shelf query)."""
+    for q in ('u:%s %s' % (kind, name), name, 'u:' + kind):
+        try:
+            hits = resource.search(q)
+        except Exception:  # noqa: BLE001
+            hits = []
+        exact = [h for h in hits if h.gui_name().lower() == name.lower()]
+        if kind != 'filter':
+            want = {'smartmask': resource.Usage.SMART_MASK, 'smartmaterial': resource.Usage.SMART_MATERIAL}[kind]
+            exact = [h for h in exact if want in h.usages()]
+        if exact:
+            _say('%s %r found via %r: %s' % (kind, name, q, exact[0].identifier().url()))
+            return exact[0].identifier()
+    raise RuntimeError('shelf %s not found: %s' % (kind, name))
+
+
+def _stack():
+    sets = ts.all_texture_sets()
+    if len(sets) != 1:
+        _say('WARNING: %d texture sets; the draft only handles the first' % len(sets))
+    return sets[0], sets[0].get_stack()
+
+
+# ---------------------------------------------------------------- 1 setup
+def setup(job: PropJob):
+    _version_check()
+    os.makedirs(job.out_dir, exist_ok=True)
+    if project.is_open():
+        raise RuntimeError('close the open project first (never touch an open project nc is working in)')
+    settings = project.Settings(
+        normal_map_format=project.NormalMapFormat.OpenGL,
+        default_texture_resolution=2 ** job.work_size_log2,
+        import_cameras=False)
+    project.create(mesh_file_path=job.mesh, settings=settings)
+
+
+def setup_layers(job: PropJob):
+    """Second half of setup: call after event.ProjectEditionEntered (texture sets exist only then)."""
+    tset, stack = _stack()
+
+    tex = resource.import_project_resource(job.basecolor, resource.Usage.TEXTURE).identifier()
+    fill = ls.insert_fill(ls.InsertPosition.from_textureset_stack(stack))
+    fill.set_name('Tripo_BaseColor')
+    fill.active_channels = {ts.ChannelType.BaseColor}
+    fill.set_source(ts.ChannelType.BaseColor, tex)
+    ls.insert_anchor_point_effect(ls.InsertPosition.inside_node(fill, ls.NodeStack.Content), ANCHOR_NAME)
+    _say('setup done: %s' % tset.name())
+
+
+def _anchor(stack):
+    for node in ls.get_root_layer_nodes(stack):
+        for eff in getattr(node, 'content_effects', lambda: [])():
+            if isinstance(eff, ls.AnchorPointEffectNode) and eff.get_name() == ANCHOR_NAME:
+                return eff
+    raise RuntimeError('anchor not found, run setup first')
+
+
+# ---------------------------------------------------------------- 2 shape
+def shape(job: PropJob):
+    _, stack = _stack()
+    anchor = _anchor(stack)
+    group = ls.insert_group(ls.InsertPosition.from_textureset_stack(stack))
+    group.set_name(GROUP_NAME)
+
+    h = ls.insert_fill(ls.InsertPosition.inside_node(group, ls.NodeStack.Substack))
+    h.set_name('Height_from_BaseColor')
+    h.active_channels = {ts.ChannelType.Height}
+    src = h.set_source(ts.ChannelType.Height, anchor)       # SourceReference to the base colour
+    src.referenced_channel = ts.ChannelType.BaseColor
+
+    lv = ls.insert_levels_effect(ls.InsertPosition.inside_node(h, ls.NodeStack.Content))
+    lv.affected_channel = ts.ChannelType.Height
+    lv.set_parameters(LevelsParamsMono(input_min=job.height_in_min, input_max=job.height_in_max,
+                                       gamma=job.height_gamma))
+
+    blur = ls.insert_filter_effect(ls.InsertPosition.above_node(lv), _find(QUERY_BLUR))
+    blur.get_source().set_parameters({'intensity': job.blur_intensity})   # param name seen in the .spp
+
+    # Mask: white, so nc (or later an auto rule) can paint areas out, like the hand-edited mask on the compass.
+    h.add_mask(ls.MaskBackground.White)
+
+    hn = ls.insert_filter_effect(ls.InsertPosition.inside_node(h, ls.NodeStack.Content), _find(QUERY_HEIGHT_TO_NORMAL))
+    hn.active_channels = {ts.ChannelType.Normal}   # VERIFY: the compass had it as the top effect of the group
+    # Strength knob = Height_Depth__cm_ (filter default 16 over a 300 cm surface was far too strong, nc 2026-12-05).
+    # 'intensity' is ignored while switch_world_unit = 1.
+    hn.get_source().set_parameters({'Height_Depth__cm_': job.height_depth})
+    _say('shape done; tune levels/blur, paint the mask if needed, then normal_pass()')
+
+
+# ---------------------------------------------------------------- 3 normal
+def _export(job, maps, size_log2, suffix):
+    tset, stack = _stack()
+    cfg = {
+        'exportPath': job.out_dir,
+        'exportShaderParams': False,
+        'defaultExportPreset': 'prop_preset_' + suffix,
+        'exportPresets': [{'name': 'prop_preset_' + suffix, 'maps': maps}],
+        'exportList': [{'rootPath': tset.name()}],
+        'exportParameters': [{'parameters': {'fileFormat': 'png', 'bitDepth': '8', 'dithering': True,
+                                             'sizeLog2': size_log2, 'paddingAlgorithm': 'infinite',
+                                             'dilationDistance': 16}}],
+    }
+    res = export.export_project_textures(cfg)
+    files = [f for lst in res.textures.values() for f in lst]
+    _say('exported %s: %s' % (suffix, files))
+    return files
+
+
+def _map(file_name, channels):
+    return {'fileName': file_name, 'channels': channels}
+
+
+def _ch(dest, src_type, src_name, src_ch='R'):
+    return {'destChannel': dest, 'srcChannel': src_ch, 'srcMapType': src_type, 'srcMapName': src_name}
+
+
+def normal_pass(job: PropJob):
+    files = _export(job, [_map(job.name + '_FakeNormal', [
+        _ch('R', 'virtualMap', NORMAL_VIRTUAL, 'R'),
+        _ch('G', 'virtualMap', NORMAL_VIRTUAL, 'G'),
+        _ch('B', 'virtualMap', NORMAL_VIRTUAL, 'B')])], job.work_size_log2, 'fakenormal')
+    job.normal_png = files[0]
+    tset, _ = _stack()
+    nid = resource.import_project_resource(job.normal_png, resource.Usage.TEXTURE).identifier()
+    tset.set_mesh_map_resource(ts.MeshMapUsage.Normal, nid)
+    _say('fake normal set as the Normal mesh map')
+
+
+# ---------------------------------------------------------------- 3b normal strength variants (tuning)
+# nc 2026-12-05: first normal was exaggerated. One run exports several strengths so nc can pick.
+# keys: name, h2n (Height To Normal filter on/off), h2n_params (dict of its real parameters), opacity (Height channel opacity of the fill, 0-1),
+#       blur (Blur filter intensity), in_min / in_max (levels on the height)
+DEFAULT_VARIANTS = [
+    {'name': 'a_first_run', 'h2n': True, 'opacity': 1.0, 'blur': 0.6, 'in_min': 0.05, 'in_max': 0.85},
+    {'name': 'b_no_h2n', 'h2n': False, 'opacity': 1.0, 'blur': 0.6, 'in_min': 0.0, 'in_max': 1.0},
+    {'name': 'c_half', 'h2n': False, 'opacity': 0.5, 'blur': 0.6, 'in_min': 0.0, 'in_max': 1.0},
+    {'name': 'd_quarter', 'h2n': False, 'opacity': 0.25, 'blur': 0.6, 'in_min': 0.0, 'in_max': 1.0},
+    {'name': 'e_quarter_soft', 'h2n': False, 'opacity': 0.25, 'blur': 1.5, 'in_min': 0.0, 'in_max': 1.0},
+]
+
+
+def _shape_nodes(stack):
+    for node in ls.get_root_layer_nodes(stack):
+        if node.get_name() == GROUP_NAME:
+            fill = node.sub_layers()[0]
+            lv = blur = hn = None
+            for eff in fill.content_effects():
+                if isinstance(eff, ls.LevelsEffectNode):
+                    lv = eff
+                elif isinstance(eff, ls.FilterEffectNode):
+                    url = eff.get_source().resource_id.url()
+                    if 'height_to_normal' in url:
+                        hn = eff
+                    elif 'blur' in url:
+                        blur = eff
+            return fill, lv, blur, hn
+    raise RuntimeError('FakeHeight group not found, run shape first')
+
+
+def normal_variants(job: PropJob):
+    _, stack = _stack()
+    fill, lv, blur, hn = _shape_nodes(stack)
+    _say('variant nodes: levels=%s blur=%s h2n=%s' % (bool(lv), bool(blur), bool(hn)))
+    job.files['variants'] = []
+    try:   # log the real parameter names/values (the 'intensity' key had no effect on Height To Normal, 2026-12-05)
+        _say('h2n params: %s' % hn.get_source().get_parameters())
+        _say('blur params: %s' % blur.get_source().get_parameters())
+    except Exception as e:  # noqa: BLE001
+        _say('could not read filter params: %s' % e)
+    for v in (job.variants or DEFAULT_VARIANTS):
+        hn.set_visible(bool(v.get('h2n', False)))
+        if 'h2n_params' in v:      # exact filter parameter names, see the logged 'h2n params'
+            hn.get_source().set_parameters(dict(v['h2n_params']))
+        fill.set_opacity(float(v.get('opacity', 1.0)), ts.ChannelType.Height)
+        blur.get_source().set_parameters({'intensity': float(v.get('blur', job.blur_intensity))})
+        lv.set_parameters(LevelsParamsMono(input_min=float(v.get('in_min', 0.0)), input_max=float(v.get('in_max', 1.0)),
+                                           gamma=job.height_gamma))
+        files = _export(job, [_map('%s_FakeNormal_%s' % (job.name, v['name']), [
+            _ch('R', 'virtualMap', NORMAL_VIRTUAL, 'R'),
+            _ch('G', 'virtualMap', NORMAL_VIRTUAL, 'G'),
+            _ch('B', 'virtualMap', NORMAL_VIRTUAL, 'B')])], job.work_size_log2, 'var_' + v['name'])
+        job.files['variants'] += files
+        _say('variant %s -> %s' % (v, files))
+
+
+# ---------------------------------------------------------------- 4 bake
+def bake(job: PropJob, on_done=None):
+    tset, stack = _stack()
+    for node in ls.get_root_layer_nodes(stack):
+        if node.get_name() == GROUP_NAME:
+            node.set_visible(False)      # the detail is in the normal mesh map now; avoid doubling it
+
+    p = baking.BakingParameters.from_texture_set(tset)
+    common = p.common()
+    _say('baker common keys: %s' % sorted(common.keys()))   # logged so a new Painter version shows renamed keys
+    values = {common[OUTPUT_SIZE_KEY]: (job.work_size_log2, job.work_size_log2)}
+    key = next((k for k in LOW_AS_HIGH_KEYS if k in common), None)
+    if key:
+        values[common[key]] = True
+    else:
+        _say('WARNING: no low-as-high key found; set "Use Low Poly Mesh as High Poly" by hand')
+    baking.BakingParameters.set(values)
+
+    # nc's compass settings: everything except Normal (stays the imported one), Height, Bent normals, Opacity
+    usages = [ts.MeshMapUsage.WorldSpaceNormal, ts.MeshMapUsage.ID, ts.MeshMapUsage.AO,
+              ts.MeshMapUsage.Curvature, ts.MeshMapUsage.Position, ts.MeshMapUsage.Thickness]
+    p.set_textureset_enabled(True)
+    p.set_enabled_bakers(usages)
+    p.set_curvature_method(baking.CurvatureMethod.FromNormalMap)            # VERIFY enum member name
+
+    def _ended(evt):
+        event.DISPATCHER.disconnect(event.BakingProcessEnded, _ended)
+        _say('bake ended: %s' % getattr(evt, 'status', evt))
+        if on_done:
+            on_done()
+
+    event.DISPATCHER.connect(event.BakingProcessEnded, _ended)
+    baking.bake_async(tset)
+
+
+# ---------------------------------------------------------------- surface (placeholder until nc's material rules)
+def surface(job: PropJob):
+    _, stack = _stack()
+    f = ls.insert_fill(ls.InsertPosition.from_textureset_stack(stack))
+    f.set_name('Surface_MetalRough')
+    f.active_channels = {ts.ChannelType.Metallic, ts.ChannelType.Roughness}
+    from substance_painter.colormanagement import Color
+    f.set_source(ts.ChannelType.Metallic, Color(job.metallic, job.metallic, job.metallic))
+    f.set_source(ts.ChannelType.Roughness, Color(job.roughness, job.roughness, job.roughness))
+    # TODO (nc): part-based rules (dial = nacre, glass, letters = brass ...) via ID map or Tripo part list.
+
+
+# ---------------------------------------------------------------- material: oxidized silver (smart masks)
+# nc 2026-12-05: "oxidized silver with smart masks". Layers, bottom to top (all above the Tripo base colour):
+#   Silver_Base     bright silver, metallic 1
+#   Oxide_Cavities  dark tarnish in the recesses      smart mask "Dirt Cavities"  (reads baked AO / curvature)
+#   Tarnish_Surface thin uneven darkening             smart mask "Oxydation", low opacity
+#   Polished_Edges  brighter, smoother raised parts   smart mask "Edges Strong"   (reads baked curvature)
+# Tarnish is a dark warm grey, never pure black (project rule: shading is never black).
+OXIDIZED_SILVER = [
+    # name, base colour, metallic, roughness, smart mask (None = no mask), layer opacity
+    ('Silver_Base', (0.83, 0.83, 0.80), 1.0, 0.30, None, 1.0),
+    ('Oxide_Cavities', (0.085, 0.075, 0.07), 0.80, 0.62, 'Dirt Cavities', 1.0),
+    ('Tarnish_Surface', (0.20, 0.18, 0.16), 0.90, 0.50, 'Oxydation', 0.35),
+    ('Polished_Edges', (0.93, 0.93, 0.91), 1.0, 0.16, 'Edges Strong', 0.8),
+]
+
+
+def material_oxidized_silver(job: PropJob):
+    from substance_painter.colormanagement import Color
+    _, stack = _stack()
+    chans = [ts.ChannelType.BaseColor, ts.ChannelType.Metallic, ts.ChannelType.Roughness]
+    for name, col, metal, rough, mask, opacity in OXIDIZED_SILVER:
+        f = ls.insert_fill(ls.InsertPosition.from_textureset_stack(stack))     # inserted on top
+        f.set_name(name)
+        f.active_channels = set(chans)
+        f.set_source(ts.ChannelType.BaseColor, Color(*col))
+        f.set_source(ts.ChannelType.Metallic, Color(metal, metal, metal))
+        f.set_source(ts.ChannelType.Roughness, Color(rough, rough, rough))
+        if mask:
+            f.add_mask(ls.MaskBackground.Black)
+            ls.insert_smart_mask(ls.InsertPosition.inside_node(f, ls.NodeStack.Mask), _find(mask, 'smartmask'))
+        if opacity < 1.0:
+            for c in chans:
+                f.set_opacity(opacity, c)
+        _say('material layer %s (mask %s)' % (name, mask))
+
+
+# ---------------------------------------------------------------- 5 export for Unity URP
+def export_unity(job: PropJob):
+    maps = [
+        _map(job.name + '_AlbedoTransparency', [
+            _ch('R', 'documentMap', 'basecolor', 'R'), _ch('G', 'documentMap', 'basecolor', 'G'),
+            _ch('B', 'documentMap', 'basecolor', 'B'), _ch('A', 'documentMap', 'opacity', 'L')]),
+        _map(job.name + '_MetallicSmoothness', [
+            _ch('R', 'documentMap', 'metallic', 'L'), _ch('G', 'documentMap', 'metallic', 'L'),
+            _ch('B', 'documentMap', 'metallic', 'L'), _ch('A', 'virtualMap', GLOSS_VIRTUAL, 'L')]),
+        _map(job.name + '_Normal', [
+            _ch('R', 'virtualMap', NORMAL_VIRTUAL, 'R'), _ch('G', 'virtualMap', NORMAL_VIRTUAL, 'G'),
+            _ch('B', 'virtualMap', NORMAL_VIRTUAL, 'B')]),
+    ]
+    job.files['unity'] = _export(job, maps, job.size_log2, 'unity')
+    project.save_as(os.path.join(job.out_dir, job.name + '.spp'))
+    return job.files['unity']
+
+
+# ---------------------------------------------------------------- all at once
+def run_all(job: PropJob):
+    """Whole chain without stops (Python console). The unattended runner is prop_job_hook.py."""
+    def _after_bake():
+        surface(job)
+        export_unity(job)
+        _say('DONE %s -> %s' % (job.name, job.out_dir))
+
+    def _go(_e):
+        event.DISPATCHER.disconnect(event.ProjectEditionEntered, _go)
+        setup_layers(job)
+        shape(job)
+        normal_pass(job)
+        bake(job, on_done=_after_bake)
+
+    event.DISPATCHER.connect(event.ProjectEditionEntered, _go)
+    setup(job)

@@ -1,0 +1,29 @@
+#!/bin/sh
+# Download a Tripo textured model and prepare it for Substance (asset chat, 2026-12-05).
+# sh prepare_model.sh "<signed model_url>" <out_dir> <name>
+# Writes <name>.glb, <name>_basecolor.jpg|png, <name>.fbx and shots/<name>_sheet.jpg. Never log the URL.
+set -e
+url="$1"; out="$2"; name="$3"
+here="$(cd "$(dirname "$0")" && pwd -W 2>/dev/null || pwd)"
+blender() { sh "$here/blender.sh" "$@"; }     # the Blender installed on this machine
+mkdir -p "$out/shots"
+curl -s -o "$out/$name.glb" -w "download %{http_code} %{size_download} bytes\n" "$url"
+python -I - "$out/$name.glb" "$out" "$name" <<'PY'
+import json, struct, sys, os
+p, out, name = sys.argv[1:4]
+f = open(p, 'rb'); f.read(12)
+l, _ = struct.unpack('<II', f.read(8)); j = json.loads(f.read(l)); l2, _ = struct.unpack('<II', f.read(8)); b = f.read(l2)
+m = j['materials'][0]['pbrMetallicRoughness']
+idx = j['textures'][m['baseColorTexture']['index']]['source']
+im = j['images'][idx]; bv = j['bufferViews'][im['bufferView']]
+data = b[bv.get('byteOffset', 0):bv.get('byteOffset', 0) + bv['byteLength']]
+fn = os.path.join(out, name + '_basecolor' + ('.jpg' if im.get('mimeType') == 'image/jpeg' else '.png'))
+open(fn, 'wb').write(data); print('basecolor', fn, len(data))
+PY
+blender --background --factory-startup --python "$here/glb_to_fbx.py" -- "$out/$name.glb" "$out/$name.fbx" 2>&1 | grep -E "^FBX |rror" || true
+blender --background --factory-startup --python "$here/shots_lowpoly.py" -- "$out/$name.glb" "$out/shots/$name" 2>&1 | grep -E "STATS|rror" || true
+cd "$out/shots"
+magick "${name}_front.png" "${name}_side.png" "${name}_top.png" +append r1.png
+magick "${name}_front_wire.png" "${name}_side_wire.png" "${name}_top_wire.png" +append r2.png
+magick r1.png r2.png -append -resize 1800x -quality 88 "${name}_sheet.jpg"; rm r1.png r2.png
+echo "prepared $out/$name.fbx"
