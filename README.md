@@ -44,6 +44,7 @@ and stores them in `%LOCALAPPDATA%\PropPipeline\config.json`; run `install.ps1` 
 | `prompts/flatten_sheet_prompt.md` | Higgsfield prompt for the flat parts sheet |
 | `tripo/` | download + prepare a Tripo model, Blender helpers |
 | `substance/` | unattended Painter runner (hidden desktop, always closed afterwards, read-back checks) and the fake-bake stages |
+| `CLAUDE.md` | read by Claude Code when it starts in this folder; points it to the runbook |
 | `CLAUDE_RUNBOOK.md` | what the Claude worker does for each panel job |
 
 Built-in rules: 5000 faces is the total for a prop; relief comes from the normal map; Unity textures 1024 by default.
