@@ -39,6 +39,10 @@ LABELS = {  # tool name -> what the app shows
     'tripo_get_model_asset': 'Tripo: reading the model links',
     'tripo_get_model_task_by_idempotency_key': 'Tripo: looking for the earlier task',
     'Bash': 'Tripo: sending the file / waiting',
+    'tripo_generate_multiview_images': 'Tripo: making the four views',
+    'tripo_get_image_task': 'Tripo: waiting for the views',
+    'tripo_get_image_asset': 'Tripo: reading the views',
+    'tripo_multiview_to_model': 'Tripo: model from the four views started',
 }
 
 
@@ -90,6 +94,56 @@ If anything failed: ok=false, error = one short English sentence saying which st
 hd_model_id if you already have it."""
 
 
+MULTIVIEW_TOOLS = ['mcp__tripo__tripo_generate_multiview_images', 'mcp__tripo__tripo_get_image_task',
+                   'mcp__tripo__tripo_get_image_task_by_idempotency_key', 'mcp__tripo__tripo_get_image_asset',
+                   'mcp__tripo__tripo_multiview_to_model']
+
+
+def multiview_prompt(image, size_bytes, content_type, key_prefix, high_faces, views_dir, attempt=1, texture_quality='standard'):
+    """Four views first, then the model from the four views (2026-12-05). A single front image leaves the depth to the
+    generator's guess (flat pans on the scales test); Tripo's own front / left / back / right views give it the volume.
+    Two paid steps: the views (an image job) and the model."""
+    img, out = image.replace('\\', '/'), views_dir.replace('\\', '/')
+    n = '%02d' % attempt
+    q = texture_quality if texture_quality in ('standard', 'detailed') else 'standard'
+    have = {v: os.path.getsize(os.path.join(views_dir, v + '.jpeg')) for v in ('front', 'left', 'back', 'right')
+            if os.path.isfile(os.path.join(views_dir, v + '.jpeg'))}
+    if len(have) == 4:            # the four views exist already (made earlier): only upload them, no new image job
+        return f"""{RULES}
+The only paid step here is tripo_multiview_to_model: never repeat it with a new key.
+
+The four views of the object already exist as files; do not generate them again.
+1. For each of these files: {', '.join('"%s/%s.jpeg" (%d bytes)' % (out, v, s) for v, s in have.items())}
+   call tripo_create_image_upload_grant(content_type="image/jpeg", size_bytes=<its size>) and upload it with ONE Bash
+   call: curl -s --fail -X PUT <each required header as -H "Name: value"> --data-binary @"<the file>" "<upload_url>"
+   Keep each view's object_key.
+2. tripo_multiview_to_model(family="hd", model_version="v3.5-20261108", texture=true, texture_quality="{q}", delight=true,
+   geometry_quality="standard", face_limit={high_faces}, front=<front object_key>, left=<left object_key>,
+   back=<back object_key>, right=<right object_key>, idempotency_key="{key_prefix}-mvhd-{n}"). Wait for it.
+3. tripo_get_model_asset(model_id=<the model id from step 2>): take model_url.
+Final structured output: ok=true, hd_model_id=<that model id>, high_url=<its model_url>.
+If anything failed: ok=false, error = one short English sentence saying which step failed and why, plus the
+hd_model_id if you already have it."""
+    return f"""{RULES}
+The paid steps here are tripo_generate_multiview_images and tripo_multiview_to_model: never repeat either with a new key.
+
+{upload_step(img, size_bytes, content_type)}
+2. tripo_generate_multiview_images(image_key=<object_key>, idempotency_key="{key_prefix}-views-{n}"). Wait for it with
+   tripo_get_image_task (Bash `sleep 10` between checks) until status is success: task.image_ids has four ids.
+3. For each of the four image ids: tripo_get_image_asset(image_id). Its result_key is the view (front, left, back or
+   right), byte_size its size. Download it with ONE Bash call: curl -s --fail -o "{out}/<result_key>.jpeg" "<download_url>"
+   Then upload that same file again so it can be used for modelling: tripo_create_image_upload_grant(
+   content_type="image/jpeg", size_bytes=<byte_size>) and ONE Bash call: curl -s --fail -X PUT <each required header as
+   -H "Name: value"> --data-binary @"{out}/<result_key>.jpeg" "<upload_url>". Keep each view's new object_key.
+4. tripo_multiview_to_model(family="hd", model_version="v3.5-20261108", texture=true, texture_quality="{q}", delight=true,
+   geometry_quality="standard", face_limit={high_faces}, front=<front object_key>, left=<left object_key>,
+   back=<back object_key>, right=<right object_key>, idempotency_key="{key_prefix}-mvhd-{n}"). Wait for it.
+5. tripo_get_model_asset(model_id=<the model id from step 4>): take model_url.
+Final structured output: ok=true, hd_model_id=<that model id>, high_url=<its model_url>.
+If anything failed: ok=false, error = one short English sentence saying which step failed and why, plus the
+hd_model_id if you already have it."""
+
+
 ASSETS_ONLY = ['mcp__tripo__tripo_get_model_asset']
 
 
@@ -119,7 +173,7 @@ def find_claude():
 
 
 def run(image, key_prefix, high_faces, work_dir, on_step, on_proc=None, model='sonnet', timeout_s=40 * 60,
-        existing=None, paid=None):
+        existing=None, paid=None, multiview=False, views_dir=None):
     """Runs the Tripo step. Returns the structured result dict (ok, hd_model_id, high_url) or raises RuntimeError.
     existing = the job's stored ids. With 'hd_model_id' (a textured HD) no task is started at all, only the short-lived
     download link is read again (free). With only an old untextured 'high_model_id', that model is textured (one paid
@@ -141,10 +195,14 @@ def run(image, key_prefix, high_faces, work_dir, on_step, on_proc=None, model='s
             text = prompt(os.path.abspath(image), size, ctype, key_prefix, high_faces, existing['hd_model_id'],
                           'retexture', paid.get('attempt', 1), paid.get('texture_quality', 'standard'),
                           paid.get('texture_prompt'))
+        elif paid.get('multiview') and views_dir:
+            os.makedirs(views_dir, exist_ok=True)
+            text = multiview_prompt(os.path.abspath(image), size, ctype, key_prefix, int(paid.get('high_faces') or paid.get('highFaces') or high_faces),
+                                    os.path.abspath(views_dir), paid.get('attempt', 2), paid.get('texture_quality', 'standard'))
         else:
-            text = prompt(os.path.abspath(image), size, ctype, key_prefix, int(paid.get('high_faces') or high_faces),
+            text = prompt(os.path.abspath(image), size, ctype, key_prefix, int(paid.get('high_faces') or paid.get('highFaces') or high_faces),
                           None, 'regenerate', paid.get('attempt', 2), paid.get('texture_quality', 'standard'))
-        allowed = ALLOWED
+        allowed = ALLOWED + MULTIVIEW_TOOLS
     elif existing.get('hd_model_id'):
         text, allowed = assets_prompt(existing['hd_model_id']), ASSETS_ONLY
     else:
@@ -156,8 +214,13 @@ def run(image, key_prefix, high_faces, work_dir, on_step, on_proc=None, model='s
         if size > 20 * 1024 * 1024:
             raise RuntimeError('the image is over the 20 MB limit')
         old = existing.get('high_model_id')
-        text, allowed = prompt(os.path.abspath(image), size, ctype, key_prefix, high_faces,
-                               untextured_hd=old, mode='texture' if old else 'new'), ALLOWED
+        if multiview and views_dir and not old:
+            os.makedirs(views_dir, exist_ok=True)
+            text, allowed = multiview_prompt(os.path.abspath(image), size, ctype, key_prefix, high_faces,
+                                             os.path.abspath(views_dir)), ALLOWED + MULTIVIEW_TOOLS
+        else:
+            text, allowed = prompt(os.path.abspath(image), size, ctype, key_prefix, high_faces,
+                                   untextured_hd=old, mode='texture' if old else 'new'), ALLOWED
     cmd = [exe, '-p', text,
            '--output-format', 'stream-json', '--verbose', '--permission-mode', 'dontAsk',
            '--allowedTools', *allowed, '--no-session-persistence', '--json-schema', json.dumps(SCHEMA)]

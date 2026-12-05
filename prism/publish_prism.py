@@ -23,10 +23,16 @@ PRISM_ROOTS = [os.environ.get('PRISM_ROOT') or '', r'C:\Program Files\Prism2', r
 
 
 def prism_root():
-    for r in PRISM_ROOTS:
+    roots = [os.environ.get('PRISM_ROOT') or '']
+    base = os.path.join(os.environ.get('ProgramFiles', r'C:\Program Files'), 'Prism Pipeline')
+    try:        # the Prism 2.1.4+ installer: Program Files\Prism Pipeline\v<x.y.z>, newest first
+        roots += sorted((os.path.join(base, d) for d in os.listdir(base) if d.lower().startswith('v')), reverse=True)
+    except OSError:
+        pass
+    for r in roots + [r'C:\Program Files\Prism2', r'C:\Prism2']:
         if r and os.path.isfile(os.path.join(r, 'Scripts', 'PrismCore.py')):
             return r
-    raise SystemExit('ERROR Prism not found (C:\\Program Files\\Prism2).')
+    raise SystemExit('ERROR Prism was not found.')
 
 
 def recent_projects():

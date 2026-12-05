@@ -154,6 +154,9 @@ def new_job(d):
     size_log2 = int(d.get('sizeLog2', 10))
     if size_log2 not in (10, 11):
         raise ValueError('The texture size must be 1024 or 2048.')
+    prism_asset = str(d.get('prism_asset') or '').strip().strip('/\\').replace('\\', '/')
+    if prism_asset and not re.fullmatch(PRISM_ASSET_RE, prism_asset):
+        raise ValueError('The Prism asset path can have letters, digits, _ and / (e.g. Props/compass1).')
     provider = d.get('provider', 'tripo')
     if provider not in ('tripo', 'hunyuan'):
         raise ValueError('unknown model generator')
@@ -167,8 +170,10 @@ def new_job(d):
     os.makedirs(os.path.join(out, 'input'), exist_ok=True)
     jid = uuid.uuid4().hex[:10]
     j = {'id': jid, 'name': name, 'mode': mode, 'status': 'queued', 'step': 'Queued', 'created': now_ms(),
-         'settings': {'faceLimit': face_limit, 'highFaces': high_faces, 'sizeLog2': size_log2},
-         'out_dir': out, 'log': [], 'tripo': {}, 'provider': provider if mode == 'tripo' else None}
+         'settings': {'faceLimit': face_limit, 'highFaces': high_faces, 'sizeLog2': size_log2,
+                      'multiview': bool(d.get('multiview')) and mode == 'tripo' and provider == 'tripo'},
+         'out_dir': out, 'log': [], 'tripo': {}, 'provider': provider if mode == 'tripo' else None,
+         'prism_asset': prism_asset or None}
     if mode == 'tripo':
         if d.get('higgsfield_id'):
             src = HF['urls'].get(str(d['higgsfield_id']))
@@ -220,6 +225,8 @@ def run_tripo(j, paid=None):
         log(j, 'A textured HD model already exists: only reading its download link (no credits)')
     elif have.get('high_model_id'):
         log(j, 'The old job has an HD model: adding a texture to it (one paid job)')
+    elif s.get('multiview'):
+        log(j, 'Tripo started: four views, then a textured HD v3.5 model from them (two paid jobs)')
     else:
         log(j, 'Tripo started: textured HD v3.5 model (one paid job)')
     last = {'label': None}
@@ -232,7 +239,8 @@ def run_tripo(j, paid=None):
 
     res = tripo_agent.run(os.path.join(j['out_dir'], j['image']), 'mp-%s-%s' % (j['name'], j['id']),
                           s['highFaces'], os.path.join(APP_DIR, 'agent'), step,
-                          on_proc=lambda p: PROCS.__setitem__(j['id'], p), existing=have, paid=paid)
+                          on_proc=lambda p: PROCS.__setitem__(j['id'], p), existing=have, paid=paid,
+                          multiview=bool(s.get('multiview')), views_dir=os.path.join(j['out_dir'], 'multiview'))
     ids = dict(have)
     if res.get('hd_model_id'):
         if paid and ids.get('hd_model_id') and ids['hd_model_id'] != res['hd_model_id']:
@@ -343,7 +351,9 @@ def settings_set(**kw):
 
 
 def prism_python():
-    roots = [os.environ.get('PRISM_ROOT') or '', r'C:\Program Files\Prism2', r'C:\Prism2']
+    # newest "Program Files\Prism Pipeline\v*" (the Prism 2.1.4+ installer), then the old Prism2 folder
+    new = sorted(glob.glob(os.path.join(os.environ.get('ProgramFiles', r'C:\Program Files'), 'Prism Pipeline', 'v*')), reverse=True)
+    roots = [os.environ.get('PRISM_ROOT') or ''] + new + [r'C:\Program Files\Prism2', r'C:\Prism2']
     for r in roots:
         found = sorted(glob.glob(os.path.join(r, 'Python3*', 'python.exe'))) if r else []
         if found and os.path.isfile(os.path.join(r, 'Scripts', 'PrismCore.py')):
@@ -354,7 +364,7 @@ def prism_python():
 def prism_cmd(*args):
     py = prism_python()
     if not py:
-        raise RuntimeError('Prism not found (C:\\Program Files\\Prism2).')
+        raise RuntimeError('Prism was not found on this computer.')
     return [py, os.path.join(ROOT, 'prism', 'publish_prism.py')] + list(args)
 
 
@@ -394,10 +404,133 @@ def prism_validate(req):
     return req
 
 
+# ------------------------------------------------------------------ Prism library (prism/prism_tree.py): the left panel
+# The app's object list follows the Prism project: asset folders, assets, their products and versions. Reading the
+# tree takes a while on a network drive (about 20 s), so it is cached on disk and refreshed in the background.
+PRISM_LIB = {'project': None, 'tree': None, 't': 0, 'loading': False, 'error': None, 'rev': 0}
+PRISM_LIB_FILE = os.path.join(APP_DIR, 'prism_tree.json')
+PRISM_LIB_TTL = 300
+
+
+def prism_lib_load():
+    try:
+        with open(PRISM_LIB_FILE, encoding='utf-8') as f:
+            d = json.load(f)
+        if d.get('project') and d.get('project') == settings_get().get('prism_project'):
+            PRISM_LIB.update(project=d['project'], tree=d.get('tree'), t=d.get('t') or 0, rev=1)
+    except (OSError, ValueError):
+        pass
+
+
+def prism_lib_read(project):
+    try:
+        py = prism_python()
+        if not py:
+            raise RuntimeError('Prism was not found on this computer.')
+        p = subprocess.run([py, os.path.join(ROOT, 'prism', 'prism_tree.py'), '--project', project], capture_output=True,
+                           text=True, encoding='utf-8', errors='replace', timeout=300, creationflags=NOWIN,
+                           env=dict(os.environ, PYTHONIOENCODING='utf-8', PRISM_ROOT=os.path.dirname(os.path.dirname(py))))
+        line = next((x for x in p.stdout.splitlines() if x.startswith('RESULT ')), None)
+        if not line:
+            err = next((x for x in (p.stdout + p.stderr).splitlines() if x.startswith('ERROR')), None)
+            raise RuntimeError((err or 'Prism could not be read (exit %s).' % p.returncode)[:300])
+        tree = json.loads(line[7:])
+        with LOCK:
+            if PRISM_LIB['project'] == project:
+                PRISM_LIB.update(tree=tree, t=time.time(), error=None, rev=PRISM_LIB['rev'] + 1)
+        try:
+            with open(PRISM_LIB_FILE, 'w', encoding='utf-8') as f:
+                json.dump({'project': project, 'tree': tree, 't': time.time()}, f)
+        except OSError:
+            pass
+    except Exception as e:  # noqa: BLE001
+        with LOCK:
+            if PRISM_LIB['project'] == project:
+                PRISM_LIB.update(error=str(e)[:300], rev=PRISM_LIB['rev'] + 1)
+    finally:
+        with LOCK:
+            if PRISM_LIB['project'] == project:
+                PRISM_LIB['loading'] = False
+
+
+def prism_library(force=False, project=None):
+    """The cached tree of the selected Prism project; starts a background refresh when it is old or forced."""
+    with LOCK:
+        if project and project != PRISM_LIB['project']:
+            if not str(project).lower().endswith('pipeline.json') or not os.path.isfile(project):
+                raise ValueError('Prism project not found (is the drive connected?).')
+            settings_set(prism_project=project)
+            PRISM_LIB.update(project=project, tree=None, t=0, loading=False, error=None, rev=PRISM_LIB['rev'] + 1)
+        if not PRISM_LIB['project']:
+            PRISM_LIB['project'] = settings_get().get('prism_project')
+        proj = PRISM_LIB['project']
+        if proj and not PRISM_LIB['loading'] and (force or time.time() - PRISM_LIB['t'] > PRISM_LIB_TTL):
+            PRISM_LIB['loading'] = True
+            threading.Thread(target=prism_lib_read, args=(proj,), daemon=True).start()
+        return {'project': proj, 'tree': PRISM_LIB['tree'], 't': PRISM_LIB['t'], 'loading': PRISM_LIB['loading'],
+                'error': PRISM_LIB['error'], 'rev': PRISM_LIB['rev']}
+
+
+def prism_preview(asset_path):
+    tree = PRISM_LIB['tree'] or {}
+    a = next((x for x in tree.get('assets') or [] if x.get('path') == asset_path), None)
+    if not a or not a.get('preview'):
+        return None
+    p, base = os.path.realpath(a['preview']), os.path.realpath(tree.get('root') or '')
+    if not base or not p.startswith(base.rstrip('\\/') + os.sep) or os.path.splitext(p)[1].lower() not in ('.jpg', '.jpeg', '.png'):
+        return None
+    try:
+        with open(p, 'rb') as f:
+            return f.read()
+    except OSError:
+        return None
+
+
+# ------------------------------------------------------------------ Unity status (what the Unity project imported from Prism)
+# The Prism Unity package keeps one small JSON per imported product in <Unity project>/ProjectSettings/PrismUnity/imports/.
+# The app only reads them, to show which version Unity has next to the version Prism has.
+UNITY_CACHE = {'t': 0, 'data': None}
+
+
+def unity_status():
+    if UNITY_CACHE['data'] is not None and time.time() - UNITY_CACHE['t'] < 10:
+        return UNITY_CACHE['data']
+    proj = settings_get().get('unity_project') or ''
+    data = {'project': proj, 'ok': False, 'imports': {}}
+    d = os.path.join(proj, 'ProjectSettings', 'PrismUnity', 'imports') if proj else ''
+    if proj and os.path.isdir(os.path.join(proj, 'Assets')):
+        data['ok'] = True
+        try:
+            for name in os.listdir(d) if os.path.isdir(d) else []:
+                if not name.endswith('.json'):
+                    continue
+                try:
+                    with open(os.path.join(d, name), encoding='utf-8') as f:
+                        r = json.load(f)
+                except (OSError, ValueError):
+                    continue
+                ent = r.get('entity') or {}
+                if ent.get('type') == 'asset' and ent.get('asset_path') and r.get('product'):
+                    data['imports']['%s|%s' % (ent['asset_path'], r['product'])] = {
+                        'version': r.get('contentVersion') or r.get('version'), 'at': r.get('importedAt')}
+        except OSError:
+            pass
+    UNITY_CACHE.update(t=time.time(), data=data)
+    return data
+
+
+def unity_set(path):
+    path = str(path or '').strip().strip('"')
+    if path and not (os.path.isdir(os.path.join(path, 'Assets')) and os.path.isdir(os.path.join(path, 'ProjectSettings'))):
+        raise ValueError('That is not a Unity project folder (it needs Assets and ProjectSettings).')
+    settings_set(unity_project=path or None)
+    UNITY_CACHE['data'] = None
+
+
 def prism_defaults(j):
     pr = j.get('prism') or {}
     return {'project': pr.get('project') or settings_get().get('prism_project'),
-            'asset_path': pr.get('asset_path') or 'Props/%s' % j['name'],
+            'asset_path': pr.get('asset_path') or j.get('prism_asset') or 'Props/%s' % j['name'],
             'product': pr.get('product') or '%s_model' % j['name']}
 
 
@@ -452,6 +585,10 @@ def run_prism(j, req):
     update(j, prism={'project': req['project'], 'project_name': result['project'], 'asset_path': result['asset_path'],
                      'product': result['product'], 'version': result['version'], 'history': hist})
     settings_set(prism_project=req['project'])
+    try:
+        prism_library(force=True)          # the left panel shows the new version
+    except ValueError:
+        pass
     log(j, 'Prism done: %s %s %s' % (result['asset_path'], result['product'], result['version']))
     return result
 
@@ -591,6 +728,8 @@ def apply_actions(j, actions):
                     chat_note(j, 'This object was made with Hunyuan; retexturing exists only for Tripo objects.')
                     continue
                 p = {k: params[k] for k in ('highFaces', 'texture_quality', 'texture_prompt') if k in params}
+                if kind == 'regenerate' and params.get('multiview') and j.get('provider') != 'hunyuan':
+                    p['multiview'] = True
                 if kind == 'retexture' and not (j.get('tripo') or {}).get('hd_model_id'):
                     chat_note(j, 'Retexturing needs an HD model first.')
                     continue
@@ -985,6 +1124,9 @@ def public(j):
             files[key] = os.path.relpath(path, j['out_dir']).replace('\\', '/')
     if j.get('image'):
         files['input'] = j['image'].replace('\\', '/')
+    for view in ('front', 'left', 'back', 'right'):          # Tripo's four views, when the object was made from them
+        if os.path.isfile(os.path.join(j['out_dir'], 'multiview', view + '.jpeg')):
+            files['mv_' + view] = 'multiview/%s.jpeg' % view
     d['files'] = files
     return d
 
@@ -1070,7 +1212,14 @@ class Handler(BaseHTTPRequestHandler):
                                                'chat_model': MASTER['chat_model'], 'chat_effort': MASTER['chat_effort'],
                                                'chat_mode': MASTER['chat_mode']},
                                     'claude': dict(chat.INFO, models=chat.MODELS, efforts=chat.EFFORTS),
-                                    'higgsfield_direct': higgsfield_mcp.connected()})
+                                    'higgsfield_direct': higgsfield_mcp.connected(),
+                                    'prism_lib': {k: PRISM_LIB[k] for k in ('project', 'loading', 'error', 'rev', 't')},
+                                    'unity': unity_status()})
+        if u.path == '/prism/preview':
+            data = prism_preview((q.get('p') or [''])[0])
+            if not data:
+                return self._send(404, {'error': 'preview'})
+            return self._send(200, data, 'image/png' if data[:4] == b'\x89PNG' else 'image/jpeg', {'Cache-Control': 'max-age=300'})
         m = re.fullmatch(r'/hf/([0-9a-fA-F-]{8,64})', u.path)
         if m:
             try:
@@ -1154,6 +1303,11 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == '/api/higgsfield/images':
                 return self._send(200, hf_images(d.get('project_id'), d.get('cursor') or None, force=bool(d.get('force')),
                                                    folder_id=d.get('folder_id') or None))
+            if u.path == '/api/unity-project':
+                unity_set(d.get('path'))
+                return self._send(200, unity_status())
+            if u.path == '/api/prism/library':
+                return self._send(200, prism_library(force=bool(d.get('force')), project=d.get('project') or None))
             if u.path == '/api/prism-projects':
                 return self._send(200, prism_projects(force=bool(d.get('force'))))
             m = re.fullmatch(r'/api/jobs/([0-9a-f]{10})/(cancel|resume|rerun|open|delete|chat|confirm|prism|material|chatset|chatstop)', u.path)
@@ -1300,6 +1454,7 @@ def start():
     load_jobs()
     master_load()
     hf_load()
+    prism_lib_load()
     save_jobs()
     srv = None
     for port in PORTS:

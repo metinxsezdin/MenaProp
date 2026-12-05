@@ -133,7 +133,10 @@ Actions:
 - rerun  (free, about 2 minutes): params {"faceLimit": 500..5000, "sizeLog2": 10 (1024) or 11 (2048)} - remakes the
   low-poly from the HD model, bakes again, material again. Use for polygon budget or texture size changes.
 - regenerate  (PAID, credits of the model_source): a brand new HD model from the concept image, by the same generator. params {"highFaces": 20000..2000000,
-  "texture_quality": "standard" | "detailed"(4K, costs more)}. Use when the shape itself is wrong.
+  "texture_quality": "standard" | "detailed"(4K, costs more), "multiview": true (Tripo objects only: Tripo first
+  draws front / left / back / right views of the concept and builds the model from the four; one extra paid image
+  job)}. Use when the shape itself is wrong; add multiview when the DEPTH is wrong (flat, squashed or too thin from
+  the side), because a single front image leaves the depth to a guess.
 - retexture  (PAID, Tripo credits; ONLY for model_source Tripo, never offer it otherwise): keep the shape, make a new texture. params {"texture_quality": ...,
   "texture_prompt": optional English description of the wanted colours/materials; without it the concept image is
   used}. Use when the colours/pattern of the generated texture are wrong (not for oxide/shine: that is set_material, free).

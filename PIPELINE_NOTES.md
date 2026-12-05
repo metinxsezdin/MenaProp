@@ -18,6 +18,32 @@ nc: "bunu 100 kere yapacağız". Every run adds what was learned here. Short, da
 
 ## Rules learned
 
+- 2026-12-05 (Metin) APP 0.14.0 FOUR VIEWS FIRST (Tripo). New object > Settings > "Four views first", and the chat's
+  regenerate action with "multiview": true. tripo_agent.multiview_prompt: upload the concept ->
+  tripo_generate_multiview_images (front / left / back / right, 1024 px, about 25 s) -> each view is downloaded to
+  <run>/multiview/<view>.jpeg and uploaded again (a generated image cannot be used for modelling directly) ->
+  tripo_multiview_to_model (HD v3.5, textured) -> the usual flow. Two paid steps; views already on disk are not
+  generated again. Why: one front image leaves the depth to a guess (scales test: Hunyuan squashed the pans; Tripo's
+  side views of the same image show round pans and a thin post). The views appear in the Images tab. The views step
+  was run once by hand (scales1); the full app flow with the model step has NOT been run yet.
+- 2026-12-05 (Metin) APP 0.13.0 LIBRARY TOOLS. Search box + filter chips (Approval, Unpublished, Changed, Error,
+  Today; a chip shows only when it has matches). "Changed" = drift: job.finished is later than the last Prism publish
+  (job.prism.history[-1].t), shown as "v0001 ↑" and a warning in the new right-panel "Prism" tab. Version history:
+  prism_tree.py returns every version with comment / author / date (history, newest first, max 30 per product).
+  Unity status: the app reads <Unity project>/ProjectSettings/PrismUnity/imports/*.json (settings unity_project, set
+  from the Prism tab) and shows "Unity has vNNNN"; the row badge appears only when Unity is behind Prism. Grid / list
+  toggle, Pinned and Recent sections (localStorage), Ctrl+click picks several objects (bar: Ask all = master chat
+  with the names prefilled, Send to Prism = one publish per object after one confirm), dropping an image on a folder
+  starts a new object with that Prism asset path.
+- 2026-12-05 (Metin) APP 0.12.0 PRISM LIBRARY. The left panel is the Prism project: prism/prism_tree.py (Prism's own
+  Python, headless, read-only) returns the asset folders, assets, products, versions and previews; the server caches
+  it (prism_tree.json, refreshed in the background every 5 min, after a publish, and with the refresh button; about
+  10-20 s on the network drive). Assets are shown in their folders; an asset that has an object of this app shows the
+  object (status, chat), others open an asset page (products, versions, "New object for this asset"). An object's
+  asset is job.prism_asset (the "Prism asset" field of New object, default Props/<name>) or the path it was last
+  published to; objects not in Prism yet appear on their path with a dashed "new" badge. The project is picked in
+  the panel (Prism's recent projects) and is the same one publishing uses. Prism is found in
+  Program Files\Prism Pipeline\v* first (2.1.4.3), then the old Prism2 folder.
 - 2026-12-05 (Metin) APP 0.11.1 HIGGSFIELD (read-only, direct). app/higgsfield_mcp.py talks to Higgsfield's MCP server
   itself (https://mcp.higgsfield.ai/mcp, streamable HTTP JSON-RPC). Sign-in: OAuth 2.1 + PKCE; the app registers once
   as a public client (dynamic registration, hf_client.json), "Connect Higgsfield" opens Higgsfield's consent page in
