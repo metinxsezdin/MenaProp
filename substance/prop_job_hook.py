@@ -188,8 +188,10 @@ def _save():
 def _run_stages():
     import importlib
     import sys
-    # the folder that holds prop_fakebake.py: job file, else env PROP_TOOLS (set by run_job.ps1), else the dev copy
-    tools = JOB.get('tools_dir') or os.environ.get('PROP_TOOLS') or 'D:/menaworks/sea_case/Tools/props/substance'
+    # Only from the launcher's environment, never from the job file: a job file must not be able to choose which code runs.
+    tools = os.environ.get('PROP_TOOLS')
+    if not tools or not os.path.isfile(os.path.join(tools, 'prop_fakebake.py')):
+        raise RuntimeError('PROP_TOOLS is not set to the folder with prop_fakebake.py (start jobs with run_job.ps1)')
     if tools not in sys.path:
         sys.path.insert(0, tools)
     import prop_fakebake as pf
@@ -198,7 +200,11 @@ def _run_stages():
                     size_log2=JOB.get('size_log2', 10), work_size_log2=JOB.get('work_size_log2', 11),
                     height_depth=float(JOB.get('height_depth', 4.0)))
     pj.variants = JOB.get('variants')
-    stages = list(JOB['stages'])
+    allowed = ('setup', 'shape', 'normal', 'normal_variants', 'bake', 'surface', 'material_oxidized_silver', 'export_unity')
+    stages = [str(x) for x in JOB['stages']]
+    bad = [x for x in stages if x not in allowed]
+    if bad:
+        raise RuntimeError('unknown stage(s) in the job file: %s' % bad)
     _log('stages %s, Painter %s' % (stages, app.version()))
 
     def nxt():
@@ -233,6 +239,25 @@ def _trace(msg):
         f.write(time.strftime('%H:%M:%S ') + msg + '\n')
 
 
+def _check_job(job):
+    """A job file may only name a model, an image, an output folder and known settings. Nothing else is trusted."""
+    import re
+    if not isinstance(job, dict):
+        raise RuntimeError('job file is not a JSON object')
+    if not re.fullmatch(r'[A-Za-z0-9_]{1,60}', str(job.get('name', ''))):
+        raise RuntimeError('job name must be letters, digits or _')
+    mesh = str(job.get('mesh', ''))
+    if os.path.splitext(mesh)[1].lower() not in ('.fbx', '.obj', '.glb', '.gltf') or not os.path.isfile(mesh):
+        raise RuntimeError('job mesh missing or not a model file')
+    bc = job.get('basecolor')
+    if bc and (os.path.splitext(str(bc))[1].lower() not in ('.png', '.jpg', '.jpeg') or not os.path.isfile(str(bc))):
+        raise RuntimeError('job basecolor missing or not an image')
+    out = os.path.realpath(str(job.get('out_dir', '')))
+    job_dir = os.path.realpath(os.path.dirname(os.environ.get('PROP_JOB', '')))
+    if not out or out != job_dir:
+        raise RuntimeError('out_dir must be the folder that holds the job file')
+
+
 def start_plugin():
     global JOB
     path = os.environ.get('PROP_JOB')
@@ -241,6 +266,13 @@ def start_plugin():
         return                                   # normal launch: do nothing
     with open(path, encoding='utf-8') as f:
         JOB = json.load(f)
+    try:
+        _check_job(JOB)
+    except Exception as e:  # noqa: BLE001  refuse the job, leave Painter usable
+        _trace('job refused: %s' % e)
+        print('[prop_job] job refused: %s' % e)
+        JOB = None
+        return
     os.makedirs(JOB['out_dir'], exist_ok=True)
     _log('job ' + path)
     if JOB.get('stages'):

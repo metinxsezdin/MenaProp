@@ -18,6 +18,14 @@ nc: "bunu 100 kere yapacağız". Every run adds what was learned here. Short, da
 
 ## Rules learned
 
+- 2026-12-05 (nc) SECURITY: MenaProp ships LOCKED. Repo D:/menaworks/MenaProp holds only the launcher + encrypted core.bin;
+  the key file (%LOCALAPPDATA%/PropPipeline/menaprop.key) is never committed, printed or sent. After changing sources here:
+  bump VERSION, `python menaprop.py pack <this folder>`, commit in the repo (the pre-commit guard must pass), ask nc before pushing.
+  Never test the guard with a real commit: use `sh .githooks/pre-commit` on staged files.
+
+- 2026-12-05 (nc) The panel has TWO versions from one page: local (MenaProp.cmd -> panel/local_server.py, 127.0.0.1) and the
+  claude.ai artifact (phone). The worker reads both queues and mirrors jobs between them (CLAUDE_RUNBOOK.md).
+
 - 2026-12-05 (nc) The pipeline uses the Substance Painter and Blender installed on the machine it runs on: no fixed
   versions or paths. nc: "bir kere baksa yeter, ilk acilista kucuk setup": install.ps1 detects ONCE and writes
   %LOCALAPPDATA%/PropPipeline/config.json; run_job.ps1 and tripo/blender.sh only read it (auto-setup if missing).

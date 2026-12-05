@@ -6,8 +6,13 @@ set -e
 url="$1"; out="$2"; name="$3"
 here="$(cd "$(dirname "$0")" && pwd -W 2>/dev/null || pwd)"
 blender() { sh "$here/blender.sh" "$@"; }     # the Blender installed on this machine
+case "$url" in
+  https://*.tripo3d.com/*|https://*.tripo3d.ai/*) ;;
+  *) echo "prepare_model.sh: refused, the model URL must be an https Tripo link" >&2; exit 2 ;;
+esac
+case "$name" in *[!A-Za-z0-9_]*|"") echo "prepare_model.sh: name must be letters, digits or _" >&2; exit 2 ;; esac
 mkdir -p "$out/shots"
-curl -s -o "$out/$name.glb" -w "download %{http_code} %{size_download} bytes\n" "$url"
+curl -s --fail --proto "=https" --proto-redir "=https" --max-filesize 300000000 -o "$out/$name.glb" -w "download %{http_code} %{size_download} bytes\n" "$url"
 python -I - "$out/$name.glb" "$out" "$name" <<'PY'
 import json, struct, sys, os
 p, out, name = sys.argv[1:4]

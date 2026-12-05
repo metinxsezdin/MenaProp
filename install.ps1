@@ -41,7 +41,17 @@ $startup = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'Adobe\Adobe 
 $cfgDir = Join-Path $env:LOCALAPPDATA 'PropPipeline'
 New-Item -ItemType Directory -Force $cfgDir | Out-Null
 $fwd = { param($p) if ($p) { $p.Replace('\', '/') } else { '' } }
+# Working folders: keep what an earlier setup (or the user) chose; otherwise Documents\MenaProp.
+$old = $null
+$cfgPath = Join-Path $cfgDir 'config.json'
+if (Test-Path $cfgPath) { try { $old = Get-Content $cfgPath -Raw | ConvertFrom-Json } catch { $old = $null } }
+$base = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'MenaProp'
+$inbox = if ($old -and $old.inbox) { $old.inbox } else { Join-Path $base 'inbox' }
+$runs = if ($old -and $old.runs) { $old.runs } else { Join-Path $base 'runs' }
+New-Item -ItemType Directory -Force $inbox, $runs | Out-Null
 $cfg = [ordered]@{
+    inbox           = (& $fwd $inbox)
+    runs            = (& $fwd $runs)
     painter         = (& $fwd $painter)
     painter_version = $(if ($painter) { (Get-Item $painter).VersionInfo.ProductVersion } else { '' })
     blender         = (& $fwd $blender)
@@ -50,6 +60,7 @@ $cfg = [ordered]@{
     machine         = $env:COMPUTERNAME
     written         = (Get-Date -Format 'yyyy-MM-dd HH:mm')
 }
+foreach ($k in 'artifact_slug', 'artifact_url', 'doc_url') { if ($old -and $old.$k) { $cfg[$k] = $old.$k } }   # optional, set by hand
 [IO.File]::WriteAllText((Join-Path $cfgDir 'config.json'), ($cfg | ConvertTo-Json), (New-Object Text.UTF8Encoding $false))
 
 "PropPipeline setup on $env:COMPUTERNAME"
@@ -62,4 +73,6 @@ if (Test-Path $startup) {
 $git = @("$env:ProgramFiles\Git\bin\sh.exe", "$env:ProgramFiles\Git\usr\bin\sh.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
 if ($git -or (Get-Command sh -ErrorAction SilentlyContinue)) { 'sh       -> OK (Git Bash)' } else { 'sh       -> MISSING (install Git for Windows)' }
 foreach ($c in @('magick', 'python', 'curl')) { if (Get-Command $c -ErrorAction SilentlyContinue) { "{0,-8} -> OK" -f $c } else { "{0,-8} -> MISSING" -f $c } }
-"Config   -> $cfgDir\config.json"
+"Inbox    -> $inbox"
+"Runs     -> $runs"
+"Config   -> $cfgDir\config.json   (edit the inbox / runs lines there to use other folders)"

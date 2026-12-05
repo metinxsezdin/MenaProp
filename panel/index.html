@@ -4,12 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Prop Panel</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+<meta name="menaprop-token" content="">
 <style>
 /* VOICE: calm production tool, a workshop panel, not a poster
    IDEA: a jeweller's workbench tray: drop the piece, send it on, watch it come back
-   COLOUR and TYPE: oxidised silver greys + one patina teal accent; Inter
+   COLOUR and TYPE: oxidised silver greys + one patina teal accent; system font
    LAYOUT: one column: new job, job board, prompt, how it works */
 :root{color-scheme:light dark;
   --bg:light-dark(#f4f5f6,#121416);--card:light-dark(#ffffff,#1b1e21);--ink:light-dark(#16181b,#e8eaec);
@@ -17,7 +16,7 @@
   --acc-ink:light-dark(#ffffff,#0b1615);--tint:light-dark(#e6f2f1,#16302e);--done:light-dark(#1f7a3a,#5fd38a);
   --bad:light-dark(#a3271f,#ff8a80);--warn:light-dark(#8a5a00,#f0c060)}
 *{box-sizing:border-box;min-width:0}
-body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;overflow-x:clip}
 .wrap{max-width:900px;margin:0 auto;padding:clamp(20px,4vw,44px) max(4vw,16px);display:grid;gap:18px}
 h1{font-size:30px;line-height:1.1;margin:0;text-wrap:balance}
 h2{font-size:18px;margin:0 0 10px}
@@ -44,7 +43,7 @@ label.f input,label.f select{font:inherit;color:var(--ink);background:var(--bg);
 .kind b{display:block}.kind span{font-size:13px;color:var(--quiet)}
 .kind input{position:absolute;opacity:0}
 .row{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:14px}
-button{font:600 15px Inter,sans-serif;min-height:42px;padding:0 16px;border-radius:10px;border:1px solid var(--rule);background:var(--card);color:var(--ink);cursor:pointer}
+button{font:600 15px system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;min-height:42px;padding:0 16px;border-radius:10px;border:1px solid var(--rule);background:var(--card);color:var(--ink);cursor:pointer}
 button.go{background:var(--acc);color:var(--acc-ink);border-color:transparent}
 button[disabled]{opacity:.5;cursor:default}
 button.small{min-height:34px;padding:0 10px;font-size:13px}
@@ -73,7 +72,8 @@ ol.how{margin:0;padding-left:20px;font-size:14px}ol.how li{margin:4px 0}
   <header>
     <h1>Prop paneli</h1>
     <p class="sub">Görseli bırak, iş sıraya girsin. Claude Code işi alır: Tripo model, Substance bake ve oxidized silver, Unity export. Sonuç buraya döner.</p>
-    <p class="note" style="margin-top:8px">Nasıl çalıştığı, kurallar ve geçmiş: <a id="docLink" href="https://claude.ai/artifact/6PCPD6ygcLEpNGwrAHCxTc">Prop Production Workflow dokümanı</a></p>
+    <p class="note" id="docNote" style="margin-top:8px" hidden>Nasıl çalıştığı, kurallar ve geçmiş: <a id="docLink" href="#">Prop Production Workflow dokümanı</a></p>
+    <p class="note" id="modeNote" style="margin-top:4px"></p>
   </header>
 
   <div class="banner" id="status">Bağlanıyor…</div>
@@ -82,7 +82,7 @@ ol.how{margin:0;padding-left:20px;font-size:14px}ol.how li{margin:4px 0}
     <h2>Yeni iş</h2>
     <label class="tray" id="tray" tabindex="0">
       <input type="file" id="file" accept="image/*">
-      <div id="trayIn"><span class="big">Görseli buraya bırak</span><span class="hint">ya da tıklayıp seç. Dosyanın aslı gelen klasöründe kalmalı (aşağıda yazıyor).</span></div>
+      <div id="trayIn"><span class="big">Görseli buraya bırak</span><span class="hint" id="trayHint">ya da tıklayıp seç.</span></div>
     </label>
     <div class="kinds" role="radiogroup" aria-label="İş türü">
       <label class="kind"><input type="radio" name="kind" value="prompt"><b>Flatten prompt'u yaz</b><span>Görsel bir concept render. Claude bakıp Higgsfield için düz parça sheet prompt'unu yazar.</span></label>
@@ -116,13 +116,9 @@ ol.how{margin:0;padding-left:20px;font-size:14px}ol.how li{margin:4px 0}
 
   <section class="card">
     <h2>Nasıl çalışır</h2>
-    <ol class="how">
-      <li>Görseli gelen klasörüne kaydet: <b id="cfgInbox">(ayar okunuyor)</b></li>
-      <li>Aynı dosyayı buraya bırak. Burada sadece küçük bir önizleme saklanır; Claude asıl dosyayı klasörden okur.</li>
-      <li>Sıraya ekle, sonra Claude Code oturumuna <b>paneli işle</b> yaz. Bu sayfa Claude'u kendisi uyandıramaz.</li>
-      <li>Durum, model görüntüsü ve render bu sayfaya döner. Dosyalar: <b id="cfgRuns">(ayar okunuyor)</b></li>
-    </ol>
-    <p class="note" style="margin-top:8px">Paket: <b id="cfgPkg">M:\Menaworks\Plug-ins\PropPipeline</b>. Tripo adımları kredi harcar (bir full proses için referans değer yaklaşık 45).</p>
+    <ol class="how" id="how"></ol>
+    <p class="note" style="margin-top:8px">Gelen klasörü: <b id="cfgInbox">(okunuyor)</b><br>Run klasörü: <b id="cfgRuns">(okunuyor)</b><br>Paket: <b id="cfgPkg">(okunuyor)</b><span id="cfgApps"></span></p>
+    <p class="note" style="margin-top:8px">Tripo adımları kredi harcar (bir full proses için referans değer yaklaşık 45).</p>
   </section>
 </div>
 <div class="box" id="box" role="dialog" aria-label="Büyük görsel"><img id="boxImg" alt=""></div>
@@ -143,9 +139,12 @@ const PROMPT = [
 "",
 "Pure white background, pieces arranged in a tidy grid with wide white gaps between them, same scale for all pieces, nothing cropped. Square image, 1:1 aspect ratio. No text, no labels, no numbers, no arrows, no extra objects."
 ].join("\n");
+const TOKEN = (document.querySelector('meta[name=menaprop-token]') || {}).content || '';
+const safeUrl = u => /^https:\/\//.test(String(u || '')) ? String(u) : '';
+const LOCAL = location.protocol === 'http:' && (location.hostname === '127.0.0.1' || location.hostname === 'localhost');
 const LABEL = {queued:'sırada', working:'çalışıyor', done:'bitti', failed:'hata', cancelled:'iptal'};
 const $ = id => document.getElementById(id);
-let db = null, assets = null, jobs = [], pending = null, busy = false, loaded = false;
+let store = null, jobs = [], pending = null, busy = false, loaded = false, workerInfo = null;
 
 $('promptBox').textContent = PROMPT;
 function copy(text, noteEl){
@@ -153,10 +152,47 @@ function copy(text, noteEl){
   catch (e) { noteEl.textContent = 'Kopyalanamadı; metni elle seç.'; }
 }
 $('copyPrompt').addEventListener('click', () => copy(PROMPT, $('copyNote')));
-
 function setStatus(text, bad){ const s = $('status'); s.textContent = text; s.classList.toggle('bad', !!bad); }
 function ago(ms){ if (!ms) return 'hiç'; const m = Math.round((Date.now() - ms) / 60000); return m < 1 ? 'az önce' : m < 60 ? m + ' dk önce' : Math.round(m / 60) + ' sa önce'; }
 function slug(s){ return String(s || '').replace(/\.[a-z0-9]+$/i, '').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 40); }
+function el(tag, cls, text){ const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+
+// ---------- two stores, one page: local server (this computer) or claude.ai artifact (phone, anywhere)
+function localStore(){
+  const H = {'X-MenaProp-Token': TOKEN};
+  const api = (path, opt) => fetch(path, Object.assign({headers: H}, opt)).then(r => r.json().then(j => { if (!r.ok) throw {code: j.error || ('http ' + r.status)}; return j; }));
+  const post = body => api('/api/jobs', {method: 'POST', headers: Object.assign({'Content-Type': 'application/json'}, H), body: JSON.stringify(body)});
+  return {
+    mode: 'local',
+    img: ref => /[\\/]/.test(ref) ? '/files?p=' + encodeURIComponent(ref) + '&t=' + encodeURIComponent(TOKEN) : '',
+    start(onState, onError){ const tick = () => api('/api/state').then(s => onState(Object.assign({jobsLoaded: true}, s)), onError); tick(); setInterval(tick, 3000); },
+    async add(job, pend){ const up = await api('/api/upload?name=' + encodeURIComponent(pend.file.name), {method: 'POST', headers: H, body: pend.file}); job.file = up.file; job.thumb = up.path; return post(job); },
+    requeue: d => post({name: d.name, object: d.object || '', kind: d.kind, file: d.file, thumb: d.thumb || '', settings: d.settings || {}}),
+    cancel: id => api('/api/jobs/' + encodeURIComponent(id) + '/cancel', {method: 'POST', headers: H}),
+    remove: id => api('/api/jobs/' + encodeURIComponent(id), {method: 'DELETE', headers: H})
+  };
+}
+async function artifactStore(){
+  if (!window.claude || !window.claude.use) return null;
+  const got = await Promise.all([window.claude.use('db'), window.claude.use('assets')]);
+  const db = got[0], assets = got[1];
+  if (!db) return null;
+  const fresh = d => Object.assign({}, d, {status: 'queued', step: '', createdAt: Date.now(), source: 'artifact'});
+  return {
+    mode: 'artifact',
+    img: ref => /^[A-Za-z0-9_-]{8,}$/.test(ref) ? '/_blob/' + encodeURIComponent(ref) : '',
+    start(onState, onError){
+      const st = {jobs: [], worker: null, config: null, jobsLoaded: false};
+      db.collection('jobs').orderBy('createdAt', 'desc').limit(60).onSnapshot(snap => { st.jobs = snap.docs.map(x => ({id: x.id, data: x.data() || {}})); st.jobsLoaded = true; onState(st); }, onError);
+      db.doc('meta/worker').onSnapshot(s => { st.worker = s.exists ? s.data() : null; onState(st); }, () => {});
+      db.doc('meta/config').onSnapshot(s => { st.config = s.exists ? s.data() : null; onState(st); }, () => {});
+    },
+    async add(job, pend){ let thumb = ''; if (assets && pend.blob){ try { thumb = (await assets.upload(pend.blob)).id; } catch (e) { thumb = ''; } } job.thumb = thumb; return db.collection('jobs').add(fresh(job)); },
+    requeue: d => db.collection('jobs').add(fresh({name: d.name, object: d.object || '', kind: d.kind, file: d.file, thumb: d.thumb || '', settings: d.settings || {}})),
+    cancel: id => db.doc('jobs/' + id).update({status: 'cancelled'}),
+    remove: id => db.doc('jobs/' + id).delete()
+  };
+}
 
 // ---------- new job
 const tray = $('tray'), fileIn = $('file');
@@ -171,18 +207,18 @@ async function take(f){
     blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.85));
     url = URL.createObjectURL(blob);
   } catch (e) { blob = null; }
-  pending = {blob, fileName: f.name};
+  pending = {blob, file: f};
   const box = $('trayIn'); box.replaceChildren();
   if (url){ const im = document.createElement('img'); im.src = url; im.alt = 'Bırakılan görsel'; box.append(im); }
-  else { const s = document.createElement('span'); s.className = 'hint'; s.textContent = f.name; box.append(s); }
+  else box.append(el('span', 'hint', f.name));
   $('fFile').value = f.name;
   if (!$('fName').value) $('fName').value = slug(f.name);
   refreshAdd();
 }
 function refreshAdd(){
-  const ok = !!db && !!pending && !!$('fFile').value.trim() && !!slug($('fName').value) && !busy;
+  const ok = !!store && !!pending && !!$('fFile').value.trim() && !!slug($('fName').value) && !busy;
   $('add').disabled = !ok;
-  $('addNote').textContent = !db ? 'Veri bağlantısı yok; iş eklenemez.' : !pending ? 'Önce bir görsel bırak.' : !slug($('fName').value) ? 'Asset adı gerekli.' : busy ? 'Ekleniyor…' : 'Hazır.';
+  $('addNote').textContent = !store ? 'Veri bağlantısı yok; iş eklenemez.' : !pending ? 'Önce bir görsel bırak.' : !slug($('fName').value) ? 'Asset adı gerekli.' : busy ? 'Ekleniyor…' : 'Hazır.';
 }
 tray.addEventListener('dragover', e => { e.preventDefault(); tray.classList.add('over'); });
 tray.addEventListener('dragleave', () => tray.classList.remove('over'));
@@ -193,32 +229,26 @@ $('add').addEventListener('click', async () => {
   if ($('add').disabled) return;
   busy = true; refreshAdd();
   try {
-    let thumb = '';
-    if (assets && pending.blob){ try { thumb = (await assets.upload(pending.blob)).id; } catch (e) { thumb = ''; } }
     const kind = document.querySelector('input[name=kind]:checked').value;
     const faces = Math.max(500, Math.min(5000, parseInt($('fFaces').value, 10) || 5000));
-    await db.collection('jobs').add({
-      name: slug($('fName').value), object: $('fObject').value.trim().slice(0, 120), kind,
-      file: $('fFile').value.trim().slice(0, 200), thumb,
-      settings: {faceLimit: faces, depthCm: Number($('fDepth').value), exportSize: Number($('fSize').value)},
-      status: 'queued', step: '', createdAt: Date.now()
-    });
+    await store.add({name: slug($('fName').value), object: $('fObject').value.trim().slice(0, 120), kind,
+      file: $('fFile').value.trim().slice(0, 200), thumb: '',
+      settings: {faceLimit: faces, depthCm: Number($('fDepth').value), exportSize: Number($('fSize').value)}}, pending);
     pending = null; $('fFile').value = ''; $('fName').value = '';
-    const box = $('trayIn'); box.replaceChildren();
-    const b = document.createElement('span'); b.className = 'big'; b.textContent = 'Sıraya eklendi. Yeni görsel bırakabilirsin.'; box.append(b);
+    const box = $('trayIn'); box.replaceChildren(el('span', 'big', 'Sıraya eklendi. Yeni görsel bırakabilirsin.'));
+    busy = false; refreshAdd();
     $('addNote').textContent = 'Eklendi. Claude Code oturumuna "paneli işle" yaz.';
-  } catch (e) { $('addNote').textContent = 'Eklenemedi: ' + (e && e.code ? e.code : 'hata'); }
-  busy = false; $('add').disabled = true;
+  } catch (e) { busy = false; refreshAdd(); $('addNote').textContent = 'Eklenemedi: ' + (e && e.code ? e.code : 'hata'); }
 });
 
 // ---------- job board
-function img(id, cap){
+function img(ref, cap){
+  const src = store.img(String(ref)); if (!src) return null;
   const fig = document.createElement('figure'); const b = document.createElement('button'); b.type = 'button';
-  const im = document.createElement('img'); im.src = '/_blob/' + encodeURIComponent(id); im.alt = cap; im.loading = 'lazy';
+  const im = document.createElement('img'); im.src = src; im.alt = cap; im.loading = 'lazy';
   b.append(im); b.addEventListener('click', () => { $('boxImg').src = im.src; $('box').classList.add('on'); });
-  const fc = document.createElement('figcaption'); fc.textContent = cap; fig.append(b, fc); return fig;
+  fig.append(b, el('figcaption', '', cap)); return fig;
 }
-function el(tag, cls, text){ const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
 function renderJobs(){
   const root = $('jobs'); root.replaceChildren();
   if (!jobs.length){ root.append(el('p', 'note', loaded ? 'Henüz iş yok. Yukarıdan bir görsel bırak.' : 'Yükleniyor…')); return; }
@@ -230,33 +260,27 @@ function renderJobs(){
       el('span', 'kv', (d.kind === 'prompt' ? 'prompt' : 'full proses') + ' · ' + String(d.file || '') + ' · ' + ago(d.createdAt)));
     box.append(head);
     if (d.step) box.append(el('div', 'kv', 'Adım: ' + String(d.step)));
-    if (d.stats && typeof d.stats === 'object'){
-      const bits = []; if (d.stats.tris != null) bits.push(d.stats.tris + ' tri'); if (d.credits != null) bits.push('yaklaşık ' + d.credits + ' kredi (referans)'); if (d.outDir) bits.push(String(d.outDir));
-      if (bits.length) box.append(el('div', 'kv', bits.join(' · ')));
-    }
-    const th = el('div', 'thumbs');
-    if (d.thumb) th.append(img(String(d.thumb), 'girdi'));
-    const r = d.results && typeof d.results === 'object' ? d.results : {};
-    if (r.sheet) th.append(img(String(r.sheet), 'model'));
-    if (r.preview) th.append(img(String(r.preview), 'render'));
-    if (r.maps) th.append(img(String(r.maps), 'map\'ler'));
+    const bits = [];
+    if (d.stats && typeof d.stats === 'object' && d.stats.tris != null) bits.push(d.stats.tris + ' tri');
+    if (d.credits != null) bits.push('yaklaşık ' + d.credits + ' kredi (referans)');
+    if (d.outDir) bits.push(String(d.outDir));
+    if (bits.length) box.append(el('div', 'kv', bits.join(' · ')));
+    const th = el('div', 'thumbs'); const r = d.results && typeof d.results === 'object' ? d.results : {};
+    [[d.thumb, 'girdi'], [r.sheet, 'model'], [r.preview, 'render'], [r.maps, 'map\'ler']].forEach(x => { if (x[0]){ const f = img(x[0], x[1]); if (f) th.append(f); } });
     if (th.children.length) box.append(th);
     if (d.prompt){
-      const pre = el('pre', '', String(d.prompt)); const row = el('div', 'row'); row.style.marginTop = '0';
+      const row = el('div', 'row'); row.style.marginTop = '0';
       const cb = el('button', 'small', 'Prompt\'u kopyala'); const cn = el('span', 'note', '');
-      cb.addEventListener('click', () => copy(String(d.prompt), cn)); row.append(cb, cn); box.append(pre, row);
+      cb.addEventListener('click', () => copy(String(d.prompt), cn)); row.append(cb, cn); box.append(el('pre', '', String(d.prompt)), row);
     }
     if (d.error) box.append(el('div', 'kv', 'Hata: ' + String(d.error)));
-    if (Array.isArray(d.log) && d.log.length){
-      const det = el('details'); det.append(el('summary', '', 'Kayıt (' + d.log.length + ')')); det.append(el('pre', '', d.log.map(String).join('\n'))); box.append(det);
-    }
+    if (Array.isArray(d.log) && d.log.length){ const det = el('details'); det.append(el('summary', '', 'Kayıt (' + d.log.length + ')'), el('pre', '', d.log.map(String).join('\n'))); box.append(det); }
     const row = el('div', 'row'); row.style.marginTop = '0';
-    if (st === 'queued'){ const c = el('button', 'small', 'İptal'); c.addEventListener('click', () => db.doc('jobs/' + j.id).update({status: 'cancelled'}).catch(() => {})); row.append(c); }
+    if (st === 'queued'){ const c = el('button', 'small', 'İptal'); c.addEventListener('click', () => Promise.resolve(store.cancel(j.id)).catch(() => {})); row.append(c); }
     if (st === 'done' || st === 'failed' || st === 'cancelled'){
-      const again = el('button', 'small', 'Tekrar sıraya al');
-      again.addEventListener('click', () => db.collection('jobs').add({name: d.name, object: d.object || '', kind: d.kind, file: d.file, thumb: d.thumb || '', settings: d.settings || {}, status: 'queued', step: '', createdAt: Date.now()}).catch(() => {}));
+      const again = el('button', 'small', 'Tekrar sıraya al'); again.addEventListener('click', () => Promise.resolve(store.requeue(d)).catch(() => {}));
       const del = el('button', 'small', 'Listeden sil');
-      del.addEventListener('click', () => { if (del.dataset.sure){ db.doc('jobs/' + j.id).delete().catch(() => {}); } else { del.dataset.sure = '1'; del.textContent = 'Emin misin? Tekrar bas'; } });
+      del.addEventListener('click', () => { if (del.dataset.sure) Promise.resolve(store.remove(j.id)).catch(() => {}); else { del.dataset.sure = '1'; del.textContent = 'Emin misin? Tekrar bas'; } });
       row.append(again, del);
     }
     if (row.children.length) box.append(row);
@@ -266,33 +290,55 @@ function renderJobs(){
 $('box').addEventListener('click', () => $('box').classList.remove('on'));
 document.addEventListener('keydown', e => { if (e.key === 'Escape') $('box').classList.remove('on'); });
 
-// ---------- data
-let workerInfo = null, timer = null;
+// ---------- state
+let lastJobs = '';
 function showWorker(){
-  if (!db) return;
+  if (!store || !loaded) return;
   const w = workerInfo;
   setStatus(w ? 'Claude oturumu: ' + (w.state === 'working' ? 'çalışıyor' : 'boşta') + ', son görülme ' + ago(w.lastSeen) + (w.note ? ' · ' + String(w.note) : '')
               : 'Bağlı. Claude oturumu henüz bu panele yazmadı.');
 }
-async function init(){
-  if (!window.claude || !window.claude.use){ setStatus('Bu görünümde veri bağlantısı yok. Sayfayı claude.ai üzerinde aç.', true); loaded = true; renderJobs(); refreshAdd(); return; }
-  const got = await Promise.all([window.claude.use('db'), window.claude.use('assets')]);
-  db = got[0]; assets = got[1];
-  if (!db){ setStatus('Veri bağlantısı kurulamadı (oturum kapalı olabilir). İşler görünmez, yeni iş eklenemez.', true); loaded = true; renderJobs(); refreshAdd(); return; }
-  setStatus('Bağlandı, işler okunuyor…');
-  timer = setTimeout(() => { if (!loaded) setStatus('Veriye henüz ulaşılamıyor; bağlantı gelince kendiliğinden dolacak.', true); }, 10000);
-  db.collection('jobs').orderBy('createdAt', 'desc').limit(60).onSnapshot(snap => {
-    jobs = snap.docs.map(x => ({id: x.id, data: x.data() || {}}));
-    if (!snap.metadata.fromCache || !loaded){ loaded = true; clearTimeout(timer); }
-    renderJobs(); showWorker();
-  }, e => { loaded = true; clearTimeout(timer); setStatus('İşler okunamadı (' + (e && e.code ? e.code : 'hata') + ').', true); renderJobs(); });
-  db.doc('meta/worker').onSnapshot(s => { workerInfo = s.exists ? s.data() : null; showWorker(); }, () => {});
-  db.doc('meta/config').onSnapshot(s => {
-    const c = s.exists ? s.data() : null; if (!c) return;
+function onState(st){
+  if (st.jobsLoaded) loaded = true;
+  workerInfo = st.worker || null;
+  const key = JSON.stringify(st.jobs || []);
+  if (key !== lastJobs || !jobs.length){ lastJobs = key; jobs = st.jobs || []; renderJobs(); }
+  const c = st.config;
+  if (c){
     if (c.inbox) $('cfgInbox').textContent = String(c.inbox);
     if (c.runs) $('cfgRuns').textContent = String(c.runs);
     if (c.package) $('cfgPkg').textContent = String(c.package);
-  }, () => {});
+    const doc = safeUrl(c.doc); if (doc){ $('docLink').href = doc; $('docNote').hidden = false; }
+    const art = safeUrl(c.artifact); const al = $('artLink'); if (al && art){ al.href = art; al.hidden = false; }
+    if (c.painter || c.blender){ const a = $('cfgApps'); a.replaceChildren(document.createElement('br'), document.createTextNode('Bu bilgisayarda: Painter ' + String(c.painter_version || '?') + ' · ' + String(c.blender || 'Blender bulunamadı'))); }
+  }
+  showWorker();
+}
+function modeTexts(){
+  const note = $('modeNote'); note.replaceChildren();
+  const how = $('how'); how.replaceChildren();
+  const steps = store && store.mode === 'local'
+    ? ['Görseli buraya bırak. Dosya gelen klasörüne kendiliğinden kaydedilir.', 'Sıraya ekle, sonra Claude Code oturumuna "paneli işle" yaz. Bu sayfa Claude\'u kendisi uyandıramaz.', 'Durum, model görüntüsü ve render buraya döner. Dosyalar run klasöründe.']
+    : ['Görseli bilgisayardaki gelen klasörüne kaydet.', 'Aynı dosyayı buraya bırak. Burada sadece küçük bir önizleme saklanır; Claude asıl dosyayı klasörden okur.', 'Sıraya ekle, sonra Claude Code oturumuna "paneli işle" yaz. Bu sayfa Claude\'u kendisi uyandıramaz.', 'Durum, model görüntüsü ve render bu sayfaya döner.'];
+  steps.forEach(t => how.append(el('li', '', t)));
+  if (store && store.mode === 'local'){
+    $('trayHint').textContent = 'ya da tıklayıp seç. Dosya gelen klasörüne kendiliğinden kaydedilir.';
+    $('fFile').readOnly = true;
+    note.append(document.createTextNode('Yerel sürüm: sadece bu bilgisayarda çalışıyor. '));
+    const a = el('a', '', 'Telefon için artifact sürümü'); a.id = 'artLink'; a.hidden = true; a.href = '#'; note.append(a);
+  } else {
+    $('trayHint').textContent = 'ya da tıklayıp seç. Dosyanın aslı bilgisayardaki gelen klasöründe olmalı.';
+    note.textContent = 'Artifact sürümü: telefonda ve her yerde açılır. Bilgisayarda yerel sürüm için MenaProp.cmd dosyasına çift tıkla.';
+  }
+}
+async function init(){
+  try { store = LOCAL ? localStore() : await artifactStore(); } catch (e) { store = null; }
+  modeTexts();
+  if (!store){ setStatus('Veri bağlantısı kurulamadı. İşler görünmez, yeni iş eklenemez.', true); loaded = true; renderJobs(); refreshAdd(); return; }
+  setStatus('Bağlandı, işler okunuyor…');
+  const timer = setTimeout(() => { if (!loaded) setStatus('Veriye henüz ulaşılamıyor; bağlantı gelince kendiliğinden dolacak.', true); }, 10000);
+  store.start(st => { if (st.jobsLoaded) clearTimeout(timer); onState(st); },
+    e => { clearTimeout(timer); loaded = true; setStatus('İşler okunamadı (' + (e && e.code ? e.code : 'bağlantı yok') + ').', true); renderJobs(); });
   refreshAdd();
 }
 setInterval(showWorker, 60000);

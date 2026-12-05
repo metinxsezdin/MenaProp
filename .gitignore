@@ -2,3 +2,17 @@ desktop.ini
 __pycache__/
 *.pyc
 Thumbs.db
+
+# never commit keys, machine config, job data or heavy outputs
+*.key
+*.pem
+.env
+.env.*
+config.json
+jobs/
+worker.json
+audit.log
+*.spp
+*.glb
+*.fbx
+attempts/

@@ -1,16 +1,29 @@
-# Runbook for the Claude worker ("paneli isle")
+# Runbook for the Claude worker ("paneli isle" = process the panel)
 
-Panel artifact slug: 4df2415a-a4fa-4b44-b31d-8051bf2953d3 (db + assets). Package root = this folder.
-Read PIPELINE_NOTES.md first: it holds nc's rules (5k total, flat modules, show the model, keep failed attempts).
+All paths below are relative to the folder this file is in (the package folder, or the unlocked core in the
+locked distribution). Machine settings: %LOCALAPPDATA%/PropPipeline/config.json
+(inbox, runs, painter, blender, and for the owner: artifact_slug, artifact_url, doc_url).
+Rules that always hold: 5000 faces is the total for a prop (never raise face_limit); parts are flat modules and the
+relief comes from the normal map; show the model picture after every run; keep failed attempts; close Painter after a job.
+Never write keys, tokens, signed URLs or e-mail addresses into files, job records or commit messages.
+
+## Two queues, kept the same
+
+- LOCAL: `%LOCALAPPDATA%/PropPipeline/jobs/<id>.json` (one file per job; edit the JSON directly, write atomically),
+  heartbeat `%LOCALAPPDATA%/PropPipeline/worker.json` {state, lastSeen (ms), note}. Folders: `config.json` there (inbox, runs).
+  Picture fields (`thumb`, `results.sheet/preview/maps`) hold absolute file paths inside the inbox or runs folder.
+- ARTIFACT (only if config.json has `artifact_slug`; skip it otherwise): db collection `jobs`, docs `meta/worker`, `meta/config`. Picture fields hold asset ids (`upload_asset`).
+Every job must end up in both: when a job is picked up from one queue, create its twin in the other (same name, file,
+settings, createdAt; add `twin: <other id>`), and write status / step / results / log to both at the end.
 
 ## Loop
 
-1. `db_query` collection `jobs`, where status == "queued", orderBy createdAt. Read `meta/config` for the inbox and runs folders.
-2. `db_write` merge `meta/worker` {state: "working", lastSeen: <ms>, note}. For the job: update status "working", step.
+1. Read queued jobs from both: list the local jobs folder; `db_query` collection `jobs` where status == "queued".
+2. Mark the worker "working" in both places. For the job: status "working", step.
 3. Do the job (below). After each stage update `step`; append short lines to `log` (keep under 30).
-4. Upload result images with `upload_asset` (from disk), write their ids into `results` {sheet, preview, maps}.
-5. Finish: status "done" or "failed" (+ `error`), `stats.tris`, `credits`, `outDir`. Set `meta/worker` back to idle.
-6. Also send the model sheet and render to nc with SendUserFile, and add a row to PIPELINE_NOTES.md (Runs).
+4. Results: local = file paths; artifact = `upload_asset` (from disk) and the returned ids.
+5. Finish: status "done" or "failed" (+ `error`), `stats.tris`, `credits`, `outDir`, in both. Worker back to idle in both.
+6. Also send the model sheet and render to the user with SendUserFile, and add a row to the owner's local run notes if this machine has them.
 Never read image assets back with read_asset (base64 floods the context): the full-size file is in the inbox folder.
 db_write needs ifVersion for existing documents; send one db_write at a time.
 
@@ -31,7 +44,7 @@ Run folder: `<runs>/<name>_tripo/`.
    stages [setup, shape, normal, bake, material_oxidized_silver, export_unity], shots [], size_log2 (10 or 11),
    work_size_log2 11, quit true. Depth: set PropJob height_depth from settings.depthCm (job key `height_depth`; add support if missing).
 5. Start with the PowerShell tool: `substance/run_job.ps1 -Job <job.json>`. Wait for done.json (cap the wait, then check).
-   A Painter left open by an earlier job with no unsaved work: close it. Never close nc's own Painter.
+   A Painter left open by an earlier job with no unsaved work: close it. Never close a Painter the user opened.
 6. `sh tripo/blender.sh --background --factory-startup --python tripo/preview_pbr.py -- ...` for the render (always call
    Blender through blender.sh: it uses the Blender installed on this machine); build a maps sheet with ImageMagick.
 Idempotency keys: `<name>-<file>-<stage>-NN`; a new key only for a new intent.
