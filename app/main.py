@@ -33,16 +33,26 @@ def dispatch():
 
 def main():
     dispatch()
+    if len(sys.argv) > 1 and sys.argv[1] == '--uninstall':
+        import installed
+        sys.exit(installed.uninstall())
     server = _with_root()
     server.fix_streams()
     inst = server.running_instance()
     import webview
+    import winctl
+    winctl.prepare()
     if inst:                                   # already running: open one more window on the same app
         url, stop = 'http://127.0.0.1:%d/?t=%s' % (inst['port'], inst['token']), (lambda: None)
     else:
         url, stop = server.start()
-    webview.create_window('MenaProp %s' % server.VERSION, url, width=1360, height=920, min_size=(900, 620),
-                          background_color='#151514', text_select=True)
+    if '--setup' in sys.argv[1:]:              # opened by MenaProp-Setup.exe: go on with the first-run checklist
+        url += '&setup=1'
+    # no Windows title bar: the page draws its own minimise / maximise / close buttons (app/winctl.py, winctl.js)
+    win = webview.create_window('MenaProp %s' % server.VERSION, url, width=1360, height=920, min_size=(900, 620),
+                                background_color='#ECECEC', text_select=True, frameless=True, easy_drag=False,
+                                js_api=winctl.WindowApi())
+    win.events.shown += lambda: winctl.round_corners(win)
     try:
         webview.start(gui='edgechromium', private_mode=False,
                       storage_path=os.path.join(server.APP_DIR, 'webview'))

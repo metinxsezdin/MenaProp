@@ -1,0 +1,149 @@
+# MenaProp on this computer: install folder, shortcuts, the "Installed apps" entry, uninstall (2026-12-05).
+# Used by setup/setup_main.py (MenaProp-Setup.exe) and by "MenaProp.exe --uninstall". Per user, no administrator
+# rights: the program goes to %LOCALAPPDATA%\Programs\MenaProp, the registry entry to HKEY_CURRENT_USER.
+# The user's own data is never touched here: %LOCALAPPDATA%\PropPipeline (settings, sign-ins) and Documents\MenaProp.
+import ctypes
+import os
+import shutil
+import subprocess
+import sys
+import zipfile
+
+NAME = 'MenaProp'
+REG = r'Software\Microsoft\Windows\CurrentVersion\Uninstall\MenaProp'
+NOWIN = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
+# everything Setup puts into the install folder; an update removes exactly these before unpacking the new ones
+MANAGED = ('MenaProp.exe', '_internal', 'run_prop.py', 'VERSION', 'tripo', 'substance', 'designer', 'prism')
+
+
+def target():
+    return os.path.join(os.environ.get('LOCALAPPDATA', os.path.expanduser('~')), 'Programs', NAME)
+
+
+def _folder(csidl):
+    buf = ctypes.create_unicode_buffer(260)
+    ctypes.windll.shell32.SHGetFolderPathW(None, csidl, None, 0, buf)
+    return buf.value
+
+
+def shortcuts():
+    """Start menu and desktop shortcut paths."""
+    return [os.path.join(d, NAME + '.lnk') for d in (_folder(0x02), _folder(0x10)) if d]     # PROGRAMS, DESKTOPDIRECTORY
+
+
+def installed_version(tgt=None):
+    try:
+        with open(os.path.join(tgt or target(), 'VERSION'), encoding='utf-8') as f:
+            return f.read().strip()
+    except OSError:
+        return ''
+
+
+def in_use(tgt=None):
+    """True while the installed MenaProp.exe is running (Windows keeps a running exe locked against writing)."""
+    exe = os.path.join(tgt or target(), NAME + '.exe')
+    if not os.path.isfile(exe):
+        return False
+    try:
+        with open(exe, 'r+b'):
+            return False
+    except OSError:
+        return True
+
+
+def _make_shortcut(lnk, exe):
+    # Windows has no simple API for .lnk files; its own script host writes them. Paths travel in the environment, so
+    # no quoting is needed. Hidden, a second or two.
+    env = dict(os.environ, MP_LNK=lnk, MP_EXE=exe, MP_DIR=os.path.dirname(exe))
+    cmd = ("$s=(New-Object -ComObject WScript.Shell).CreateShortcut($env:MP_LNK);$s.TargetPath=$env:MP_EXE;"
+           "$s.WorkingDirectory=$env:MP_DIR;$s.IconLocation=$env:MP_EXE+',0';$s.Description='MenaProp';$s.Save()")
+    subprocess.run(['powershell', '-NoProfile', '-NonInteractive', '-Command', cmd], env=env, creationflags=NOWIN,
+                   capture_output=True, timeout=60, check=False)
+    return os.path.isfile(lnk)
+
+
+def _register(tgt, version, size_kb):
+    import winreg
+    exe = os.path.join(tgt, NAME + '.exe')
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, REG) as k:
+        for name, val in (('DisplayName', NAME), ('DisplayVersion', version), ('Publisher', NAME),
+                          ('InstallLocation', tgt), ('DisplayIcon', exe), ('UninstallString', '"%s" --uninstall' % exe)):
+            winreg.SetValueEx(k, name, 0, winreg.REG_SZ, val)
+        for name, val in (('NoModify', 1), ('NoRepair', 1), ('EstimatedSize', int(size_kb))):
+            winreg.SetValueEx(k, name, 0, winreg.REG_DWORD, val)
+
+
+def _registered():
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, REG) as k:
+            return str(winreg.QueryValueEx(k, 'InstallLocation')[0])
+    except OSError:
+        return ''
+
+
+def install(payload, progress=lambda done, total, label: None, tgt=None):
+    """Unpack payload (a zip of the program folder) into the install folder, then shortcuts and the Installed-apps
+    entry. An existing installation is updated in place: only the program's own files are replaced."""
+    tgt = tgt or target()
+    if in_use(tgt):
+        raise RuntimeError('MenaProp is open. Close it, then press Install again.')
+    os.makedirs(tgt, exist_ok=True)
+    base = os.path.realpath(tgt)
+    with zipfile.ZipFile(payload) as z:
+        items = [i for i in z.infolist() if not i.is_dir()]
+        for i in items:                               # refuse a payload that would write outside the folder
+            if not os.path.realpath(os.path.join(base, i.filename)).startswith(base + os.sep):
+                raise RuntimeError('The installer file is damaged.')
+        progress(0, 1, 'Preparing')
+        for name in MANAGED:
+            p = os.path.join(tgt, name)
+            if os.path.isdir(p):
+                shutil.rmtree(p)
+            elif os.path.isfile(p):
+                os.remove(p)
+        total, done = sum(i.file_size for i in items) or 1, 0
+        for i in items:
+            z.extract(i, tgt)
+            done += i.file_size
+            progress(done, total, 'Copying files')
+    exe = os.path.join(tgt, NAME + '.exe')
+    if not os.path.isfile(exe):
+        raise RuntimeError('The installer file is incomplete (MenaProp.exe is missing).')
+    progress(1, 1, 'Adding shortcuts')
+    made = [_make_shortcut(lnk, exe) for lnk in shortcuts()]
+    _register(tgt, installed_version(tgt), total / 1024)
+    return {'target': tgt, 'exe': exe, 'shortcuts': all(made) and bool(made)}
+
+
+def uninstall():
+    """MenaProp.exe --uninstall (from Windows' Installed apps). Asks first, removes the program, keeps the user's data."""
+    box = ctypes.windll.user32.MessageBoxW
+    here = os.path.dirname(os.path.abspath(sys.executable))
+    reg = _registered()
+    if not getattr(sys, 'frozen', False) or not reg or os.path.normcase(os.path.realpath(reg)) != os.path.normcase(os.path.realpath(here)):
+        box(None, 'This copy of MenaProp was not installed with MenaProp Setup, so there is nothing to remove.', NAME, 0x40)
+        return 1
+    if box(None, 'Remove MenaProp from this computer?\n\nYour objects (Documents\\MenaProp), settings and sign-ins are kept.',
+           'Remove MenaProp', 0x24) != 6:            # question icon, Yes / No; 6 = Yes
+        return 0
+    others = subprocess.run(['tasklist', '/FI', 'IMAGENAME eq MenaProp.exe', '/FO', 'CSV', '/NH'], capture_output=True,
+                            text=True, creationflags=NOWIN).stdout.count('MenaProp.exe')
+    if others > 1:
+        box(None, 'MenaProp is still open. Close it, then remove it again.', NAME, 0x30)
+        return 1
+    for lnk in shortcuts():
+        try:
+            os.remove(lnk)
+        except OSError:
+            pass
+    try:
+        import winreg
+        winreg.DeleteKey(winreg.HKEY_CURRENT_USER, REG)
+    except OSError:
+        pass
+    # This exe cannot delete its own folder while it runs: a hidden command waits a few seconds, then removes it.
+    subprocess.Popen('ping -n 4 127.0.0.1 >nul & rmdir /s /q "%s"' % here, shell=True, cwd=os.environ.get('TEMP') or 'C:\\',
+                     creationflags=NOWIN | getattr(subprocess, 'DETACHED_PROCESS', 0), close_fds=True)
+    box(None, 'MenaProp was removed. Your objects and settings were kept.', NAME, 0x40)
+    return 0

@@ -36,8 +36,9 @@ def say(msg):
 
 def config():
     if not os.path.isfile(CFG) or not json.load(open(CFG, encoding='utf-8')).get('blender'):
-        subprocess.run(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', os.path.join(HERE, 'install.ps1')],
-                       check=False, creationflags=NOWIN)
+        sys.path.insert(0, os.path.join(HERE, 'app'))          # from source; inside MenaProp.exe machine is built in
+        import machine
+        machine.write_config(HERE)
     with open(CFG, encoding='utf-8') as f:
         return json.load(f)
 

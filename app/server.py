@@ -46,6 +46,7 @@ import chat  # noqa: E402
 import hunyuan3d  # noqa: E402
 import higgsfield_mcp  # noqa: E402
 import unity_agent  # noqa: E402
+import machine  # noqa: E402
 from run_prop import MATERIAL_PARAMS, material_values, painter_open, PAINTER_OPEN  # noqa: E402
 
 APP_DIR = os.path.join(os.environ.get('LOCALAPPDATA', os.path.expanduser('~')), 'PropPipeline', 'app')
@@ -167,10 +168,7 @@ def config():
         with open(CFG, encoding='utf-8') as f:
             return json.load(f)
     except (OSError, ValueError):
-        subprocess.run(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', os.path.join(ROOT, 'install.ps1')],
-                       check=False, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
-        with open(CFG, encoding='utf-8') as f:
-            return json.load(f)
+        return machine.write_config(ROOT)          # first start on this computer: find the programs once
 
 
 def tripo_status(force=False):
@@ -396,6 +394,7 @@ def run_pipeline(j, high_url=None, material_only=False, edit_low=None, painter_p
     steps = [('aligning', 'Blender: aligning the low to the high'), ('making the low', 'Blender: making the low from the HD + colour bake'),
              ('Substance Painter', 'Substance Painter: bake + material + export'),
              ('Painter started', 'Substance Painter is running (hidden)'), ('result: OK', 'Render and maps are being prepared'),
+
              ('downloaded', 'Models downloaded'), ('your edited low', 'Blender: your mesh + colour bake'),
              ('preparing your copy', 'Painter: preparing your copy'), ('your Painter project', 'Painter: exporting your paint')]
     failed = None
@@ -1617,6 +1616,62 @@ def update_set(src):
     return update_check(force=True)
 
 
+# ------------------------------------------------------------------ first run: the tool checklist
+# settings.json: 'onboarded' (the first-run screen was finished) and 'setup_later' (optional rows put off).
+# Someone who already has objects and never saw the screen is not sent to it; "/?setup=1" opens it any time.
+def setup_needed():
+    s = settings_get()
+    return not s.get('onboarded') and not ('onboarded' not in s and JOBS)
+
+
+def setup_state(recheck=False):
+    s = settings_get()
+    if recheck:
+        machine.write_config(ROOT)
+        machine.refresh_slow(force=True)
+        UNITY_CACHE['data'] = None
+    data = machine.checklist(ROOT, hunyuan3d.configured(), unity_status(), higgsfield_mcp.connected(),
+                             s.get('setup_later') or [])
+    data.update(version=VERSION, onboarded=bool(s.get('onboarded')))
+    return data
+
+
+def setup_act(d, port):
+    a = str(d.get('id') or '')
+    if a == 'recheck':
+        return setup_state(recheck=True)
+    if a.startswith('link:') and a[5:] in machine.LINKS:
+        webbrowser.open(machine.LINKS[a[5:]])
+    elif a.startswith('locate:'):
+        machine.locate(a[7:], d.get('value'))
+        return setup_state(recheck=True)
+    elif a.startswith('later:') and a[6:] in ('prism', 'unity', 'higgsfield'):
+        settings_set(setup_later=sorted(set(settings_get().get('setup_later') or []) | {a[6:]}))
+    elif a == 'claude-login':
+        machine.claude_login()
+    elif a == 'tripo-connect':
+        machine.tripo_connect()
+    elif a == 'hunyuan-key':
+        key = str(d.get('value') or '').strip()
+        if not re.fullmatch(r'[!-~]{16,300}', key):
+            raise ValueError('That does not look like a key.')
+        cfg = dict(hunyuan3d.settings(), api_key=key)
+        os.makedirs(APP_DIR, exist_ok=True)
+        with open(hunyuan3d.CONFIG, 'w', encoding='utf-8') as f:
+            json.dump(cfg, f, indent=1)
+    elif a == 'unity-pick':
+        if not str(d.get('value') or '').strip():
+            raise ValueError('Pick the folder that holds Assets and ProjectSettings.')
+        unity_set(d.get('value'))
+    elif a == 'higgsfield':
+        webbrowser.open(higgsfield_mcp.connect_url(port))
+    elif a == 'done':
+        settings_set(onboarded=True)
+    else:
+        raise ValueError('unknown setup action')
+    return setup_state()
+
+
 def public(j):
     d = {k: v for k, v in j.items() if k not in ('log', 'chat', 'paid_request', 'prism_request')}
     d['prism_defaults'] = prism_defaults(j)
@@ -1680,11 +1735,12 @@ class Handler(BaseHTTPRequestHandler):
         u = urllib.parse.urlparse(self.path)
         q = urllib.parse.parse_qs(u.query)
         if u.path == '/':
-            html = (open(os.path.join(RES, 'index.html'), encoding='utf-8').read()
+            page = 'onboard.html' if (q.get('setup') or (setup_needed() and not q.get('app'))) else 'index.html'
+            html = (open(os.path.join(RES, page), encoding='utf-8').read()
                     .replace('__TOKEN__', TOKEN).replace('__VER__', VERSION))
             return self._send(200, html, 'text/html; charset=utf-8',
                               {'Content-Security-Policy': "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self' blob: data:; frame-ancestors 'none'"})
-        if u.path in ('/app.css', '/app.js', '/viewer.js'):        # the page's own code (no token needed)
+        if u.path in ('/app.css', '/app.js', '/viewer.js', '/onboard.css', '/onboard.js', '/winctl.js'):        # the page's own code (no token needed)
             with open(os.path.join(RES, u.path[1:]), 'rb') as f:
                 return self._send(200, f.read(), 'text/css; charset=utf-8' if u.path.endswith('.css')
                                   else 'text/javascript; charset=utf-8')
@@ -1695,6 +1751,21 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(404, {'error': 'file'})
             with open(p, 'rb') as f:
                 return self._send(200, f.read(), 'text/javascript; charset=utf-8', {'Cache-Control': 'max-age=86400'})
+        m = re.fullmatch(r'/fonts/([A-Za-z-]{2,40}\.ttf)', u.path)       # the typefaces of the page (app/fonts)
+        if m:
+            p = os.path.join(RES, 'fonts', m.group(1))
+            if not os.path.isfile(p):
+                return self._send(404, {'error': 'file'})
+            with open(p, 'rb') as f:
+                return self._send(200, f.read(), 'font/ttf', {'Cache-Control': 'max-age=604800'})
+        m = re.fullmatch(r'/logos/([a-z]{2,20}\.(svg|png))', u.path)      # the tools' logos on the first-run rack
+        if m:
+            p = os.path.join(RES, 'logos', m.group(1))
+            if not os.path.isfile(p):
+                return self._send(404, {'error': 'file'})
+            with open(p, 'rb') as f:
+                return self._send(200, f.read(), 'image/svg+xml' if m.group(2) == 'svg' else 'image/png',
+                                  {'Cache-Control': 'max-age=86400'})
         if u.path == '/hf/callback':
             try:
                 if (q.get('error') or [''])[0]:
@@ -1711,6 +1782,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(403, {'error': 'token'})
         if u.path == '/api/ping':
             return self._send(200, {'ok': True})
+        if u.path == '/api/setup':
+            return self._send(200, setup_state())
         if u.path == '/api/state':
             cfg = {}
             try:
@@ -1785,6 +1858,8 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if u.path == '/api/jobs':
                 return self._send(200, public(new_job(d)))
+            if u.path == '/api/setup':
+                return self._send(200, setup_act(d, self.server.server_address[1]))
             if u.path == '/api/tripo-check':
                 return self._send(200, {'tripo': tripo_status(force=True)})
             if u.path == '/api/master/chat':
@@ -2005,6 +2080,12 @@ def fix_streams():
 INSTANCE_LOCK = []
 
 
+class Server(ThreadingHTTPServer):
+    # Windows lets a second process bind a port that is already in use when address reuse is on (the default here):
+    # two apps then shared one port and each got some of the other's requests. Off = the next free port is taken.
+    allow_reuse_address = False
+
+
 def lock_state_folder():
     """Hold APP_DIR\\instance.lock for the life of the process. A second server on the same state folder would keep its
     own copy of the jobs in memory and overwrite jobs.json (a setting changed in one was lost in the other)."""
@@ -2033,7 +2114,7 @@ def start():
     srv = None
     for port in PORTS:
         try:
-            srv = ThreadingHTTPServer(('127.0.0.1', port), Handler)
+            srv = Server(('127.0.0.1', port), Handler)
             break
         except OSError:
             continue

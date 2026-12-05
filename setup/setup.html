@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MenaProp Setup</title>
+<link rel="stylesheet" href="onboard.css">
+</head>
+<body>
+<!-- MenaProp-Setup.exe: the same rack as the first-run screen, before power-on. Switching it on installs the program
+     (setup_main.py), then MenaProp opens on the live rack. Drawn by app/onboard.js in MP_SETUP mode. -->
+<main class="bay off" id="bay">
+  <header class="ph">
+    <div class="logo" id="logo"><img src="logos/menaprop.png" alt="MenaProp" draggable="false"></div>
+    <span class="vtag mono" id="powerText"></span>
+    <div class="titles"><h1 id="h">Install MenaProp</h1><p id="sub"></p></div>
+    <div class="runarea">
+      <button class="link" id="skip" hidden></button>
+      <span class="note" id="note"></span>
+      <button class="run" id="run" disabled><span id="runIcon"></span><span id="runText">Install</span></button>
+      <div class="winctl" id="winctl"></div>
+    </div>
+  </header>
+  <div class="field" id="field"></div>
+  <!-- the first thing a new user sees: what MenaProp is, before anything is installed. Skipped when updating. -->
+  <section class="intro" id="intro" hidden>
+    <img class="ilogo" src="logos/menaprop.png" alt="">
+    <h1>MenaProp</h1>
+    <p class="isub">One concept image in, a game-ready 3D prop out.</p>
+    <button class="run" id="introGo"><span>Continue</span><svg class="i" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></button>
+  </section>
+</main>
+<script>
+const TOKEN = '';
+const I = {info: null, state: 'idle', pct: 0, label: '', error: ''};        // idle / busy / done
+window.MP_SETUP = {
+  state: {required: [], optional: [], version: ''},
+  header() {
+    const i = I.info, upd = !!(i && i.installed), same = upd && i.installed === i.version;
+    let h = upd ? 'Update MenaProp' : 'Install MenaProp';
+    let sub = !i ? '' : upd ? (same ? `Version ${i.version} is already installed. Installing again repairs it.`
+      : `Version ${i.installed} is installed. This replaces it with ${i.version}; your objects and settings stay.`)
+      : 'Installs for your Windows account in under a minute. No administrator rights are needed.';
+    let note = i ? i.target : '', cls = '', btn = upd ? (same ? 'Install again' : 'Update') : 'Install', on = !!(i && i.payload);
+    if (i && !i.payload) { note = 'This Setup was started from source and has no program inside.'; cls = 'bad'; }
+    if (I.state === 'busy') { h = upd ? 'Updating' : 'Installing'; note = `${I.label} · ${I.pct}%`; btn = I.pct + '%'; on = false; }
+    if (I.state === 'done') { h = 'MenaProp is installed'; sub = 'Opening the rack to patch your tools…'; note = 'Installed'; cls = 'ok'; btn = 'Opening…'; on = false; }
+    if (I.error) { note = I.error; cls = 'bad'; }
+    document.getElementById('powerText').textContent = i ? 'v' + i.version : '';
+    return {h, sub, note, cls, btn, icon: 'power', on};
+  },
+  async run() {
+    if (I.state !== 'idle') return;
+    I.state = 'busy'; I.error = ''; I.pct = 0; I.label = 'Preparing'; window.MP_REDRAW();
+    await window.pywebview.api.install();
+  },
+};
+function onProgress(pct, label) { I.pct = pct; I.label = label; window.MP_REDRAW(); }
+function onDone(error) {
+  if (error) { I.state = 'idle'; I.error = error; return window.MP_REDRAW(); }
+  I.state = 'done'; I.pct = 100;
+  document.getElementById('bay').classList.remove('off');
+  window.MP_REDRAW();
+  setTimeout(() => window.pywebview.api.launch(), 1400);
+}
+const showIntro = on => { document.getElementById('intro').hidden = !on; document.getElementById('bay').classList.toggle('intro-on', on); };
+document.getElementById('introGo').onclick = () => showIntro(false);
+window.addEventListener('pywebviewready', async () => {
+  I.info = await window.pywebview.api.info();
+  showIntro(!I.info.installed);                       // an update goes straight to the rack
+  window.MP_REDRAW();
+});
+setTimeout(() => { if (!window.pywebview) showIntro(true); }, 1200);          // opened as a plain page (preview)
+</script>
+<script src="onboard.js"></script>
+<script src="winctl.js"></script>
+</body>
+</html>

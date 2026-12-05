@@ -9,21 +9,32 @@
 </head>
 <body>
 <div class="app">
+  <header class="topbar">
+    <button class="rbtn fill" id="menuBtn" title="Show / hide the library"><svg class="i" viewBox="0 0 24 24"><path d="M4 12h16"/><path d="M4 6h16"/><path d="M4 18h16"/></svg></button>
+    <div class="logo"><img src="logos/menaprop.png" alt="MenaProp" draggable="false"></div>
+    <div class="brand"><b>MenaProp</b><span>Prop Studio <i id="ver"></i></span></div>
+    <span class="sp"></span>
+    <button class="spill" id="topSearch" title="Search the library (Ctrl K)"><svg class="i" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg><span>Search props, kits…</span></button>
+    <div class="bellwrap">
+      <button class="rbtn" id="bellBtn" title="Status of the tools"><svg class="i" viewBox="0 0 24 24"><path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"/></svg><i class="belldot" id="bellDot" hidden></i></button>
+      <div class="bellpop" id="bellPop" hidden><div class="tools" id="chips"></div><div class="quiet" id="bellQuiet">Every tool is connected.</div><div class="spend" id="spend" hidden></div></div>
+    </div>
+    <button class="newbtn" id="newBtn"><svg class="i" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M12 5v14"/></svg><span>New object</span></button>
+    <div class="winctl" id="winctl"></div>
+  </header>
+  <div class="titlerow"><header class="chead" id="chead" hidden></header><button class="rbtn" id="nvBack" title="Back" hidden><svg class="i" viewBox="0 0 24 24"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg></button><div class="pstack"><h1 class="ptitle" id="ptitle">MenaProp</h1><p class="psub" id="psub" hidden>One concept image in, a game-ready 3D prop out.</p></div><button class="hbtn" id="nvCancel" hidden>Cancel</button></div>
+  <div class="cols">
   <aside class="side">
-    <div class="brand"><b>MenaProp</b><span id="ver"></span></div>
-    <button class="item" id="masterBtn" style="margin:0 8px 6px;width:auto"><span class="ph mst">M</span><span class="t"><div class="n">All objects</div><div class="s" id="masterSub">Main chat</div></span><i class="dot" id="masterDot" hidden></i></button>
-    <button class="newbtn" id="newBtn">+ New object</button>
-    <div class="lsearch"><input id="lQ" placeholder="Search assets" autocomplete="off"><button id="lGrid" title="Grid / list">▦</button></div>
+    <div class="plib" id="plib" hidden><span class="ptile"><svg class="i" viewBox="0 0 24 24"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/></svg></span><span class="pt"><select id="pLib" title="Prism project"></select><small>Prism project</small></span><button id="pLibRefresh" title="Read the Prism project again">↻</button></div>
+    <button class="item" id="masterBtn"><span class="ph mst">M</span><span class="t"><div class="n">All objects</div><div class="s" id="masterSub">Main chat</div></span><i class="dot" id="masterDot" hidden></i></button>
+    <div class="lsearch"><label class="lq"><svg class="i" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg><input id="lQ" placeholder="Search assets, products…" autocomplete="off"><kbd>Ctrl K</kbd></label><button id="lGrid" title="Grid / list"><svg class="i" viewBox="0 0 24 24"><rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/></svg></button></div>
     <div class="lfilt" id="lFilt"></div>
-    <div class="plib" id="plib" hidden><select id="pLib" title="Prism project"></select><button id="pLibRefresh" title="Read the Prism project again">↻</button></div>
     <div class="list" id="list"></div>
     <div class="mbar2" id="mbar" hidden></div>
-    <div class="tools" id="chips"></div>
-    <div class="spend" id="spend" hidden></div>
   </aside>
 
   <section class="chat">
-    <header class="chead" id="chead" hidden></header>
+    <div class="cardhead"><b>Conversation</b></div>
     <div class="thread" id="thread" hidden><div class="col" id="msgs"></div><div class="col" id="tail" style="margin-top:14px"></div><div class="col" id="prismBox" style="margin-top:14px"></div></div>
     <div class="composer" id="composer" hidden>
       <div class="col">
@@ -36,48 +47,55 @@
 
     <div class="assetv" id="assetv" hidden><div class="box" id="assetBox"></div></div>
     <div class="newv" id="newv" hidden>
-      <div class="box">
-        <h2>New object</h2>
-       <div id="paneTripo">
+      <div class="ncard nconcept">
+        <div class="dzone" id="paneTripo">
           <label class="drop" id="drop">
             <input type="file" id="file" accept="image/png,image/jpeg,image/webp" multiple>
-            <span class="big" id="dropBig">Drop the concept image or click</span>
-            <span class="hint2" id="dropHint">Show the whole object · PNG / JPG / WebP · up to 20 MB</span>
+            <span class="dicon"><svg class="i" viewBox="0 0 24 24"><path d="M10.3 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v10l-3.1-3.1a2 2 0 0 0-2.814.014L6 21"/><path d="m14 19.5 3-3 3 3"/><path d="M17 22v-5.5"/><circle cx="9" cy="9" r="2"/></svg></span>
+            <span class="big" id="dropBig">Drop your concept image here</span>
+            <span class="hint2" id="dropHint">One object per image · PNG, JPG or WebP · up to 20 MB</span>
           </label>
+          <div class="dbtns"><label class="bbtn" for="file"><svg class="i" viewBox="0 0 24 24"><path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"/></svg>Browse files</label><span>or</span><button class="hfbtn" id="hfBtn" type="button"><svg class="i" viewBox="0 0 24 24"><path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/><path d="M20 3v4"/><path d="M22 5h-4"/></svg>Pick from Higgsfield</button></div>
           <div class="batch" id="batch" hidden></div>
-          <p style="margin:8px 0 0;text-align:center"><button class="link" id="hfBtn" type="button">Pick from Higgsfield</button></p>
         </div>
-        <div id="paneFiles" hidden>
+        <div class="nfiles" id="paneFiles" hidden>
+          <h3>Start with your own model files</h3>
           <label class="f">High-poly file, textured (.glb / .fbx, full path)<input id="fHighFile" placeholder="C:\...\high.glb" autocomplete="off"></label>
           <label class="f">Low-poly file (optional; if empty it is made from the high)<input id="fLowFile" placeholder="leave empty" autocomplete="off"></label>
         </div>
-        <label class="f" id="nameRow">Object name (letters, digits, _)<input id="fName" placeholder="lantern1" autocomplete="off"></label>
-        <label class="f" id="assetRow"><span id="assetLbl">Prism asset</span><input id="fAsset" placeholder="Props/lantern1" autocomplete="off"></label>
-        <label class="f" id="provRow" hidden>Model generator<select id="fProv"><option value="tripo">Tripo</option><option value="hunyuan">Hunyuan 3D</option></select></label>
-        <details class="set"><summary>Settings</summary>
+        <div class="tips"><span><svg class="i" viewBox="0 0 24 24"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg>One object, nothing cropped</span><span><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>Plain, even background</span><span><svg class="i" viewBox="0 0 24 24"><path d="M16.466 7.5C15.643 4.237 13.952 2 12 2 9.239 2 7 6.477 7 12s2.239 10 5 10c.342 0 .677-.069 1-.2"/><path d="m15.194 13.707 3.814 1.86-1.86 3.814"/><path d="M19 15.57c-1.804.885-4.274 1.43-7 1.43-5.523 0-10-2.239-10-5s4.477-5 10-5c4.838 0 8.873 1.718 9.8 4"/></svg>Three-quarter view works best</span></div>
+      </div>
+      <div class="ncard nsetup">
+        <div class="nrow2">
+          <label class="f" id="nameRow">Object name<input id="fName" placeholder="e.g. lantern1" autocomplete="off"></label>
+          <label class="f" id="assetRow"><span id="assetLbl">Prism asset</span><input class="mono" id="fAsset" placeholder="Props/" autocomplete="off"></label>
+        </div>
+        <div class="f" id="provRow">3D model AI
+          <div class="mopts" id="mopts">
+            <button type="button" class="mopt" data-prov="tripo"><span class="mt"><svg class="i" viewBox="0 0 24 24"><path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/></svg></span><span class="mx"><b>Tripo</b><small>HD model · paid per model</small></span><i class="radio"></i></button>
+            <button type="button" class="mopt" data-prov="hunyuan"><span class="mt"><svg class="i" viewBox="0 0 24 24"><path d="m8 3 4 8 5-5 5 15H2L8 3z"/></svg></span><span class="mx"><b>Hunyuan 3D</b><small id="hyDesc">Needs a key (setup)</small></span><i class="radio"></i></button>
+          </div>
+          <select id="fProv" hidden><option value="tripo">Tripo</option><option value="hunyuan">Hunyuan 3D</option></select>
+        </div>
+        <label class="fv" id="mvRow"><span class="mx"><b>Four views first</b><small>AI draws front, left, back and right views before modeling, for better depth. One extra paid image job.</small></span><input type="checkbox" id="fMv"><i class="switch"></i></label>
+        <details class="set"><summary><b>Advanced</b><span id="advSum"></span></summary>
           <div class="row3">
             <label class="f">Low face limit<input id="fFaces" type="number" min="500" max="5000" step="100" value="5000"></label>
             <label class="f">High-poly detail<select id="fHigh"><option value="500000">500k</option><option value="1000000" selected>1M</option><option value="2000000">2M</option></select></label>
             <label class="f">Texture<select id="fSize"><option value="10" selected>1024</option><option value="11">2048</option></select></label>
           </div>
-          <label class="f" id="mvRow" style="flex-direction:row;align-items:center;gap:8px;color:var(--ink);font-size:13.5px"><input type="checkbox" id="fMv" style="width:auto"> Four views first (better depth; one extra Tripo image job)</label>
           <p style="margin:12px 0 0"><button class="link" id="modeLink" type="button">Start with my own model files (no Tripo)</button></p>
         </details>
-        <button class="go" id="start" disabled>Start</button>
+        <span class="nfill"></span>
         <p class="err" id="err"></p>
-        <p class="cost" id="costNote"></p>
+        <div class="nfoot"><div class="cost"><svg class="i" viewBox="0 0 24 24"><circle cx="8" cy="8" r="6"/><path d="M18.09 10.37A6 6 0 1 1 10.34 18"/><path d="M7 6h1v4"/><path d="m16.71 13.88.7.71-2.82 2.82"/></svg><span id="costNote"></span></div><button class="go" id="start" disabled>Start</button></div>
       </div>
     </div>
   </section>
 
   <aside class="view" id="view">
-    <nav class="vtabs" id="vtabs">
-      <button data-tab="3d">3D</button><button data-tab="img">Images</button><button data-tab="mat" id="tabMat">Material</button><button data-tab="prism">Prism</button><button data-tab="log">Log</button>
-      <span class="sp"></span><button id="vFull" title="Enlarge the panel">Enlarge</button>
-    </nav>
-    <div class="vpane" data-pane="3d">
-      <div class="stage" id="stage">
-        <div class="vbar">
+      <div class="stage light" id="stage">
+        <div class="vbar"><b class="vtitle">3D Viewer</b>
           <select id="vMode" title="View"><option value="pbr">Material</option><option value="basecolor">Base colour</option><option value="normal">Normal</option><option value="clay">Clay (shape)</option></select>
           <button id="vWire" title="Wireframe">Wireframe</button>
           <span class="sp"></span>
@@ -87,6 +105,11 @@
         </div>
         <div class="vmsg" id="vMsg">Select an object</div>
       </div>
+    <div class="vcard">
+    <nav class="vtabs" id="vtabs">
+      <button data-tab="mat" id="tabMat">Material</button><button data-tab="img">Images</button><button data-tab="prism">Prism</button><button data-tab="3d">Details</button><button data-tab="log">Log</button>
+    </nav>
+    <div class="vpane scroll" data-pane="3d">
       <div class="vstats" id="vstats"></div>
       <div class="vedit" id="vedit" hidden></div>
     </div>
@@ -95,21 +118,33 @@
     <div class="vpane scroll" data-pane="prism" hidden><div id="prismpanel"></div></div>
     <div class="vpane scroll" data-pane="log" hidden><div id="logpanel"></div></div>
     <div class="vpane scroll" data-pane="all" hidden><div id="allpanel"></div></div>
+    <button class="vopen" id="vFull" title="The model and its panel over the whole window">Open full viewer</button>
+    </div>
   </aside>
+  </div>
 </div>
 <div class="lb" id="lb"><img id="lbImg" alt=""></div>
 <div class="hfp" id="hfp" hidden><div class="win">
-  <div class="top"><b>Pick from Higgsfield</b><span class="s" id="hfInfo" style="color:var(--muted);font-size:12.5px"></span><span class="sp"></span>
-    <button class="hbtn" id="hfConnect" hidden></button><button class="hbtn" id="hfReload" title="Read again from Higgsfield">Refresh</button><button class="hbtn" id="hfClose">Close</button></div>
-  <div class="msg" id="hfGate" style="flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px" hidden>
-    <div>Sign in to Higgsfield once in your browser to browse your projects here.</div>
-    <button class="btn pri" id="hfGateBtn" style="padding:10px 22px;font-size:14px">Connect Higgsfield</button></div>
-  <div class="body"><div class="plist"><input id="hfSearch" placeholder="Search projects" autocomplete="off"><div id="hfProjects"></div></div>
-    <div class="grid"><div id="hfGrid"><div class="msg">Pick a project</div></div></div></div>
+  <aside class="hfside">
+    <div class="hfbrand"><span class="hflogo"><img src="/logos/higgsfield.png" alt=""></span><span class="mx"><b>Higgsfield</b><small id="hfState">Not connected</small></span></div>
+    <div class="hflabel">PROJECTS</div>
+    <input id="hfSearch" placeholder="Search projects" autocomplete="off">
+    <div class="plist" id="hfProjects"></div>
+    <button class="link" id="hfConnect" hidden></button>
+  </aside>
+  <section class="hfmain">
+    <div class="top"><b>Pick from Higgsfield</b><span class="sp"></span><button class="hbtn" id="hfReload" title="Read again from Higgsfield">Refresh</button><button class="rbtn fill" id="hfClose" title="Close"><svg class="i" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button></div>
+    <div class="msg" id="hfGate" style="flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px" hidden>
+      <div>Sign in to Higgsfield once in your browser to browse your projects here.</div>
+      <button class="btn pri" id="hfGateBtn" style="padding:10px 22px;font-size:14px">Connect Higgsfield</button></div>
+    <div class="body"><div class="grid"><div id="hfGrid"><div class="msg">Pick a project</div></div></div></div>
+    <div class="hffoot"><div class="sel" id="hfSel"><span class="s" id="hfInfo"></span></div><button class="hbtn" id="hfCancel">Cancel</button><button class="cta" id="hfUse" disabled>Use this image<svg class="i" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></button></div>
+  </section>
 </div></div>
 
 <script>const TOKEN = '__TOKEN__';</script>
 <script src="/app.js?v=__VER__"></script>
+<script src="/winctl.js?v=__VER__"></script>
 <script type="module" src="/viewer.js?v=__VER__"></script>
 </body>
 </html>

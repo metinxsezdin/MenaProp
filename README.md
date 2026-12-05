@@ -37,6 +37,16 @@ Python is **not** needed when you run `MenaProp.exe`. It is needed only to run f
 
 ## Getting it running
 
+**With Setup** (the way for everyone outside the team): run `MenaProp-Setup-<version>.exe`. It installs for the
+current Windows account (`%LOCALAPPDATA%\Programs\MenaProp`, no administrator rights), adds the Start menu and desktop
+shortcuts and an "Installed apps" entry (uninstall from there), then opens MenaProp on the first-run screen:
+a patch bay: the six pipeline stages as modules and the tools on a shelf. A tool found on the computer is
+patched to its stage with a cable; for one that is not, drag its plug into the socket (or press its button) to sign
+in, connect or locate it. When every required socket is lit: "Create your first object". Running a newer Setup updates the installation; objects
+and settings are kept. Build it with `powershell -ExecutionPolicy Bypass -File setupuild_setup.ps1`
+(output `dist\MenaProp-Setup-<version>.exe`, not code-signed). The checklist can be opened again any time with the
+"Open setup" chip at the bottom left (shown when something is missing).
+
 **From a release zip** (no Python): unpack `MenaProp-<version>.zip` anywhere and keep the folder as it is: the exe in
 `dist\MenaProp\` finds the pipeline files (`run_prop.py`, `tripo\`, `substance\`, `designer\`, `prism\`) by looking
 in the folders above it. Double-click `MenaProp.cmd`.
@@ -57,10 +67,10 @@ than the app sources.
 
 ## First-run setup
 
-1. **Machine setup** (automatic): the first start runs `install.ps1`. It finds Painter and Blender, writes
+1. **Machine setup** (automatic): the first start finds Painter, Blender and Designer (`app/machine.py`), writes
    `%LOCALAPPDATA%\PropPipeline\config.json` (program paths and the runs folder, default `Documents\MenaProp\runs`)
    and copies the job hook into Painter's `python\startup` folder (it does nothing unless the app starts Painter).
-   Run `install.ps1` again after installing a new Painter or Blender.
+   After installing a new Painter or Blender: "Check again" on the setup screen (`install.ps1` is the old way).
 2. **Tripo** in Claude Code (once, in a command prompt; sign in with your own Tripo account):
    ```
    claude mcp add --transport http --scope user tripo https://msapi.tripo3d.ai/mcp

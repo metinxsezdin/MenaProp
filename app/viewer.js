@@ -76,12 +76,12 @@ modeSel.onchange = () => { modeSel.dataset.mode = modeSel.value; applyMode(modeS
 const bgBtn = document.getElementById('vBg');
 function setBg(light) {
   stage.classList.toggle('light', light);
-  const col = light ? 0xd9d7d2 : 0x1a1a1a;
+  const col = light ? 0xeeedeb : 0x1a1a1a;
   scene.background = new THREE.Color(col); renderer.setClearColor(col);
   bgBtn.textContent = light ? 'Dark' : 'Light';
-  localStorage.setItem('mp.bg', light ? 'light' : 'dark');
+  localStorage.setItem('mp.bg2', light ? 'light' : 'dark');
 }
 bgBtn.onclick = () => setBg(!stage.classList.contains('light'));
-setBg(localStorage.getItem('mp.bg') === 'light');
+setBg(localStorage.getItem('mp.bg2') !== 'dark');          // light unless the user chose dark
 document.getElementById('vReset').onclick = () => { if (model) { resize(); frame(model); } };
 window.dispatchEvent(new Event('viewer-ready'));

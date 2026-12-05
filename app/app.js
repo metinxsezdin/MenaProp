@@ -616,7 +616,7 @@ document.querySelector('.chat').addEventListener('click', async e => {
   if (act === 'prismclose') { $('prismBox').innerHTML = ''; return; }
   if (act === 'prismsend') { sendPrism(j, b); return; }
   if (act === 'prismreload') { loadPrismProjects(true); return; }
-  if (act === 'view3d') { showTab('3d'); $('view').classList.add('open'); $('vFull').textContent = 'Close (Esc)'; window.dispatchEvent(new Event('resize')); return; }
+  if (act === 'view3d') { showTab('3d'); $('view').classList.add('open'); $('vFull').textContent = 'Close full viewer (Esc)'; window.dispatchEvent(new Event('resize')); return; }
   if (act === 'cancel' && !confirm('Cancel the job? Tripo tasks that already started may keep running on Tripo.')) return;
   if (act === 'resume' && !confirm('Continue the job where it stopped? Finished Tripo tasks are not charged again; unfinished ones may start again.')) return;
   if (act === 'delete' && !confirm(`Remove "${j.name}" from the list? Its files stay in its folder.`)) return;
@@ -666,7 +666,7 @@ document.addEventListener('click', e => { if (!e.target.closest('#menu') && $('m
 $('lb').onclick = () => $('lb').classList.remove('on');
 document.addEventListener('keydown', e => {
   if (e.key !== 'Escape') return;
-  $('lb').classList.remove('on'); $('view').classList.remove('open', 'full'); $('vFull').textContent = 'Enlarge';
+  $('lb').classList.remove('on'); $('view').classList.remove('open', 'full'); $('vFull').textContent = 'Open full viewer';
   window.dispatchEvent(new Event('resize'));
 });
 
@@ -676,7 +676,11 @@ function setMode(m) {
   mode = m;
   $('paneTripo').hidden = m !== 'tripo'; $('paneFiles').hidden = m !== 'files';
   $('modeLink').textContent = m === 'tripo' ? 'Start with my own model files (no Tripo)' : 'Start from a concept image (Tripo)';
-  $('provRow').hidden = m !== 'tripo' || !HUNYUAN;
+  $('provRow').hidden = m !== 'tripo';
+  if (!HUNYUAN && $('fProv').value === 'hunyuan') $('fProv').value = 'tripo';
+  document.querySelectorAll('#mopts .mopt').forEach(b => { b.classList.toggle('on', b.dataset.prov === $('fProv').value); b.disabled = b.dataset.prov === 'hunyuan' && !HUNYUAN; });
+  $('hyDesc').textContent = HUNYUAN ? (HUNYUAN_MODEL || 'Tencent') + ' · paid per model' : 'Needs a key (setup)';
+  $('advSum').textContent = `${$('fFaces').value} faces · ${$('fHigh').selectedOptions[0].textContent} detail · ${$('fSize').selectedOptions[0].textContent} px`;
   const hy = HUNYUAN && $('fProv').value === 'hunyuan';
   $('mvRow').hidden = m !== 'tripo' || hy; const mv = !$('mvRow').hidden && $('fMv').checked;
   const many = m === 'tripo' && batch.length > 1;
@@ -691,6 +695,8 @@ $('fProv').value = localStorage.getItem('mp.prov') || 'tripo';
 $('fMv').onchange = () => setMode(mode);
 $('fProv').onchange = () => { localStorage.setItem('mp.prov', $('fProv').value); setMode(mode); };
 $('modeLink').onclick = () => setMode(mode === 'tripo' ? 'files' : 'tripo');
+$('mopts').onclick = e => { const b = e.target.closest('.mopt'); if (b && !b.disabled) { $('fProv').value = b.dataset.prov; $('fProv').onchange(); } };
+['fFaces', 'fHigh', 'fSize'].forEach(id => $(id).addEventListener('input', () => setMode(mode)));
 function validate() {
   if (mode === 'tripo' && batch.length > 1) { $('start').disabled = false; return; }
   const nameOk = /^[A-Za-z0-9_]{1,60}$/.test($('fName').value.trim());
@@ -726,7 +732,7 @@ $('batch').addEventListener('click', e => {
 function resetNew() {
   image = null; hfId = null; batch = []; assetTouched = false; $('fAsset').value = ''; $('fName').value = ''; $('fHighFile').value = ''; $('fLowFile').value = '';
   $('drop').querySelectorAll('img').forEach(x => x.remove()); $('file').value = '';
-  $('dropBig').textContent = 'Drop the concept image or click'; $('dropHint').textContent = 'Show the whole object · PNG / JPG / WebP · up to 20 MB';
+  $('dropBig').textContent = 'Drop your concept image here'; $('dropHint').textContent = 'One object per image · PNG, JPG or WebP · up to 20 MB';
 }
 function takeFile(f) {
   if (!f) return;
@@ -770,7 +776,7 @@ $('start').onclick = async () => {
 setMode('tripo');
 
 // ---------------- Higgsfield: pick a generated image as the concept (read-only; listing goes through Claude, so it is slow)
-const HFP = {projects: null, project: null, path: [], folders: [], images: [], cursor: null, loading: false};
+const HFP = {projects: null, project: null, path: [], folders: [], images: [], cursor: null, loading: false, sel: null};
 const hfFolder = () => HFP.path.length ? HFP.path[HFP.path.length - 1].id : null;
 function hfRenderProjects() {
   const q = $('hfSearch').value.trim().toLowerCase();
@@ -781,7 +787,7 @@ function hfRenderProjects() {
 function hfRenderGrid(err) {
   const cells = HFP.images.map(i => `<button data-img="${esc(i.id)}"><img loading="lazy" src="/hf/${encodeURIComponent(i.id)}?t=${TOKEN}" alt="">${i.liked ? '<span class="lk">♥</span>' : ''}</button>`).join('');
   const crumbs = !HFP.project ? '' : `<div class="crumbs">` + (HFP.path.length ? `<button data-up="0">${esc(HFP.project.name)}</button>` : `<b>${esc(HFP.project.name)}</b>`)
-    + HFP.path.map((f, i) => ' / ' + (i < HFP.path.length - 1 ? `<button data-up="${i + 1}">${esc(f.name)}</button>` : `<b>${esc(f.name)}</b>`)).join('')
+    + HFP.path.map((f, i) => '<i>›</i>' + (i < HFP.path.length - 1 ? `<button data-up="${i + 1}">${esc(f.name)}</button>` : `<b>${esc(f.name)}</b>`)).join('')
     + (HFP.path.length ? '' : ' <span>· all folders</span>') + '</div>';
   const folds = HFP.folders.length ? `<div class="fold">${HFP.folders.map(f => `<button data-folder="${esc(f.id)}" data-fname="${esc(f.name)}">${esc(f.name)}</button>`).join('')}</div>` : '';
   $('hfGrid').innerHTML = err ? crumbs + `<div class="msg">${esc(err)}</div>`
@@ -790,7 +796,8 @@ function hfRenderGrid(err) {
       + (HFP.loading ? `<div class="msg">Reading images…</div>`
          : HFP.cursor ? '<div class="btns" style="justify-content:center"><button class="btn" id="hfMore">Load more</button></div>'
          : cells ? '' : '<div class="msg">No generated images here</div>');
-  $('hfInfo').textContent = HFP.project ? `${HFP.images.length} images` : '';
+  if (HFP.sel && !HFP.images.some(i => i.id === HFP.sel)) HFP.sel = null;
+  hfMark();
 }
 async function hfLoadProjects(force) {
   HFP.projects = null; hfRenderProjects();
@@ -818,9 +825,10 @@ function hfDirect(on) {
   const was = HF_DIRECT; HF_DIRECT = on;
   const b = $('hfConnect'); b.hidden = false;
   b.textContent = on ? 'Disconnect' : 'Connect Higgsfield'; b.hidden = !on; $('hfReload').hidden = !on;
+  $('hfState').textContent = on ? 'Connected' : 'Not connected'; document.querySelector('#hfp .hffoot').hidden = !on;
   b.title = 'Remove the Higgsfield sign-in from this computer.';
   document.querySelector('#hfp .body').hidden = !on; $('hfGate').hidden = on;
-  if (!on) { HFP.projects = null; HFP.project = null; HFP.path = []; HFP.images = []; HFP.folders = []; $('hfInfo').textContent = ''; }
+  if (!on) { HFP.projects = null; HFP.project = null; HFP.path = []; HFP.images = []; HFP.folders = []; HFP.sel = null; hfMark(); }
   if (on && !$('hfp').hidden && HFP.projects === null) hfLoadProjects(false);
 }
 $('hfConnect').onclick = async () => {
@@ -842,15 +850,26 @@ $('hfp').addEventListener('click', e => {
   if (up) { HFP.path = HFP.path.slice(0, +up.dataset.up); HFP.loading = false; hfLoadImages(false); return; }
   if (e.target.closest('#hfMore')) { hfLoadImages(true); return; }
   const b = e.target.closest('[data-img]');
-  if (b) {
-    hfId = b.dataset.img; image = 'higgsfield'; $('err').textContent = '';
+  if (b) { HFP.sel = b.dataset.img; hfMark(); }
+});
+$('hfGrid').addEventListener('dblclick', e => { const b = e.target.closest('[data-img]'); if (b) hfPick(b.dataset.img); });
+function hfMark() {                              // one image is selected; "Use this image" takes it
+  document.querySelectorAll('#hfGrid [data-img]').forEach(x => x.classList.toggle('on', x.dataset.img === HFP.sel));
+  const where = HFP.project ? [HFP.project.name].concat(HFP.path.map(f => f.name)).join(' / ') : '';
+  $('hfSel').innerHTML = HFP.sel ? `<img src="/hf/${encodeURIComponent(HFP.sel)}?t=${TOKEN}" alt=""><span class="mx"><b>Selected image</b><small>${esc(where)}</small></span>`
+    : `<span class="s" id="hfInfo">${HFP.project ? HFP.images.length + ' images' + (HFP.path.length ? ' in ' + esc(HFP.path[HFP.path.length - 1].name) : '') : ''}</span>`;
+  $('hfUse').disabled = !HFP.sel;
+}
+function hfPick(id) {
+    hfId = id; image = 'higgsfield'; $('err').textContent = '';
     const d = $('drop'); d.querySelectorAll('img').forEach(x => x.remove());
     const im = new Image(); im.src = `/hf/${encodeURIComponent(hfId)}?t=${TOKEN}`; im.alt = ''; d.prepend(im);
     $('dropBig').textContent = 'From Higgsfield: ' + [HFP.project.name].concat(HFP.path.map(f => f.name)).join(' / '); $('dropHint').textContent = 'Click or drop a new image to change it';
     if (!$('fName').value) $('fName').value = HFP.project.name.replace(/[^A-Za-z0-9_]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 50).toLowerCase() + '_1';
     $('hfp').hidden = true; validate();
-  }
-});
+}
+$('hfUse').onclick = () => { if (HFP.sel) hfPick(HFP.sel); };
+$('hfCancel').onclick = () => { $('hfp').hidden = true; };
 document.addEventListener('keydown', e => { if (e.key === 'Escape') $('hfp').hidden = true; });
 
 // ---------------- right: 3D + maps of the selected object
@@ -884,7 +903,7 @@ function renderView() {
 }
 
 // tabs of the right panel (remembered)
-let vtab = localStorage.getItem('mp.vtab') || '3d';
+let vtab = localStorage.getItem('mp.vtab') || 'mat';
 function showTab(t) {
   vtab = t; localStorage.setItem('mp.vtab', t);
   document.querySelectorAll('#vtabs [data-tab]').forEach(b => b.classList.toggle('on', b.dataset.tab === t));
@@ -1032,7 +1051,7 @@ $('matpanel').addEventListener('click', async e => {
 $('vFull').onclick = () => {
   const v = $('view'), on = !(v.classList.contains('full') || v.classList.contains('open'));
   v.classList.toggle('full', on); if (!on) v.classList.remove('open');
-  $('vFull').textContent = on ? 'Shrink (Esc)' : 'Enlarge';
+  $('vFull').textContent = on ? 'Close full viewer (Esc)' : 'Open full viewer';
   window.dispatchEvent(new Event('resize'));
 };
 window.addEventListener('viewer-ready', () => { keys.view = null; renderView(); });
@@ -1046,14 +1065,32 @@ function chips(st) {
     st.painter ? '' : `<span class="chip bad"><i></i>Painter missing</span>`,
     st.blender ? '' : `<span class="chip bad"><i></i>Blender missing</span>`,
     st.claude_found ? '' : `<span class="chip bad"><i></i>Claude Code missing</span>`,
+    (t[0] === 'warn' && st.tripo !== 'unknown') || t[0] === 'bad' || !st.painter || !st.blender || !st.claude_found
+      ? `<a class="chip" href="/?setup=1&t=${encodeURIComponent(TOKEN)}" style="text-decoration:none;cursor:pointer" title="Open the setup checklist">Open setup</a>` : '',
     st.update && st.update.available ? `<span class="chip ok" id="updChip" style="cursor:pointer" title="${esc(st.update.notes || 'Open the new version')}"><i></i>v${esc(st.update.latest)} is out</span>` : ''].join('');
   if (keys.chips !== h) {
-    $('chips').innerHTML = h; $('chips').hidden = !h; keys.chips = h;
+    $('chips').innerHTML = h; $('chips').hidden = !h; keys.chips = h; $('bellDot').hidden = !h; $('bellQuiet').hidden = !!h;
     if ($('updChip')) $('updChip').onclick = async () => { try { await api('/api/update', {action: 'open'}); } catch (e) { alert(e.message); } };
     if ($('tripoChip')) $('tripoChip').onclick = async () => { $('tripoChip').lastChild.textContent = 'Tripo…'; try { await api('/api/tripo-check', {}); } catch (e) {} keys.chips = null; refresh(); };
   }
 }
-function render() { renderList(); renderChat(); renderView(); }
+function render() {
+  renderList(); renderChat(); renderView();
+  const isNew = !$('newv').hidden, back = isNew && JOBS.length > 0;
+  if (!isNew && sel) lastSel = sel;
+  document.querySelector('.app').classList.toggle('newmode', isNew);
+  $('psub').hidden = !isNew; $('nvBack').hidden = $('nvCancel').hidden = !back;
+  $('ptitle').textContent = sel === 'new' ? 'New object' : (sel || '').startsWith('asset:') ? 'Asset' : (sel || '').startsWith('cmp:') ? 'Compare' : 'MenaProp';
+}
+let lastSel = null;
+$('nvBack').onclick = () => select(lastSel && lastSel !== 'new' ? lastSel : 'master');
+$('nvCancel').onclick = () => { resetNew(); setMode(mode); $('nvBack').onclick(); };
+// top bar: library on / off, search, status pop-up
+$('menuBtn').onclick = () => document.querySelector('.app').classList.toggle('noside');
+$('topSearch').onclick = () => { document.querySelector('.app').classList.remove('noside'); $('lQ').focus(); };
+$('bellBtn').onclick = e => { e.stopPropagation(); $('bellPop').hidden = !$('bellPop').hidden; };
+document.addEventListener('click', e => { if (!e.target.closest('.bellwrap')) $('bellPop').hidden = true; });
+document.addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); $('topSearch').click(); } });
 async function refresh() {
   try {
     const st = await api('/api/state');
@@ -1065,5 +1102,7 @@ async function refresh() {
     render();
   } catch (e) { $('chips').hidden = false; $('chips').innerHTML = `<span class="chip bad"><i></i>The app is closed: open MenaProp again</span>`; keys.chips = null; }
 }
-refresh(); setInterval(refresh, 1500);
+try { if (localStorage.getItem('mp_fourviews') === '1') { $('fMv').checked = true; setMode(mode); } } catch (e) { /* no storage */ }   // set on the first-run rack
+refresh().then(() => { if (location.hash === '#new') { history.replaceState(null, '', location.pathname + location.search); select('new'); } });
+setInterval(refresh, 1500);
 loadLibrary(false).then(loadPrismList);

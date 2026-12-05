@@ -1,0 +1,57 @@
+# Build MenaProp-Setup-<version>.exe (2026-12-05).   powershell -ExecutionPolicy Bypass -File setup\build_setup.ps1
+# 1. builds the app (app\build_exe.ps1) into a build folder of its own, so a running dist\MenaProp is not disturbed
+# 2. stages the program folder exactly as it is installed: MenaProp.exe, _internal\, run_prop.py, VERSION, tripo\,
+#    substance\, designer\, prism\   (the exe finds the pipeline files next to itself)
+# 3. zips it (payload.zip) and builds one self-contained Setup exe around it (setup\setup_main.py + setup.html)
+# Output: dist\MenaProp-Setup-<version>.exe and its SHA256. Nothing is uploaded. The exe is not code-signed, so
+# Windows SmartScreen shows "unknown publisher" on other computers until it is signed.
+param([switch]$KeepApp)        # reuse the app built last time (only the Setup shell changed)
+$ErrorActionPreference = 'Stop'
+$root = Split-Path $PSScriptRoot
+$ver = (Get-Content (Join-Path $root 'VERSION') -Raw).Trim()
+$work = Join-Path $env:LOCALAPPDATA 'PropPipeline\build\setup'
+$appDist = Join-Path $work 'app'
+$stage = Join-Path $work 'stage'
+$py = Join-Path $env:LOCALAPPDATA 'PropPipeline\buildenv\Scripts\python.exe'
+New-Item -ItemType Directory -Force $work | Out-Null
+
+if (-not $KeepApp -or -not (Test-Path (Join-Path $appDist 'MenaProp\MenaProp.exe'))) {
+    & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'app\build_exe.ps1') -DistPath $appDist
+    if ($LASTEXITCODE -ne 0) { throw "build_exe.ps1 failed ($LASTEXITCODE)" }
+}
+if (-not (Test-Path $py)) { throw "Build tools not found: $py" }
+
+if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
+New-Item -ItemType Directory -Force $stage | Out-Null
+Copy-Item (Join-Path $appDist 'MenaProp\*') $stage -Recurse
+Copy-Item (Join-Path $root 'run_prop.py'), (Join-Path $root 'VERSION') $stage
+foreach ($d in 'tripo', 'substance', 'designer', 'prism') {
+    New-Item -ItemType Directory -Force (Join-Path $stage $d) | Out-Null
+    Get-ChildItem (Join-Path $root $d) -File | Where-Object { $_.Extension -in '.py', '.ps1', '.sbsar' } |
+        Copy-Item -Destination (Join-Path $stage $d)
+}
+foreach ($need in 'MenaProp.exe', '_internal', 'run_prop.py', 'designer\prop_material.sbsar', 'substance\run_job.ps1',
+                  'substance\prop_job_hook.py', 'substance\run_hidden.py', 'prism\publish_prism.py', 'tripo\prepare_pair.py') {
+    if (-not (Test-Path (Join-Path $stage $need))) { throw "The staged program is missing $need" }
+}
+# nothing personal may travel in the installer
+$bad = Get-ChildItem $stage -Recurse -File | Where-Object { $_.Name -match '^(config|jobs|settings|hunyuan|master|instance)\.json$|hf_auth|\.env$' }
+if ($bad) { throw "Machine or account files in the staged program: $($bad.FullName -join ', ')" }
+
+$payload = Join-Path $work 'payload.zip'
+if (Test-Path $payload) { Remove-Item $payload -Force }
+& $py -c "import shutil,sys; shutil.make_archive(sys.argv[2][:-4], 'zip', sys.argv[1])" $stage $payload
+if ($LASTEXITCODE -ne 0 -or -not (Test-Path $payload)) { throw 'payload.zip was not made' }
+
+$name = "MenaProp-Setup-$ver"
+& $py -m PyInstaller --noconfirm --clean --onefile --windowed --name $name `
+    --distpath (Join-Path $root 'dist') --workpath (Join-Path $work 'pyi') --specpath (Join-Path $work 'pyi') `
+    --icon (Join-Path $root 'app\menaprop.ico') `
+    --add-data "$payload;." --add-data "$(Join-Path $PSScriptRoot 'setup.html');." `
+    --add-data "$(Join-Path $root 'app\onboard.css');." --add-data "$(Join-Path $root 'app\onboard.js');." --add-data "$(Join-Path $root 'app\winctl.js');." --add-data "$(Join-Path $root 'app\logos');logos" --add-data "$(Join-Path $root 'app\fonts');fonts" --add-data "$(Join-Path $root 'VERSION');." `
+    --paths (Join-Path $root 'app') --hidden-import installed --hidden-import winctl `
+    (Join-Path $PSScriptRoot 'setup_main.py')
+if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed ($LASTEXITCODE)" }
+$exe = Join-Path $root "dist\$name.exe"
+"built $exe  ($([math]::Round((Get-Item $exe).Length / 1MB, 1)) MB)"
+"SHA256 $((Get-FileHash $exe -Algorithm SHA256).Hash)"
