@@ -213,8 +213,8 @@ if ($bad.Count -eq 0 -and -not $test) {
     Start-Process (Join-Path $dest 'MenaProp.cmd') -WorkingDirectory $dest
     Write-Host ''
     Write-Host 'Claude ilk acilista giris ister: ekrandaki adimlari izle. Panelin linkini sorarsa yapistir.'
-    Write-Host 'Bundan sonra: masaustundeki MenaProp kisayoluyla Claude''u ac, acik birak.'
-    Write-Host 'Kullanim: panelde gorseli birak, "Siraya ekle"ye bas. Claude isi kendisi alir.'
+    Write-Host 'Bundan sonra: masaustundeki MenaProp kisayoluyla Claude''u ac; acilista siradaki isleri yapar.'
+    Write-Host 'Kullanim: panelde gorseli birak, "Siraya ekle"ye bas, sonra MenaProp penceresine  isle  yaz.'
 }
 elseif ($bad.Count -gt 0) {
     Say 'Eksikler var. Kirmizi satirlari duzelt, sonra bu dosyaya tekrar cift tikla.' 'Yellow'

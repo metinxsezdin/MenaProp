@@ -15,7 +15,8 @@ The same file is in this repository as `setup/MenaProp-Kur.cmd`.
 ## Start
 
 Double-click `MenaProp.cmd` (the desktop shortcut after installing). It opens Claude Code in this folder as the MenaProp
-worker; keep that window open. The first start runs a short setup (finds Substance Painter and Blender, installs the
+worker: on start it does the jobs waiting in the panel, and later it runs again when you type "işle" in its
+window (it does not poll). The first start runs a short setup (finds Substance Painter and Blender, installs the
 Painter job hook).
 
 The control panel is the Prop Panel artifact on claude.ai (the owner shares its link). It works from a phone or a
@@ -25,9 +26,7 @@ own Claude takes only their own jobs, with their own Tripo account and credits.
 ## How it runs
 
 Drop an image in the panel, choose "Flatten prompt'u yaz" or "Full proses", press "Sıraya ekle". The panel uploads the
-image, adds the job and sends a comment to Claude, which wakes your Claude window; Claude also checks the queue every
-few minutes. Claude follows `CLAUDE_RUNBOOK.md` and writes status, the model picture and the render back to the panel.
-Nobody has to type anything into Claude.
+image and adds the job. Your Claude does it when you open MenaProp or type "işle" in its window. Claude follows `CLAUDE_RUNBOOK.md` and writes status, the model picture and the render back to the panel.
 
 ## Needs
 

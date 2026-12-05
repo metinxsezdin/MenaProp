@@ -25,7 +25,9 @@ nc: "bunu 100 kere yapacağız". Every run adds what was learned here. Short, da
   fallback. read_asset saves the image into the session scratchpad (artifact-files/<slug>/<id>.<ext>), so the worker
   gets the full file without any shared folder. TESTED 5 Dec: the comment wake does NOT work for local Claude Code
   (artifact watch/wake is for cloud sessions only; canSendToClaude was not available, no thread was posted). Removed it:
-  the worker polls with /loop; heartbeat in workers/<user id>. Untested: `/loop` given as the initial claude prompt.
+  the worker polls with /loop; heartbeat in workers/<user id>.
+- 2026-12-05 (nc) NO POLLING: "söylediğimizde yapsın, hep kontrol etmesine gerek yok". The worker processes the queue when
+  MenaProp.cmd starts it and when the user types a short word ("işle") in its window. No /loop.
 
 - 2026-12-05 TRIPO MCP BILLING (official MCP Guide, read from nc's PDF capture): MCP spends the Studio subscription credits from
   the same pool as the web app, same per-task cost. FREE TRIALS AND FREE RETRIES DO NOT APPLY THROUGH MCP; a retry is a new job

@@ -14,10 +14,9 @@ There is no local panel. The panel's link is in %LOCALAPPDATA%/PropPipeline/conf
 `artifact_slug` field, or read it with `get_artifact` from the link). If it is missing, ask the user once for the panel
 link and store both fields there. Never write the link into the repository.
 
-You are started in two ways; both mean "process the queue":
-- the session starts (MenaProp shortcut);
-- a `/loop` tick while the session waits (every few minutes).
-The panel cannot wake a local Claude Code session (artifact comments only wake cloud sessions), so polling is the trigger.
+You process the queue only when told: when the session starts (MenaProp shortcut) and when the user asks in the
+window (a short word like "işle" is enough). Never poll on your own (nc, 2026-12-05). The panel cannot wake a local
+Claude Code session, so a job added in the panel waits until then.
 
 ## Loop
 
@@ -25,7 +24,7 @@ The panel cannot wake a local Claude Code session (artifact comments only wake c
    whose `owner` is your user id (or that have no owner, if the user agrees): every person runs jobs on their own
    computer with their own Tripo account and credits.
 2. `db_write` merge `workers/<your user id>` {state: "working", lastSeen: <ms>, note} (the panel shows each person their
-   own worker). Write it on EVERY tick, also when the queue is empty (state "idle"). For the job: status "working", step.
+   own worker). Write it every time you process the queue, also when it is empty (state "idle"). For the job: status "working", step.
 3. Input picture: `read_asset` with the job's `image` id (full size; `thumb` is only a preview). The client saves a copy
    under the session scratchpad `artifact-files/<slug>/<id>.<ext>`; copy that file into the run folder. Read it once.
 4. Do the job (below). After each stage update `step`; append short lines to `log` (keep under 30).
