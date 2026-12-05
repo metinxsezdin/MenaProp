@@ -98,8 +98,8 @@
   <aside class="view" id="view">
       <div class="stage light" id="stage">
         <div class="vbar"><b class="vtitle">3D Viewer</b>
-          <select id="vMode" title="View"><option value="pbr">Material</option><option value="basecolor">Base colour</option><option value="normal">Normal</option><option value="clay">Clay (shape)</option></select>
-          <button id="vWire" title="Wireframe">Wireframe</button>
+          <select id="vMode" title="View" data-native hidden><option value="pbr">Material</option><option value="basecolor">Base colour</option><option value="normal">Normal</option><option value="clay">Clay (shape)</option></select><div class="seg" id="vSeg"><button type="button" data-v="pbr" title="Full material, lit">Lit</button><button type="button" data-v="basecolor" title="Base colour only">Colour</button><button type="button" data-v="normal" title="Normal map">Normal</button><button type="button" data-v="clay" title="Shape only, no texture">Clay</button></div>
+          <button id="vWire" title="Show the polygons">Wire</button>
           <span class="sp"></span>
           <button id="vSpin" class="on" title="Auto-rotate">Rotate</button>
           <button id="vBg" title="Light / dark background">Light</button>

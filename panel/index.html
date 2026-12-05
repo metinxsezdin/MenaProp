@@ -22,26 +22,26 @@ h2{font-size:18px;margin:0 0 10px}
 .note{font-size:13px;color:var(--quiet);margin:0}
 a{color:var(--acc)}
 .card{background:var(--card);border:0;border-radius:22px;padding:20px}
-.banner{border-radius:10px;padding:10px 14px;font-size:14px;background:var(--tint);border:1px solid var(--rule)}
+.banner{border-radius:14px;padding:10px 14px;font-size:14px;background:var(--tint);border:1px solid var(--rule)}
 .banner.bad{color:var(--bad)}
-.tray{border:2px dashed var(--rule);border-radius:12px;min-height:150px;display:grid;place-items:center;text-align:center;padding:16px;cursor:pointer;transition:background .15s,border-color .15s;position:relative}
+.tray{border:2px dashed var(--rule);border-radius:16px;min-height:150px;display:grid;place-items:center;text-align:center;padding:16px;cursor:pointer;transition:background .15s,border-color .15s;position:relative}
 .tray.over{border-color:var(--acc);background:var(--tint)}
-.tray img{max-height:220px;max-width:100%;border-radius:8px;display:block}
+.tray img{max-height:220px;max-width:100%;border-radius:12px;display:block}
 .tray .big{font-size:18px;font-weight:600;display:block;margin-bottom:4px}
 .tray .hint{color:var(--quiet);font-size:14px}
 input[type=file]{position:absolute;width:1px;height:1px;opacity:0}
 .grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:14px}
 @media(max-width:620px){.grid{grid-template-columns:1fr}}
 label.f{display:grid;gap:4px;font-size:13px;color:var(--quiet)}
-label.f input,label.f select{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--rule);border-radius:8px;padding:9px 10px;min-height:42px}
+label.f input,label.f select{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--rule);border-radius:12px;padding:9px 10px;min-height:42px}
 .kinds{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:14px}
 @media(max-width:620px){.kinds{grid-template-columns:1fr}}
-.kind{border:2px solid var(--rule);border-radius:10px;padding:10px 12px;cursor:pointer;display:block}
+.kind{border:2px solid var(--rule);border-radius:14px;padding:10px 12px;cursor:pointer;display:block}
 .kind:has(input:checked){border-color:var(--acc);background:var(--tint)}
 .kind b{display:block}.kind span{font-size:13px;color:var(--quiet)}
 .kind input{position:absolute;opacity:0}
 .row{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:14px}
-button{font:600 15px system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;min-height:42px;padding:0 16px;border-radius:10px;border:1px solid var(--rule);background:var(--card);color:var(--ink);cursor:pointer}
+button{font:600 15px system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;min-height:42px;padding:0 16px;border-radius:14px;border:1px solid var(--rule);background:var(--card);color:var(--ink);cursor:pointer}
 button.go{background:var(--acc);color:var(--acc-ink);border-color:transparent}
 button[disabled]{opacity:.5;cursor:default}
 button.small{min-height:34px;padding:0 10px;font-size:13px}
@@ -54,18 +54,24 @@ button.small{min-height:34px;padding:0 10px;font-size:13px}
 .chip.working{color:var(--acc);border-color:var(--acc)}.chip.done{color:var(--done);border-color:var(--done)}
 .chip.failed{color:var(--bad);border-color:var(--bad)}.chip.queued{color:var(--warn);border-color:var(--warn)}
 .thumbs{display:flex;gap:8px;flex-wrap:wrap}
-.thumbs button{padding:0;border-radius:8px;overflow:hidden;min-height:0;background:var(--bg)}
+.thumbs button{padding:0;border-radius:12px;overflow:hidden;min-height:0;background:var(--bg)}
 .thumbs img{display:block;height:110px;width:auto;max-width:260px;object-fit:cover}
 .thumbs figure{margin:0}.thumbs figcaption{font-size:11px;color:var(--quiet);text-align:center;padding:2px 4px}
-pre{white-space:pre-wrap;word-break:break-word;background:var(--bg);border:1px solid var(--rule);border-radius:8px;padding:10px;font:12.5px/1.5 ui-monospace,Consolas,monospace;margin:0;max-height:260px;overflow:auto}
+pre{white-space:pre-wrap;word-break:break-word;background:var(--bg);border:1px solid var(--rule);border-radius:12px;padding:10px;font:12.5px/1.5 ui-monospace,Consolas,monospace;margin:0;max-height:260px;overflow:auto}
 details summary{cursor:pointer;font-size:13px;color:var(--quiet)}
 .kv{font-size:13px;color:var(--quiet)}
 ol.how{margin:0;padding-left:20px;font-size:14px}ol.how li{margin:4px 0}
 ol#setup>li{margin:12px 0}ol#setup ul{margin:6px 0;padding-left:18px}
 .cmd{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:4px 0}
-.cmd code{background:var(--bg);border:1px solid var(--rule);border-radius:6px;padding:4px 8px;font:12.5px ui-monospace,Consolas,monospace;word-break:break-all}
+.cmd code{background:var(--bg);border:1px solid var(--rule);border-radius:9px;padding:4px 8px;font:12.5px ui-monospace,Consolas,monospace;word-break:break-all}
 .box{position:fixed;inset:0;background:rgba(0,0,0,.82);display:none;place-items:center;padding:20px;z-index:10;cursor:zoom-out}
-.box.on{display:grid}.box img{max-width:100%;max-height:100%;border-radius:8px}
+.box.on{display:grid}.box img{max-width:100%;max-height:100%;border-radius:12px}
+
+/* the MenaProp app's shapes (2026-12-06): pill buttons, soft fields, no hard rules */
+button{border-radius:21px!important;font-weight:600}
+input,select,textarea{border-radius:12px!important}
+.card{box-shadow:none}
+.thumbs button{border-radius:12px!important}
 </style>
 </head>
 <body>

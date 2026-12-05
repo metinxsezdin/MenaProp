@@ -857,3 +857,12 @@ input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-
 .item .far{order:3;display:grid;place-items:center;width:20px;height:18px;border-radius:6px;background:#eaeaea;color:#8a8a8a;flex:none}
 .item .far svg{width:11px;height:11px}
 .item .far.busy{background:#fceee8;color:var(--acc);animation:pulse 1.6s ease-in-out infinite}
+
+/* viewer: segmented view control (design: View Toggle) */
+.seg{display:flex;gap:2px;padding:3px;border-radius:16px;background:rgba(255,255,255,.7);order:2}
+.vbar .seg button{height:auto;padding:5px 10px;border-radius:13px;background:none;font-size:11px;font-weight:600;color:var(--ink)}
+.vbar .seg button.on{background:var(--ink);color:#fff}
+.vbar .seg button:hover:not(.on){background:rgba(255,255,255,.9)}
+.stage:not(.light) .seg{background:rgba(255,255,255,.14)}
+.stage:not(.light) .seg button{color:#fff}
+.stage:not(.light) .seg button.on{background:#fff;color:var(--ink)}

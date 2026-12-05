@@ -201,7 +201,7 @@ def uninstall(quiet=False, res_dir=None):
             return ''
 
     winctl.prepare()
-    win = webview.create_window('Remove MenaProp', os.path.join(res_dir or _here(), 'uninstall.html'), width=560, height=360,
+    win = webview.create_window('Remove MenaProp', os.path.join(res_dir or _here(), 'uninstall.html'), width=560, height=300,
                                 resizable=False, background_color='#FAFAF9', frameless=True, easy_drag=False, js_api=Api())
     win.events.shown += lambda: winctl.round_corners(win)
     probe = os.environ.get('MP_UNINSTALL_SELFTEST')            # a file path: press Remove, report, close (for testing)

@@ -1128,6 +1128,10 @@ function render() {
 let lastSel = null;
 $('nvBack').onclick = () => select(lastSel && lastSel !== 'new' ? lastSel : 'master');
 $('nvCancel').onclick = () => { resetNew(); setMode(mode); $('nvBack').onclick(); };
+// viewer: the segmented view control drives the (hidden) view select the viewer listens to
+function segDraw() { document.querySelectorAll('#vSeg [data-v]').forEach(b => b.classList.toggle('on', b.dataset.v === $('vMode').value)); }
+$('vSeg').onclick = e => { const b = e.target.closest('[data-v]'); if (!b) return; $('vMode').value = b.dataset.v; $('vMode').dispatchEvent(new Event('change', {bubbles: true})); segDraw(); };
+segDraw();
 // top bar: library on / off, search, status pop-up
 $('menuBtn').onclick = () => document.querySelector('.app').classList.toggle('noside');
 $('bellBtn').onclick = e => { e.stopPropagation(); $('bellPop').hidden = !$('bellPop').hidden; };
