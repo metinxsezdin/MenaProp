@@ -332,7 +332,7 @@ function autoCard(){
   add(b("GitHub davetini kabul et."), " E-postana \"invited you to collaborate\" diye bir mesaj geldi. Aç, yeşil \"Accept invitation\" düğmesine bas.");
   add(b("Substance 3D Painter'ı kur."), " Bunu otomatik kuramıyoruz: ", link("Adobe'den", "https://www.adobe.com/products/substance3d/apps/painter.html"), " kendi hesabınla kur, bir kere aç ve kapat.");
   const li = add(b("Kurucuyu indir."), " ");
-  const btn = el("button", "go", "Kurucuyu indir"); const note = el("span", "note", ""); const row = el("div", "row"); row.style.marginTop = "6px"; row.append(btn, note); li.append(row);
+  const btn = el("button", "go", "Kurucu Önder"); const note = el("span", "note", ""); const row = el("div", "row"); row.style.marginTop = "6px"; row.append(btn, note); li.append(row);
   btn.addEventListener("click", () => saveInstaller(note));
   add(b("Çalıştır."), " İnen MenaProp-Kur.zip dosyasını aç. İçindeki MenaProp-Kur dosyasını masaüstüne sürükle ve çift tıkla. Windows \"Bu dosyayı çalıştırmak istiyor musunuz?\" diye sorarsa \"Çalıştır\" de.");
   add(b("Bekle ve sorulanlara \"Evet\" de."), " Siyah bir pencere açılır ve gerisini kendisi yapar: eksik programları kurar, MenaProp'u indirir, Tripo'yu bağlar. Arada GitHub ve Tripo giriş pencereleri açılır; giriş yap. Yaklaşık 10 dakika sürer.",
