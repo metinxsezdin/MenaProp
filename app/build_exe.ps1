@@ -27,6 +27,8 @@ $work = Join-Path $env:LOCALAPPDATA 'PropPipeline\build'
     --add-data "$(Join-Path $PSScriptRoot 'onboard.js');app" `
     --add-data "$(Join-Path $PSScriptRoot 'winctl.js');app" `
     --add-data "$(Join-Path $PSScriptRoot 'dropdown.js');app" `
+    --add-data "$(Join-Path $PSScriptRoot 'ui.js');app" `
+    --add-data "$(Join-Path $PSScriptRoot 'uninstall.html');app" `
     --add-data "$(Join-Path $PSScriptRoot 'logos');app\logos" `
     --add-data "$(Join-Path $PSScriptRoot 'fonts');app/fonts" `
     --add-data "$(Join-Path $PSScriptRoot 'vendor');app\vendor" `

@@ -191,3 +191,5 @@ body.win:not(.maxed) .wingrip{display:block}
 .intro h1{animation-delay:.18s}.intro .isub{animation-delay:.3s}.intro .run{animation-delay:.48s}
 .intro.out{transition:opacity .35s ease,transform .35s ease;opacity:0;transform:translateY(-16px)}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+/* nine tools on the shelf */
+.out{width:140px}

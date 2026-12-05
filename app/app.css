@@ -764,3 +764,88 @@ label.spill:focus-within{background:#fff;border-color:#f0a07f;width:320px}
 .spop .ver{font:9.5px "IBM Plex Mono",Consolas,monospace;padding:2px 6px;border-radius:6px;background:#eaeaea;color:#6f6f6f;flex:none}
 .spop .ver.drift{background:#f6ebd7;color:#a2650f}.spop .ver.new{background:none;border:1px dashed #b9b9b9}
 .spop .none{padding:14px 10px;font-size:12px;color:var(--muted);text-align:center}
+
+/* Export (the main action when there is no Prism on this computer) */
+.hbtn.cta2{height:46px;padding:0 22px 0 24px;border:0;border-radius:23px;background:var(--acc);color:#fff;font-size:13px;font-weight:600}
+.hbtn.cta2::after{content:"→";margin-left:22px;font-size:16px}
+.hbtn.cta2:hover{background:var(--acc);filter:brightness(.95)}
+.hbtn.cta2:disabled{opacity:.6;cursor:default}
+.note .link{font-size:12px;margin-left:6px}
+.nrow2:has(#assetRow[hidden]){grid-template-columns:1fr}
+
+/* the finished object in the conversation (design: Bake Panel): three big numbers and the renders */
+.card.bake{display:flex;flex-direction:column;gap:12px}
+.card.bake .h{margin:0}
+.facts{display:flex;gap:26px;align-items:flex-end}
+.facts b{display:block;font-size:26px;font-weight:500;line-height:1.15;letter-spacing:-.4px}
+.facts span{font-size:11px;color:var(--muted)}
+.rrow{display:grid;grid-template-columns:repeat(auto-fit,minmax(0,1fr));gap:8px}
+.rrow img{width:100%;height:110px;object-fit:cover;border-radius:12px;background:#eeedeb;cursor:zoom-in;transition:transform .2s}
+.rrow img:hover{transform:scale(1.02)}
+
+/* ====================================================================================================================
+   The last native parts in the app's look (app/ui.js): dialogs, tooltips, sliders, colour fields, checkboxes;
+   and the pages that still had the old layout (asset, compare, all objects, log).
+   ================================================================================================================== */
+.dlg{position:fixed;inset:0;z-index:120;display:grid;place-items:center;padding:24px;background:rgba(42,26,18,.32);animation:fadein .16s ease backwards}
+.dlg.out{opacity:0;transition:opacity .15s}
+.dlgwin{width:min(440px,100%);padding:22px 22px 18px;border-radius:22px;background:#fff;box-shadow:0 30px 80px rgba(0,0,0,.25);animation:zoomin .22s cubic-bezier(.2,.8,.2,1) backwards}
+.dlgwin .dt{margin:0;font-size:15px;font-weight:600;line-height:1.4;white-space:pre-line}
+.dlgwin .dd2{margin:8px 0 0;font-size:12.5px;color:var(--muted);line-height:1.5;white-space:pre-line;max-height:40vh;overflow:auto}
+.dlgwin.warn .dt{font-weight:500;font-size:13.5px}
+.dlgwin .di{width:100%;height:42px;margin-top:14px;padding:0 12px;border:1px solid #e4e4e4;border-radius:12px;background:var(--card);font-size:13px;outline:none;transition:border-color .2s,background .2s}
+.dlgwin .di:focus{border-color:#f0a07f;background:#fff}
+.dlgwin .db{display:flex;justify-content:flex-end;gap:8px;margin-top:18px}
+.dlgwin .hbtn,.dlgwin .cta{height:40px;font-size:12.5px;font-weight:600}
+.dlgwin .cta:focus-visible,.dlgwin .hbtn:focus-visible{outline:2px solid #f0a07f;outline-offset:2px}
+.uitip{position:fixed;z-index:130;max-width:300px;padding:6px 10px;border-radius:10px;background:var(--ink);color:#fff;font-size:11px;font-weight:500;line-height:1.4;pointer-events:none;animation:fadein .12s ease backwards;white-space:pre-line}
+
+/* sliders: a thin rail that fills up to a white knob with a coral ring */
+input[type=range]{-webkit-appearance:none;appearance:none;height:16px;margin:0;background:none;cursor:pointer;--p:0%}
+input[type=range]::-webkit-slider-runnable-track{height:4px;border-radius:2px;background:linear-gradient(to right,var(--acc) 0,var(--acc) var(--p),#ebebeb var(--p),#ebebeb 100%)}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:16px;height:16px;margin-top:-6px;border-radius:50%;background:#fff;border:1.5px solid var(--acc);box-shadow:0 1px 3px rgba(0,0,0,.12);transition:transform .12s}
+input[type=range]:hover::-webkit-slider-thumb{transform:scale(1.12)}
+input[type=range]:focus-visible{outline:none}
+input[type=range]:focus-visible::-webkit-slider-thumb{box-shadow:0 0 0 4px rgba(232,106,62,.2)}
+/* colour fields: a swatch that opens our own picker */
+input.cpsrc{display:none!important}
+.swbtn{width:100%;height:26px;border:1px solid var(--line);border-radius:9px;background:var(--col,#888);cursor:pointer;transition:transform .12s,box-shadow .2s}
+.swbtn:hover{box-shadow:0 0 0 3px rgba(0,0,0,.06)}
+.cpop{position:fixed;z-index:95;width:224px;padding:12px;border-radius:16px;background:#fff;box-shadow:0 14px 40px rgba(0,0,0,.18),0 0 0 1px rgba(0,0,0,.04);display:flex;flex-direction:column;gap:10px;animation:popup .16s cubic-bezier(.2,.8,.2,1) backwards}
+.cpsv{position:relative;height:130px;border-radius:10px;cursor:crosshair;touch-action:none}
+.cpsv i{position:absolute;width:14px;height:14px;margin:-7px 0 0 -7px;border-radius:50%;border:2px solid #fff;box-shadow:0 0 0 1px rgba(0,0,0,.35);pointer-events:none}
+.cpop .cphue::-webkit-slider-runnable-track{height:8px;border-radius:4px;background:linear-gradient(to right,#f00,#ff0,#0f0,#0ff,#00f,#f0f,#f00)}
+.cpop .cphue::-webkit-slider-thumb{margin-top:-4px;border-color:#fff;box-shadow:0 0 0 1px rgba(0,0,0,.3)}
+.cprow{display:flex;align-items:center;gap:8px}
+.cpsw{width:30px;height:30px;border-radius:9px;border:1px solid var(--line);flex:none}
+.cphex{flex:1;min-width:0;height:30px;padding:0 10px;border:1px solid var(--line);border-radius:9px;background:var(--card);font:12px "IBM Plex Mono",Consolas,monospace;outline:none}
+.cphex:focus{border-color:#f0a07f;background:#fff}
+/* checkboxes are small switches; number fields have no spinner */
+input[type=checkbox]:not(#fMv){-webkit-appearance:none;appearance:none;width:34px!important;height:20px;flex:none;margin:0;border-radius:10px;background:#cfcfcf;position:relative;cursor:pointer;transition:background .2s;padding:0;border:0}
+input[type=checkbox]:not(#fMv)::after{content:"";position:absolute;left:3px;top:3px;width:14px;height:14px;border-radius:50%;background:#fff;transition:transform .2s}
+input[type=checkbox]:not(#fMv):checked{background:var(--acc)}
+input[type=checkbox]:not(#fMv):checked::after{transform:translateX(14px)}
+input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
+
+/* asset and compare pages take the viewer's room (they have no model of their own) */
+.app.wide .view{display:none}
+.app.wide .cols{grid-template-columns:340px minmax(0,1fr)}
+.app.wide.noside .cols{grid-template-columns:minmax(0,1fr)}
+.assetv{padding:8px 10px}
+.assetv .box,.assetv .box.wide{max-width:none;margin:0}
+.assetv h2{font-size:22px}
+.assetv .hero{max-width:360px;border-radius:18px;background:#eeedeb}
+.cmp{gap:14px}
+.ccol{background:#fff;border-radius:18px;padding:18px}
+.ccol .gal{gap:8px}.ccol .gal figure{border-radius:12px;background:var(--card)}
+.kv{font-size:12.5px}
+/* all objects: white cards */
+#allpanel .gal{gap:10px}
+.ocard{background:var(--card)!important;border-radius:16px!important;transition:transform .2s,box-shadow .2s}
+.ocard:hover{transform:translateY(-2px);box-shadow:0 8px 22px rgba(0,0,0,.08)}
+.ocard img{background:#eeedeb;border-radius:0}
+.ocard figcaption{font-size:11.5px;padding:8px 10px}
+/* log */
+.logpre{background:var(--card);border-radius:14px;padding:12px;font:11px/1.6 "IBM Plex Mono",Consolas,monospace;color:#555}
+.warnbox{background:#f6ebd7;color:#a2650f;border-radius:14px;padding:10px 12px}
+.prow{font-size:12px}

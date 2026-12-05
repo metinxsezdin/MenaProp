@@ -36,15 +36,16 @@ const TOOLS = [['higgsfield', 'Higgsfield', 'Higgsfield', '#8C84B8', 'sparkles',
                ['blender', 'Blender', 'Blender', '#D29A5C', 'shapes', 'blender', 3, false],
                ['designer', 'Substance Designer', 'Designer', '#B5726A', 'network', 'designer', 4, false],
                ['painter', 'Substance Painter', 'Painter', '#9A6A8E', 'brush', 'painter', 4, false],
+               ['magick', 'ImageMagick', 'Magick', '#7C8A55', 'zap', 'magick', 4, false],
                ['unity', 'Unity', 'Unity', '#6F7A86', 'gamepad', 'unity', 5, true],
                ['prism', 'Prism', 'Prism', '#5E9488', 'branch', 'prism', 5, true]]
   .map(([id, name, short, color, icon, row, mod, opt], i) => ({id, name, short, color, icon, row, mod, opt, i}));
 const modX = m => 70 + 226 * m;
 TOOLS.forEach(t => {
   const mates = TOOLS.filter(o => o.mod === t.mod);
-  t.sx = modX(t.mod) + (mates.length === 1 ? 67 : 32 + 70 * mates.indexOf(t)) + 18;      // socket centre
-  t.logo = 'logos/' + t.id + (['prism', 'higgsfield', 'tripo'].includes(t.id) ? '.png' : '.svg');      // the tools' own marks (app/logos)
-  t.ox = 73 + 162 * t.i + 72;                                                              // outlet jack centre
+  t.sx = modX(t.mod) + (mates.length === 1 ? 67 : mates.length === 2 ? 32 + 70 * mates.indexOf(t) : 13 + 54 * mates.indexOf(t)) + 18;      // socket centre
+  t.logo = 'logos/' + t.id + (['prism', 'higgsfield', 'tripo', 'magick'].includes(t.id) ? '.png' : '.svg');      // the tools' own marks (app/logos)
+  t.ox = 60 + 148 * t.i + 72;                                                              // outlet jack centre
 });
 const NOT = {claude: 'Not signed in', tripo: 'Not connected'};
 const cablePath = t => `M${t.ox} 620c0-100 ${t.sx - t.ox}-180 ${t.sx - t.ox}-302`;
@@ -91,8 +92,6 @@ function draw() {
   const R = rows();
   const T = TOOLS.map(t => ({t, s: toolState(t, R)}));
   const empty = [...new Set(T.filter(x => !x.t.opt && !x.s.ok).map(x => MODS[x.t.mod][1]))];
-  const magick = R.magick && R.magick.state !== 'ready';
-  if (magick) empty.push('Output');
   const checking = !!S.checking, ph = phase(!empty.length);
 
   // header
@@ -112,7 +111,7 @@ function draw() {
   if (!SETUP) $('powerText').textContent = 'v' + S.version;
 
   // the field is rebuilt only when something changed, never under a drag or while typing
-  const now = JSON.stringify([T.map(x => [x.s.ok, x.s.status, x.s.name, x.s.acts, x.s.wait]), ph, magick, ask, fourViews, busy]);
+  const now = JSON.stringify([T.map(x => [x.s.ok, x.s.status, x.s.name, x.s.acts, x.s.wait]), ph, ask, fourViews, busy]);
   if (now === sig || drag || (ask && document.activeElement && document.activeElement.id === 'askIn')) return;
   sig = now;
   const first = !draw.done;                       // only the first build plays the entrance; later rebuilds just appear
@@ -120,15 +119,12 @@ function draw() {
   const E = d => first ? ` e" style="--d:${d}ms;` : '" style="';
   let html = '', wires = '';
   MODS.forEach(([kick, name, desc], m) => {
-    const x = modX(m), need = T.some(o => o.t.mod === m && !o.t.opt && !o.s.ok) || (m === 5 && magick);
-    const ms = SETUP ? ['', 'circle', 'Off'] : need ? ['need', 'dashed', m === 5 && magick && !T.some(o => o.t.mod === 5 && !o.t.opt && !o.s.ok) ? 'Needs ImageMagick' : 'Needs a tool']
+    const x = modX(m), need = T.some(o => o.t.mod === m && !o.t.opt && !o.s.ok);
+    const ms = SETUP ? ['', 'circle', 'Off'] : need ? ['need', 'dashed', 'Needs a tool']
       : ph === 'done' ? ['done', 'check', 'Ready'] : ['', 'circle', 'Ready'];
-    const extra = m === 0 ? '<div class="scr empty"></div>'
-      : m === 2 ? `<div class="byp"><span>Four views</span><button class="sw${fourViews ? ' on' : ''}" id="fv" title="Draw four views first when you make an object (better depth, one extra paid image job)"><i></i></button></div>`
-      : m === 5 ? '<div class="scr empty"></div>' : '';
-    const get = m === 5 && magick ? '<button class="act" data-act="link:magick">Get</button>' : '';
+    const extra = m === 2 ? `<div class="byp"><span>Four views</span><button class="sw${fourViews ? ' on' : ''}" id="fv" title="Draw four views first when you make an object (better depth, one extra paid image job)"><i></i></button></div>` : '';
     html += `<div class="mod${E(60 + m * 70)}left:${x}px"><div class="k mono">0${m + 1} · ${kick}</div><div class="n">${name}</div><div class="d">${desc}</div>${extra}
-      <div class="ms ${ms[0]}" data-m="${m}">${ic(ms[1])}<span>${ms[2]}</span>${get}</div></div>`;
+      <div class="ms ${ms[0]}" data-m="${m}">${ic(ms[1])}<span>${ms[2]}</span></div></div>`;
     if (m > 0) html += `<i class="jack" style="left:${x - 7}px"></i>`;
     if (m < 5) {
       const lit = ph === 'done';

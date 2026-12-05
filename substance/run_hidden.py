@@ -1,6 +1,6 @@
 # Run one Substance Painter job out of sight, and make sure Painter is closed afterwards.
 #   python run_hidden.py --job <job.json> [--timeout-min 15] [--visible]
-# Called by run_job.ps1. Python standard library only (ctypes). The idea of a separate Windows desktop and of
+# Called by run_prop.painter_job. Python standard library only (ctypes). The idea of a separate Windows desktop and of
 # PrintWindow screenshots comes from the hidden_painter tool in the dcc-mcp Painter adapter (MIT); this is our own code.
 #
 # What it guarantees:
@@ -127,7 +127,7 @@ def painter_exe():
     except (OSError, ValueError):
         exe = ''
     if not exe or not os.path.isfile(exe):
-        sys.exit('run_hidden: Painter not found in %s (run install.ps1)' % p)
+        sys.exit('run_hidden: Painter not found in %s (open the MenaProp setup and check again)' % p)
     return os.path.normpath(exe)
 
 

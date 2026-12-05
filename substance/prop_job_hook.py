@@ -2,7 +2,7 @@
 # Installed copy: Documents/Adobe/Adobe Substance 3D Painter/python/startup/prop_job_hook.py
 #
 # Does NOTHING unless Painter was started with the environment variable PROP_JOB = path to a job JSON
-# (run_job.ps1 does that). nc's normal Painter launches are untouched.
+# (run_prop.painter_job does that). nc's normal Painter launches are untouched.
 #
 # Job JSON:
 #   {"mesh": "D:/.../model.fbx", "basecolor": "D:/.../bc.png" (optional), "out_dir": "D:/.../out",
@@ -202,7 +202,7 @@ def _run_stages():
     # Only from the launcher's environment, never from the job file: a job file must not be able to choose which code runs.
     tools = os.environ.get('PROP_TOOLS')
     if not tools or not os.path.isfile(os.path.join(tools, 'prop_fakebake.py')):
-        raise RuntimeError('PROP_TOOLS is not set to the folder with prop_fakebake.py (start jobs with run_job.ps1)')
+        raise RuntimeError('PROP_TOOLS is not set to the folder with prop_fakebake.py (jobs are started by run_prop.py)')
     if tools not in sys.path:
         sys.path.insert(0, tools)
     import prop_fakebake as pf

@@ -1,5 +1,5 @@
 # MenaProp: what this computer has, and the first-run checklist (2026-12-05).
-# Replaces install.ps1: finds Painter / Blender / Designer, writes %LOCALAPPDATA%\PropPipeline\config.json and puts the
+# Finds Painter / Blender / Designer, writes %LOCALAPPDATA%\PropPipeline\config.json and puts the
 # job hook into Painter's startup folder. Standard library only; imported by server.py and by run_prop.py.
 # checklist() is what the first-run screen (the patch bay) shows: required rows (Blender, Painter, Designer, ImageMagick, Claude
 # sign-in, a model generator) and optional rows (Prism, Unity, Higgsfield). Slow checks (Claude Code is a process
@@ -25,6 +25,7 @@ LINKS = {'blender': 'https://www.blender.org/download/',
          'designer': 'https://www.adobe.com/products/substance3d/apps/designer.html',
          'magick': 'https://imagemagick.org/script/download.php#windows',
          'claude': 'https://claude.com/product/claude-code',
+         'git': 'https://git-scm.com/download/win',
          'prism': 'https://prism-pipeline.com/downloads/',
          'hunyuan': 'https://www.tencentcloud.com/products/tokenhub'}
 
@@ -152,6 +153,17 @@ def find_prism():
     return next((r for r in roots if r and os.path.isfile(os.path.join(r, 'Scripts', 'PrismCore.py'))), '')
 
 
+def find_git():
+    p = shutil.which('git') or shutil.which('bash')
+    if p:
+        return p
+    for c in (os.path.join(PF, 'Git', 'cmd', 'git.exe'), os.path.join(PF86, 'Git', 'cmd', 'git.exe'),
+              os.path.join(os.environ.get('LOCALAPPDATA', ''), 'Programs', 'Git', 'cmd', 'git.exe')):
+        if os.path.isfile(c):
+            return c
+    return ''
+
+
 def find_claude():
     for name in ('claude', 'claude.exe', 'claude.cmd'):
         p = shutil.which(name)
@@ -161,7 +173,7 @@ def find_claude():
     return local if os.path.isfile(local) else ''
 
 
-# ------------------------------------------------------------------ per-machine config (was install.ps1)
+# ------------------------------------------------------------------ per-machine config
 def read_config():
     try:
         with open(CFG, encoding='utf-8-sig') as f:
@@ -345,7 +357,7 @@ def checklist(root, hunyuan_ready, unity, higgsfield, skipped):
     m = shutil.which('magick')
     req.append(_row('magick', 'ImageMagick', 'ready' if m else 'missing',
                     'Found' if m else 'Free. Install it, then check again.',
-                    [] if m else get('magick', 'Get ImageMagick'), 'Packs the texture maps'))
+                    [] if m else [_act('link:magick', 'Get', True)], 'Packs the texture maps'))
     c = SLOW['claude']
     if c is None:
         req.append(_row('claude', 'Claude sign-in', 'checking', 'Checking…', [], 'Runs the chat and the model step'))
@@ -353,8 +365,10 @@ def checklist(root, hunyuan_ready, unity, higgsfield, skipped):
         req.append(_row('claude', 'Claude sign-in', 'missing', 'Claude Code is not installed.',
                         get('claude', 'Get Claude Code'), 'Runs the chat and the model step'))
     elif c == 'ready':
-        req.append(_row('claude', 'Claude sign-in', 'ready', 'Signed in with your claude.ai plan', [],
-                        'Runs the chat and the model step'))
+        git = find_git()                           # Claude Code on Windows runs its commands through Git Bash
+        req.append(_row('claude', 'Claude sign-in', 'ready', 'Signed in with your claude.ai plan' +
+                        ('' if git else ' · Git for Windows was not found; Claude Code may need it'),
+                        [] if git else [_act('link:git', 'Get Git')], 'Runs the chat and the model step'))
     else:
         req.append(_row('claude', 'Claude sign-in', 'missing',
                         'Sign in with a claude.ai plan.' if c == 'signed-out' else 'Signed in with an API key; a claude.ai plan is needed.',

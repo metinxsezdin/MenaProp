@@ -34,8 +34,12 @@ def dispatch():
 def main():
     dispatch()
     if len(sys.argv) > 1 and sys.argv[1] == '--uninstall':
+        if '--tag' in sys.argv[:-1]:               # a separately named test installation (see app/installed.py)
+            os.environ['MENAPROP_INSTALL_TAG'] = sys.argv[sys.argv.index('--tag') + 1]
+        sys.path.insert(0, HERE)
         import installed
-        sys.exit(installed.uninstall())
+        res = os.path.join(getattr(sys, '_MEIPASS', ''), 'app') if FROZEN else HERE
+        sys.exit(installed.uninstall(quiet='--quiet' in sys.argv, res_dir=res))
     server = _with_root()
     server.fix_streams()
     inst = server.running_instance()

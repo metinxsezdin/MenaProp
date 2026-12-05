@@ -1,4 +1,4 @@
-# MenaProp 0.14.0
+# MenaProp 0.16.0
 
 A Windows desktop app that turns a concept image into a game-ready prop, and keeps the props of a Prism project in one
 place. One object goes through these steps:
@@ -33,61 +33,41 @@ Built-in rules: 5000 faces is the total for a prop; the relief comes from the no
 | Prism 2.1.4.3 | the library and publishing | found in `C:\Program Files\Prism Pipeline\v*` (the old `C:\Program Files\Prism2` is only a fallback) |
 | Unity with the Prism package (optional) | import and "Unity has vNNNN" status | `com.prism.unity` 0.3.0 (repo `prism_unity_plugin`, branch `prism-2.1.4.3`) |
 
-Python is **not** needed when you run `MenaProp.exe`. It is needed only to run from source or to build the exe.
+Python is **not** needed by the installed app. It is needed only to run from source or to build.
 
 ## Getting it running
 
-**With Setup** (the way for everyone outside the team): run `MenaProp-Setup-<version>.exe`. It installs for the
-current Windows account (`%LOCALAPPDATA%\Programs\MenaProp`, no administrator rights), adds the Start menu and desktop
-shortcuts and an "Installed apps" entry (uninstall from there), then opens MenaProp on the first-run screen:
-a patch bay: the six pipeline stages as modules and the tools on a shelf. A tool found on the computer is
-patched to its stage with a cable; for one that is not, drag its plug into the socket (or press its button) to sign
-in, connect or locate it. When every required socket is lit: "Create your first object". Running a newer Setup updates the installation; objects
-and settings are kept. Build it with `powershell -ExecutionPolicy Bypass -File setupuild_setup.ps1`
-(output `dist\MenaProp-Setup-<version>.exe`, not code-signed). The checklist can be opened again any time with the
-"Open setup" chip at the bottom left (shown when something is missing).
+**Users** run `MenaProp-Setup-<version>.exe`. It shows a short intro, installs for the current Windows account
+(`%LOCALAPPDATA%\Programs\MenaProp`, no administrator rights), adds the Start menu and desktop shortcuts and an
+"Installed apps" entry (uninstall from there; objects and settings are kept), then opens MenaProp on the first-run
+screen. Running a newer Setup updates the installation in place. The exe is not code-signed, so Windows SmartScreen
+shows "unknown publisher" on other computers.
 
-**From a release zip** (no Python): unpack `MenaProp-<version>.zip` anywhere and keep the folder as it is: the exe in
-`dist\MenaProp\` finds the pipeline files (`run_prop.py`, `tripo\`, `substance\`, `designer\`, `prism\`) by looking
-in the folders above it. Double-click `MenaProp.cmd`.
+**From the repository** (development): `python -I app\server.py` opens the app in an Edge app window; `python
+app\main.py` opens it in its own window (needs `pywebview`).
 
-**From the repository**: build the exe once per machine (`dist\` is not in git), then double-click `MenaProp.cmd`:
+**Building Setup**: `powershell -ExecutionPolicy Bypass -File setupuild_setup.ps1`. It builds the app
+(`appuild_exe.ps1`, into a build folder of its own), stages the program exactly as it is installed, and writes
+`dist\MenaProp-Setup-<version>.exe` with its SHA256 and `dist\latest.json`. `-PublishTo <folder>` also copies both
+there (the app's update check reads `latest.json` from the folder or https link in settings `update_source`).
+Nothing is uploaded by the script.
 
-```
-powershell -ExecutionPolicy Bypass -File app\build_exe.ps1
-```
+## First run: the patch bay
 
-Without a built exe, `MenaProp.cmd` runs the app from source with Python.
+The first start shows one screen: the six pipeline stages as modules and the tools on a shelf. A tool that is found
+on the computer is patched to its stage with a cable. For one that is not, drag its plug into the socket or press
+its button: **Sign in** (Claude), **Connect** (Tripo, Higgsfield, Unity), **Locate…** / **Get** (Blender, Painter,
+Designer, ImageMagick). When every required socket is lit: "Create your first object". "Skip for now" opens the app
+anyway; the "Open setup" chip in the bell menu brings the screen back while something is missing.
 
-**Making a release zip** (for the person who builds): `powershell -ExecutionPolicy Bypass -File app\make_release.ps1 -Build`.
-It builds, stages `dist\release\MenaProp-<version>\`, checks the layout and that no keys or machine files are inside,
-and writes `dist\MenaProp-<version>.zip` with its SHA256. It never uploads anything; it prints a `gh release create`
-command you can run yourself. Without `-Build` it uses the existing `dist\MenaProp` and stops if that exe is older
-than the app sources.
+Required: Blender, Substance 3D Painter (start it once after installing), Substance 3D Designer, ImageMagick, Claude
+Code signed in with a claude.ai plan, and a model generator (Tripo through Claude Code, or a Hunyuan key).
+Optional: Prism, Unity, Higgsfield. The checks are in `app/machine.py`; they write
+`%LOCALAPPDATA%\PropPipeline\config.json` and put the job hook into Painter's startup folder.
 
-## First-run setup
-
-1. **Machine setup** (automatic): the first start finds Painter, Blender and Designer (`app/machine.py`), writes
-   `%LOCALAPPDATA%\PropPipeline\config.json` (program paths and the runs folder, default `Documents\MenaProp\runs`)
-   and copies the job hook into Painter's `python\startup` folder (it does nothing unless the app starts Painter).
-   After installing a new Painter or Blender: "Check again" on the setup screen (`install.ps1` is the old way).
-2. **Tripo** in Claude Code (once, in a command prompt; sign in with your own Tripo account):
-   ```
-   claude mcp add --transport http --scope user tripo https://msapi.tripo3d.ai/mcp
-   claude mcp login tripo
-   ```
-   The app shows a red "Tripo not added" / "Tripo: sign-in needed" chip at the bottom left when this is missing; click
-   it to check again. Tripo's sign-in lapses after 30 days without use: run `claude mcp login tripo` again.
-3. **Hunyuan 3D** (optional): create `%LOCALAPPDATA%\PropPipeline\app\hunyuan.json` with your Tencent Cloud Token Hub
-   key: `{"api_key": "<your key>", "model": "hy-3d-3.6", "tex_res": "4k"}`. Only then does New object show
-   "Model generator". Not yet verified with a real key.
-4. **Higgsfield** (optional): New object > "Pick from Higgsfield" > "Connect Higgsfield". Higgsfield's consent page
-   opens in your browser; after you approve, the app can list your projects, folders and images (read-only).
-   "Disconnect" removes the sign-in from this computer.
-5. **Prism project**: pick it in the drop-down above the library (it lists Prism's recent projects). Publishing uses the
-   same project.
-6. **Unity project** (optional): in the right panel's Prism tab, "Unity project: ... Change", give the folder that holds
-   `Assets` and `ProjectSettings`.
+**Without Prism** the app works on its own objects: the library shows only what was made here, and the object's main
+button is **Export**: the Unity FBX, the three maps and the preview picture into `<folder you pick>\<name>\`.
+With Prism, Export is in the object's "⋯" menu.
 
 ## The window
 
@@ -164,14 +144,14 @@ textured high-poly `.glb` / `.fbx` (and optionally a low) and spends nothing. Th
   `<name>_preview.glb`, `summary.json`, `prism\`.
 - Prism: `<asset>\Export\<product>\vNNNN\` with the FBX and the three maps. Every publish is a new version; nothing is
   overwritten. Default product name `<name>_model`.
-- Never in the repository or the release zip: keys, tokens, sign-ins, `config.json`, job records, run outputs
+- Never in the repository or in Setup: keys, tokens, sign-ins, `config.json`, job records, run outputs
   (`*.glb`, `*.fbx`, `*.spp`), `dist\`.
 
 ## Troubleshooting
 
-- **"Tripo not added" / "sign-in needed"**: run the two `claude mcp` commands above, then click the chip.
+- **"Tripo not added" / "sign-in needed"**: "Open setup" and press Connect on Tripo (it runs `claude mcp add --transport http --scope user tripo https://msapi.tripo3d.ai/mcp` and `claude mcp login tripo`).
 - **"Claude Code missing"**: install Claude Code and sign in once by running `claude` in a command prompt.
-- **"Painter missing" / "Blender missing"**: install it, start it once, then run `install.ps1` again.
+- **"Painter missing" / "Blender missing"**: install it, start Painter once, then "Open setup" and "Check again".
 - **"A Substance Painter is already open"**: the app never closes a Painter you opened. Save your work, close
   Painter, then "Continue where it stopped".
 - **Download failed (HTTP 403 / 410)**: Tripo's links expire. "Continue where it stopped" reads a fresh link
@@ -179,8 +159,7 @@ textured high-poly `.glb` / `.fbx` (and optionally a low) and spends nothing. Th
 - **Material looks painted over / everything metal**: Designer (`sbsrender`) was not found and the Painter fallback
   was used (see the Log tab warning). Install Designer or set `PROP_SBSRENDER`.
 - **Library empty or "Prism project not found"**: is the network drive connected? Pick the project again and press ↻.
-- **"MenaProp folder not found (run_prop.py)"**: the exe was moved out of its folder. Keep `dist\MenaProp\` inside
-  the unpacked release (or repo) folder.
+- **"MenaProp folder not found (run_prop.py)"**: the exe was moved out of its folder. Run Setup again.
 - **The app was closed during a job**: the job shows as failed; "Continue where it stopped".
 - **Flat or squashed depth**: ask the chat for a new model with four views (paid).
 
@@ -188,14 +167,13 @@ textured high-poly `.glb` / `.fbx` (and optionally a low) and spends nothing. Th
 
 | Path | What |
 |---|---|
-| `MenaProp.cmd` | starts the app (runs `install.ps1` on the first start) |
-| `app/` | the app: server, window, chats, Tripo / Hunyuan / Higgsfield clients, `build_exe.ps1`, `make_release.ps1` |
+| `app/` | the app: server, window, first-run screen, chats, Tripo / Hunyuan / Higgsfield clients, `build_exe.ps1` |
+| `setup/` | MenaProp-Setup.exe: `setup_main.py`, `setup.html`, `build_setup.ps1` |
 | `run_prop.py` | everything after the model generator: Blender, Painter, Designer material, renders, maps |
 | `tripo/` | Blender scripts (low from high, Unity FBX, preview GLB, renders) |
 | `substance/` | hidden Painter runner and the Painter job stages |
 | `designer/` | the material: `prop_material.sbsar` (used) and `.sbs` (editable), `build_prop_material.py` |
 | `prism/` | Prism publish and library reader (run with Prism's own Python) |
-| `install.ps1` | per-machine setup |
 | `PIPELINE_NOTES.md` | what was learned on each run, newest first |
 | `tests/` | synthetic test model pair (no credits) |
-| `panel/`, `setup/`, `prompts/`, `CLAUDE.md`, `CLAUDE_RUNBOOK.md` | the older Prop Panel workflow (see the runbook's Legacy section) |
+| `panel/`, `setup/MenaProp-Kur.cmd`, `prompts/`, `CLAUDE.md`, `CLAUDE_RUNBOOK.md` | the older Prop Panel workflow (see the runbook's Legacy section) |

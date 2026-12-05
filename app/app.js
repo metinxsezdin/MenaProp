@@ -177,7 +177,7 @@ $('mbar').addEventListener('click', async e => {
   if (b.dataset.m === 'prism') {
     const ready = picked.filter(j => (j.files || {}).maps && j.prism_defaults && j.prism_defaults.project);
     if (!ready.length) { alert('None of the selected objects can be sent yet (finished result and a Prism project are needed).'); return; }
-    if (!confirm(`Send ${ready.length} object${ready.length > 1 ? 's' : ''} to Prism as new versions?\n\n` + ready.map(j => `${j.name}  →  ${j.prism_defaults.asset_path} / ${j.prism_defaults.product}`).join('\n'))) return;
+    if (!await uiConfirm(`Send ${ready.length} object${ready.length > 1 ? 's' : ''} to Prism as new versions?\n\n` + ready.map(j => `${j.name}  →  ${j.prism_defaults.asset_path} / ${j.prism_defaults.product}`).join('\n'))) return;
     for (const j of ready) { try { await api(`/api/jobs/${j.id}/prism`, Object.assign({comment: 'MenaProp'}, j.prism_defaults)); } catch (err) { alert(j.name + ': ' + err.message); } }
     msel.clear(); refresh();
   }
@@ -211,7 +211,7 @@ function historyHtml(pr, path) {
 async function reviewClick(e) {
   const b = e.target.closest('button[data-review]'); if (!b) return false;
   const w = b.closest('.revb'), status = b.dataset.review; let note = '';
-  if (status === 'changes') { note = prompt('What should change? (the team sees this in Prism)', ''); if (note === null) return true; }
+  if (status === 'changes') { note = await uiPrompt('What should change? (the team sees this in Prism)', ''); if (note === null) return true; }
   w.querySelectorAll('button').forEach(x => x.disabled = true);
   try { await api('/api/prism/review', {asset_path: w.dataset.rpath, product: w.dataset.rprod, version: w.dataset.rver, status, note}); await loadLibrary(false); keys = {}; render(); }
   catch (err) { alert(err.message); w.querySelectorAll('button').forEach(x => x.disabled = false); }
@@ -226,7 +226,7 @@ function productHtml(path, pr) {
 }
 const unityLine = () => `<div class="stats" style="margin-top:14px">Unity project: <b>${esc(UNITY.project || 'not set')}</b>${UNITY.project && !UNITY.ok ? ' (not found)' : ''} <button class="link" data-unity>Change</button></div>`;
 async function askUnity() {
-  const v = prompt('Unity project folder (the one with Assets and ProjectSettings). Leave empty to turn it off.', UNITY.project || '');
+  const v = await uiPrompt('Unity project folder (the one with Assets and ProjectSettings). Leave empty to turn it off.', UNITY.project || '');
   if (v === null) return;
   try { UNITY = await api('/api/unity-project', {path: v}); keys = {}; render(); } catch (e) { alert(e.message); }
 }
@@ -349,9 +349,15 @@ function costsHtml(j) {
 }
 // The latest result is one quiet row with a thumbnail; the pictures themselves live in the right panel.
 function resultCard(j, m) {
-  const f = j.files || {}, src = f.preview || f.front;
-  return `<button class="res" data-act="gallery">${src ? `<img src="${fileUrl(j, src)}" alt="">` : ''}
-    <span><b>${esc(m.text.replace(/\.$/, ''))}</b><small>${ago(m.finished || j.finished)}</small></span></button>`;
+  // the finished object as the design's panel: three big numbers, then the renders
+  const f = j.files || {}, st = (j.summary || {}).steps || {}, al = st.align || {}, maps = (st.results || {}).maps || {};
+  const facts = [[al.tris != null ? al.tris.toLocaleString('en-US') : '', 'Triangles'],
+                 [(j.settings || {}).sizeLog2 ? (j.settings.sizeLog2 === 11 ? '2K' : '1K') : '', 'Texture size'],
+                 [Object.keys(maps).length || '', 'Unity maps']].filter(x => x[0]);
+  const shots = ['preview', 'front', 'maps'].filter(k => f[k]);
+  return `<div class="card bake"><div class="h">${esc(m.text.replace(/[.]$/, ''))}<small>${ago(m.finished || j.finished)}</small></div>
+    ${facts.length ? `<div class="facts">${facts.map(x => `<div><b>${x[0]}</b><span>${x[1]}</span></div>`).join('')}</div>` : ''}
+    ${shots.length ? `<div class="rrow">${shots.map(k => `<img src="${fileUrl(j, f[k])}" data-zoom alt="">`).join('')}</div>` : ''}</div>`;
 }
 function prismCard(m) {
   const r = m.prism || {};
@@ -400,6 +406,7 @@ function renderMsgs(j) {
     }
     else if (m.role === 'result') { if (m === lastRes) out.push(resultCard(j, m)); }   // older results add nothing
     else if (m.role === 'prism') out.push(prismCard(m));
+    else if (m.role === 'export') out.push(`<div class="note">Exported to <b>${esc(m.folder || '')}</b> <button class="link" data-act="reveal">Open folder</button></div>`);
     else if (m.role === 'confirm') {
       const a = m.action || {}, p = a.params || {}, isPrism = a.type === 'publish_prism';
       const det = isPrism ? [(p.project || '').split(/[\\/]/).slice(-3, -2)[0], p.asset_path, p.product].filter(Boolean).map(esc).join(' · ')
@@ -438,6 +445,8 @@ function renderHead(j) {
   const f = j.files || {}, canRerun = !running(j) && j.status !== 'queued';
   // only what applies right now: no greyed-out rows
   const items = ['<button data-act="open">Open folder</button>'];
+  if (canRerun && f.maps && PRISM) items.push(`<button data-act="export"${j.export_busy ? ' disabled' : ''}>${j.export_busy ? 'Exporting…' : 'Export to a folder…'}</button>`);
+  if (j.export && j.export.folder) items.push('<button data-act="reveal">Open the last export</button>');
   if (canRerun && (Object.keys(j.tripo || {}).length || j.hunyuan || j.mode === 'files')) items.push('<button data-act="rerun">Run again without credits</button>');
   if (j.status === 'failed' || j.status === 'canceled') items.push('<button data-act="resume">Continue where it stopped</button>');
   if (running(j) || j.status === 'queued') items.push('<button data-act="cancel">Cancel</button>');
@@ -446,13 +455,23 @@ function renderHead(j) {
     <div><div class="n">${esc(j.name)}</div><div class="s">${esc(statusText(j))}</div></div>
     <span class="sp"></span>
     ${f.glb ? '<button class="hbtn only-narrow" data-act="view3d">3D</button>' : ''}
-    ${canRerun && f.maps ? '<button class="hbtn" data-act="prismform">Send to Prism</button>' : ''}
+    ${canRerun && f.maps ? (PRISM ? '<button class="hbtn" data-act="prismform">Send to Prism</button>'
+      : `<button class="hbtn cta2" data-act="export"${j.export_busy ? ' disabled' : ''}>${j.export_busy ? 'Exporting…' : 'Export'}</button>`) : ''}
     <div class="menu" id="menu"><button class="hbtn" data-act="menu" title="More">⋯</button><div class="pop">${items.join('')}</div></div>`;
 }
 function suggestions(j) {
   if ((j.chat || []).some(m => m.role === 'user')) return [];
   if (j.status !== 'done') return [];
   return ['How does it look? Anything missing?', 'Reduce the oxide a little', 'Make the metal shinier', 'Fewer polygons: 3000 faces'];
+}
+// Export: the Unity FBX and its three maps into a folder the user picks (the way out for people without Prism)
+let PRISM = true, EXPORT_FOLDER = '';
+async function exportTo(j) {
+  let folder;
+  try { const a = window.pywebview && window.pywebview.api; if (a && a.pick_folder) folder = await a.pick_folder(); } catch (e) { /* typing the path still works */ }
+  if (folder === undefined) folder = await uiPrompt('Export into which folder? A folder named after the object is made inside it.', EXPORT_FOLDER || '');
+  if (!folder) return;
+  try { await api(`/api/jobs/${j.id}/export`, {folder}); stick = true; refresh(); } catch (err) { alert(err.message); }
 }
 // ---------------- master chat: sees every object; the object chats answer as its agents
 function renderMaster() {
@@ -597,12 +616,12 @@ document.querySelector('.chat').addEventListener('click', async e => {
   const z = e.target.closest('[data-zoom]');
   if (z) { $('lbImg').src = z.src; $('lb').classList.add('on'); return; }
   const o = e.target.closest('[data-open]'); if (o) { select(o.dataset.open); return; }
-  if (e.target.closest('[data-act="masterclear"]')) { if (confirm('Clear the main chat? The object chats stay.')) { try { await api('/api/master/clear', {}); keys = {}; refresh(); } catch (err) { alert(err.message); } } return; }
+  if (e.target.closest('[data-act="masterclear"]')) { if (await uiConfirm('Clear the main chat? The object chats stay.')) { try { await api('/api/master/clear', {}); keys = {}; refresh(); } catch (err) { alert(err.message); } } return; }
   const j = current(); if (!j) return;
   const c = e.target.closest('button[data-confirm]');
   if (c) {
     const accept = !!c.dataset.accept;
-    if (accept && c.dataset.kind !== 'prism' && !confirm('This job spends ' + (j.provider === 'hunyuan' ? 'Hunyuan' : 'Tripo') + ' credits. Approve?')) return;
+    if (accept && c.dataset.kind !== 'prism' && !await uiConfirm('This job spends ' + (j.provider === 'hunyuan' ? 'Hunyuan' : 'Tripo') + ' credits. Approve?')) return;
     c.disabled = true;
     try { await api(`/api/jobs/${j.id}/confirm`, {msg_id: c.dataset.confirm, accept}); stick = true; refresh(); }
     catch (err) { alert(err.message); c.disabled = false; }
@@ -613,14 +632,16 @@ document.querySelector('.chat').addEventListener('click', async e => {
   if (act === 'menu') { $('menu').classList.toggle('on'); return; }
   $('menu') && $('menu').classList.remove('on');
   if (act === 'gallery') { showTab('img'); $('view').classList.add('open'); return; }
+  if (act === 'export') { exportTo(j); return; }
+  if (act === 'reveal') { try { await api(`/api/jobs/${j.id}/reveal`, {}); } catch (err) { alert(err.message); } return; }
   if (act === 'prismform') { openPrism(j); return; }
   if (act === 'prismclose') { $('prismBox').innerHTML = ''; return; }
   if (act === 'prismsend') { sendPrism(j, b); return; }
   if (act === 'prismreload') { loadPrismProjects(true); return; }
   if (act === 'view3d') { showTab('3d'); $('view').classList.add('open'); $('vFull').textContent = 'Close full viewer (Esc)'; window.dispatchEvent(new Event('resize')); return; }
-  if (act === 'cancel' && !confirm('Cancel the job? Tripo tasks that already started may keep running on Tripo.')) return;
-  if (act === 'resume' && !confirm('Continue the job where it stopped? Finished Tripo tasks are not charged again; unfinished ones may start again.')) return;
-  if (act === 'delete' && !confirm(`Remove "${j.name}" from the list? Its files stay in its folder.`)) return;
+  if (act === 'cancel' && !await uiConfirm('Cancel the job? Tripo tasks that already started may keep running on Tripo.')) return;
+  if (act === 'resume' && !await uiConfirm('Continue the job where it stopped? Finished Tripo tasks are not charged again; unfinished ones may start again.')) return;
+  if (act === 'delete' && !await uiConfirm(`Remove "${j.name}" from the list? Its files stay in its folder.`)) return;
   b.disabled = true;
   try { await api(`/api/jobs/${j.id}/${act}`, {}); if (act === 'delete') select(null); stick = true; refresh(); }
   catch (err) { alert(err.message); b.disabled = false; }
@@ -685,7 +706,7 @@ function setMode(m) {
   const hy = HUNYUAN && $('fProv').value === 'hunyuan';
   $('mvRow').hidden = m !== 'tripo' || hy; const mv = !$('mvRow').hidden && $('fMv').checked;
   const many = m === 'tripo' && batch.length > 1;
-  $('nameRow').hidden = many; $('assetLbl').textContent = many ? 'Prism folder' : 'Prism asset'; $('batch').hidden = !many;
+  $('assetRow').hidden = !PRISM; $('nameRow').hidden = many; $('assetLbl').textContent = many ? 'Prism folder' : 'Prism asset'; $('batch').hidden = !many;
   $('start').textContent = many ? `Add ${batch.length} to the queue` : 'Start';
   $('costNote').textContent = many ? 'Nothing is spent yet: each object asks for your approval before it starts.' : m !== 'tripo' ? 'Spends no credits.' : hy ? `Spends Hunyuan credits (one paid job, model ${HUNYUAN_MODEL}).` : mv ? 'Spends Tripo credits (two paid jobs: four views, then the model).' : 'Spends Tripo credits (one paid job).';
   if (m === 'files') document.querySelector('details.set').open = true;
@@ -834,7 +855,7 @@ function hfDirect(on) {
 }
 $('hfConnect').onclick = async () => {
   try {
-    if (HF_DIRECT) { if (confirm('Disconnect Higgsfield from MenaProp on this computer?')) await api('/api/higgsfield/disconnect', {}); }
+    if (HF_DIRECT) { if (await uiConfirm('Disconnect Higgsfield from MenaProp on this computer?')) await api('/api/higgsfield/disconnect', {}); }
     else { await api('/api/higgsfield/connect', {}); $('hfGateBtn').textContent = 'Approve in your browser…'; }
     refresh();
   } catch (e) { alert(e.message); }
@@ -890,14 +911,15 @@ function renderView() {
   const all = sel === 'master';
   if (keys.allMode !== all) {
     keys.allMode = all;
-    document.querySelectorAll('#vtabs [data-tab]').forEach(b => b.hidden = all);
+    document.querySelectorAll('#vtabs [data-tab]').forEach(b => b.hidden = all || (b.dataset.tab === 'prism' && !PRISM));
+    if (!PRISM && vtab === 'prism') showTab('mat');
     document.querySelectorAll('#view [data-pane]').forEach(p => p.hidden = all ? p.dataset.pane !== 'all' : p.dataset.pane !== vtab);
     window.dispatchEvent(new Event('resize'));
   }
   if (all) {
     const h = JOBS.length ? `<div class="gal">${JOBS.map(o => {
       const f = o.files || {}, src = f.preview || f.front || f.input;
-      return `<figure data-open="${o.id}" style="cursor:pointer">${src ? `<img loading="lazy" src="${fileUrl(o, src)}" alt="">` : '<img alt="">'}<figcaption><b style="color:var(--ink)">${esc(o.name)}</b> · ${esc(statusText(o))}</figcaption></figure>`;
+      return `<figure class="ocard" data-open="${o.id}" style="cursor:pointer">${src ? `<img loading="lazy" src="${fileUrl(o, src)}" alt="">` : '<img alt="">'}<figcaption><b style="color:var(--ink)">${esc(o.name)}</b> · ${esc(statusText(o))}</figcaption></figure>`;
     }).join('')}</div>` : '<div class="empty">No objects yet</div>';
     if (keys.all !== h) { $('allpanel').innerHTML = h; keys.all = h; }
   }
@@ -967,7 +989,7 @@ function renderEdit(j) {
 document.querySelector('.view').addEventListener('click', async e => {
   const b = e.target.closest('[data-edit]'), j = current(); if (!b || !j) return;
   const [tool, action] = b.dataset.edit.split(':');
-  if (action === 'revert' && tool === 'blender' && !confirm('Back to the automatic low? Your Blender file moves to edit/old.')) return;
+  if (action === 'revert' && tool === 'blender' && !await uiConfirm('Back to the automatic low? Your Blender file moves to edit/old.')) return;
   b.disabled = true;
   try { await api(`/api/jobs/${j.id}/edit`, {tool, action}); keys.edit = null; stick = true; refresh(); }
   catch (err) { alert(err.message); b.disabled = false; }
@@ -1043,7 +1065,7 @@ $('matpanel').addEventListener('click', async e => {
   const b = e.target.closest('[data-mat]'), j = current(); if (!b || !j) return;
   if (b.dataset.mat === 'undo') { matDraft = null; renderMaterial(j, true); return; }
   const body = b.dataset.mat === 'reset' ? {reset: true} : {params: matChanges(j)};
-  if (b.dataset.mat === 'reset' && !confirm('Reset the material to its default values?')) return;
+  if (b.dataset.mat === 'reset' && !await uiConfirm('Reset the material to its default values?')) return;
   b.disabled = true;
   try { await api(`/api/jobs/${j.id}/material`, body); matDraft = null; keys.mat = null; stick = true; refresh(); }
   catch (err) { alert(err.message); b.disabled = false; }
@@ -1078,6 +1100,7 @@ function chips(st) {
 function render() {
   renderList(); renderChat(); renderView();
   const isNew = !$('newv').hidden, back = isNew && JOBS.length > 0;
+  document.querySelector('.app').classList.toggle('wide', /^(asset|cmp):/.test(sel || ''));        // these pages have no model to show
   if (!isNew && sel) lastSel = sel;
   document.querySelector('.app').classList.toggle('newmode', isNew);
   $('psub').hidden = !isNew; $('nvBack').hidden = $('nvCancel').hidden = !back;
@@ -1123,7 +1146,7 @@ async function refresh() {
   try {
     const st = await api('/api/state');
     $('ver').textContent = 'v' + st.version;
-    JOBS = st.jobs; loaded = true; MATP = st.material_params || {}; renderSpend(st.costs_month || {}); MASTER = st.master || MASTER; if (st.unity) UNITY = st.unity; if (st.claude) CLAUDE = st.claude; hfDirect(!!st.higgsfield_direct); chips(st);
+    JOBS = st.jobs; loaded = true; MATP = st.material_params || {}; renderSpend(st.costs_month || {}); MASTER = st.master || MASTER; if (st.unity) UNITY = st.unity; if (PRISM !== (st.prism_available !== false)) { PRISM = st.prism_available !== false; keys = {}; } EXPORT_FOLDER = st.export_folder || ''; if (st.claude) CLAUDE = st.claude; hfDirect(!!st.higgsfield_direct); chips(st);
     if (HUNYUAN !== !!st.hunyuan || HUNYUAN_MODEL !== st.hunyuan_model) { HUNYUAN = !!st.hunyuan; HUNYUAN_MODEL = st.hunyuan_model || ''; setMode(mode); }
     if (st.prism_lib && st.prism_lib.rev !== PLIB.rev) loadLibrary(false);
     if (sel !== 'new' && sel !== 'master' && !/^(asset|cmp):/.test(sel || '') && !current()) sel = JOBS.length ? 'master' : 'new';

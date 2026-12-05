@@ -30,7 +30,7 @@ RUNS = os.path.join(_TMP, 'runs')
 os.makedirs(os.path.join(LOCAL, 'PropPipeline', 'app'))
 os.makedirs(RUNS)
 with open(os.path.join(LOCAL, 'PropPipeline', 'config.json'), 'w', encoding='utf-8') as _f:
-    json.dump({'runs': RUNS, 'blender': '', 'painter': ''}, _f)      # server.config() would run install.ps1 without it
+    json.dump({'runs': RUNS, 'blender': '', 'painter': ''}, _f)      # server.config() would search this machine for the programs without it
 os.environ['LOCALAPPDATA'] = LOCAL
 os.environ['PROP_ROOT'] = ROOT
 os.environ.pop('HUNYUAN_API_KEY', None)

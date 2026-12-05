@@ -11,13 +11,19 @@ import zipfile
 
 NAME = 'MenaProp'
 REG = r'Software\Microsoft\Windows\CurrentVersion\Uninstall\MenaProp'
+# MENAPROP_INSTALL_TAG (or "--tag X" on the exe): a second, separate installation under another name, with its own
+# folder, shortcuts and Installed-apps entry. It exists so installing and uninstalling can be tested end to end
+# without touching the real installation.
+TAG = ''.join(c for c in os.environ.get('MENAPROP_INSTALL_TAG', '') if c.isalnum())[:20]
+APP = NAME + (' ' + TAG if TAG else '')
+REG += '-' + TAG if TAG else ''
 NOWIN = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 # everything Setup puts into the install folder; an update removes exactly these before unpacking the new ones
 MANAGED = ('MenaProp.exe', '_internal', 'run_prop.py', 'VERSION', 'tripo', 'substance', 'designer', 'prism')
 
 
 def target():
-    return os.path.join(os.environ.get('LOCALAPPDATA', os.path.expanduser('~')), 'Programs', NAME)
+    return os.path.join(os.environ.get('LOCALAPPDATA', os.path.expanduser('~')), 'Programs', NAME + ('-' + TAG if TAG else ''))
 
 
 def _folder(csidl):
@@ -28,7 +34,7 @@ def _folder(csidl):
 
 def shortcuts():
     """Start menu and desktop shortcut paths."""
-    return [os.path.join(d, NAME + '.lnk') for d in (_folder(0x02), _folder(0x10)) if d]     # PROGRAMS, DESKTOPDIRECTORY
+    return [os.path.join(d, APP + '.lnk') for d in (_folder(0x02), _folder(0x10)) if d]     # PROGRAMS, DESKTOPDIRECTORY
 
 
 def installed_version(tgt=None):
@@ -66,8 +72,10 @@ def _register(tgt, version, size_kb):
     import winreg
     exe = os.path.join(tgt, NAME + '.exe')
     with winreg.CreateKey(winreg.HKEY_CURRENT_USER, REG) as k:
-        for name, val in (('DisplayName', NAME), ('DisplayVersion', version), ('Publisher', NAME),
-                          ('InstallLocation', tgt), ('DisplayIcon', exe), ('UninstallString', '"%s" --uninstall' % exe)):
+        for name, val in (('DisplayName', APP), ('DisplayVersion', version), ('Publisher', NAME),
+                          ('InstallLocation', tgt), ('DisplayIcon', exe),
+                          ('UninstallString', '"%s" --uninstall%s' % (exe, ' --tag ' + TAG if TAG else '')),
+                          ('QuietUninstallString', '"%s" --uninstall --quiet%s' % (exe, ' --tag ' + TAG if TAG else ''))):
             winreg.SetValueEx(k, name, 0, winreg.REG_SZ, val)
         for name, val in (('NoModify', 1), ('NoRepair', 1), ('EstimatedSize', int(size_kb))):
             winreg.SetValueEx(k, name, 0, winreg.REG_DWORD, val)
@@ -116,22 +124,33 @@ def install(payload, progress=lambda done, total, label: None, tgt=None):
     return {'target': tgt, 'exe': exe, 'shortcuts': all(made) and bool(made)}
 
 
-def uninstall():
-    """MenaProp.exe --uninstall (from Windows' Installed apps). Asks first, removes the program, keeps the user's data."""
-    box = ctypes.windll.user32.MessageBoxW
-    here = os.path.dirname(os.path.abspath(sys.executable))
-    reg = _registered()
+def _same_exe_running(exe):
+    """How many processes run this very exe (this one included)."""
+    try:
+        p = subprocess.run(['powershell', '-NoProfile', '-NonInteractive', '-Command',
+                            '@(Get-Process MenaProp -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $env:MP_EXE }).Count'],
+                           env=dict(os.environ, MP_EXE=exe), capture_output=True, text=True, timeout=30, creationflags=NOWIN)
+        return int((p.stdout or '1').strip() or 1)
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return 1
+
+
+def _here():
+    return os.path.dirname(os.path.abspath(sys.executable))
+
+
+def uninstall_state():
+    """'' when this exe is an installation that can be removed now, else the sentence that says why not."""
+    here, reg = _here(), _registered()
     if not getattr(sys, 'frozen', False) or not reg or os.path.normcase(os.path.realpath(reg)) != os.path.normcase(os.path.realpath(here)):
-        box(None, 'This copy of MenaProp was not installed with MenaProp Setup, so there is nothing to remove.', NAME, 0x40)
-        return 1
-    if box(None, 'Remove MenaProp from this computer?\n\nYour objects (Documents\\MenaProp), settings and sign-ins are kept.',
-           'Remove MenaProp', 0x24) != 6:            # question icon, Yes / No; 6 = Yes
-        return 0
-    others = subprocess.run(['tasklist', '/FI', 'IMAGENAME eq MenaProp.exe', '/FO', 'CSV', '/NH'], capture_output=True,
-                            text=True, creationflags=NOWIN).stdout.count('MenaProp.exe')
-    if others > 1:
-        box(None, 'MenaProp is still open. Close it, then remove it again.', NAME, 0x30)
-        return 1
+        return 'This copy of MenaProp was not installed with MenaProp Setup, so there is nothing to remove.'
+    if _same_exe_running(os.path.abspath(sys.executable)) > 1:
+        return 'MenaProp is still open. Close it, then remove it again.'
+    return ''
+
+
+def remove_entries():
+    """Shortcuts and the Installed-apps entry. The folder goes last, when this exe has ended (remove_folder_later)."""
     for lnk in shortcuts():
         try:
             os.remove(lnk)
@@ -142,8 +161,61 @@ def uninstall():
         winreg.DeleteKey(winreg.HKEY_CURRENT_USER, REG)
     except OSError:
         pass
+
+
+def remove_folder_later():
     # This exe cannot delete its own folder while it runs: a hidden command waits a few seconds, then removes it.
-    subprocess.Popen('ping -n 4 127.0.0.1 >nul & rmdir /s /q "%s"' % here, shell=True, cwd=os.environ.get('TEMP') or 'C:\\',
+    subprocess.Popen('ping -n 4 127.0.0.1 >nul & rmdir /s /q "%s"' % _here(), shell=True, cwd=os.environ.get('TEMP') or os.path.expanduser('~'),
                      creationflags=NOWIN | getattr(subprocess, 'DETACHED_PROCESS', 0), close_fds=True)
-    box(None, 'MenaProp was removed. Your objects and settings were kept.', NAME, 0x40)
-    return 0
+
+
+def uninstall(quiet=False, res_dir=None):
+    """MenaProp.exe --uninstall (from Windows' Installed apps): removes the program, keeps the user's data.
+    Normally a small window in the app's look asks first (app/uninstall.html in res_dir). quiet: no window and no
+    question (QuietUninstallString); the exit code says what happened: 0 removed or cancelled, 1 could not."""
+    if quiet:
+        if uninstall_state():
+            return 1
+        remove_entries()
+        remove_folder_later()
+        return 0
+    import webview
+    import winctl
+    state = {'removed': False, 'error': False}
+
+    class Api(winctl.WindowApi):
+        def info(self):
+            return {'app': APP, 'blocked': uninstall_state(), 'version': installed_version(_here())}
+
+        def remove(self):
+            why = uninstall_state()
+            if why:
+                state['error'] = True
+                return why
+            remove_entries()
+            state['removed'] = True
+            return ''
+
+    winctl.prepare()
+    win = webview.create_window('Remove MenaProp', os.path.join(res_dir or _here(), 'uninstall.html'), width=560, height=360,
+                                resizable=False, background_color='#FAFAF9', frameless=True, easy_drag=False, js_api=Api())
+    win.events.shown += lambda: winctl.round_corners(win)
+    probe = os.environ.get('MP_UNINSTALL_SELFTEST')            # a file path: press Remove, report, close (for testing)
+    if probe:
+        import threading
+        import time
+
+        def check():
+            time.sleep(4)
+            out = win.evaluate_js("(async () => { document.getElementById('go').click(); await new Promise(r => setTimeout(r, 2500));"
+                                  " return JSON.stringify({title: document.getElementById('h').textContent, buttons: document.querySelectorAll('#winctl button').length}); })()")
+            time.sleep(4)
+            out = win.evaluate_js("JSON.stringify({title: document.getElementById('h').textContent, text: document.getElementById('p').textContent})")
+            with open(probe, 'w', encoding='utf-8') as f:
+                f.write(out or '{}')
+            win.destroy()
+        threading.Thread(target=check, daemon=True).start()
+    webview.start(gui='edgechromium')
+    if state['removed']:
+        remove_folder_later()
+    return 1 if state['error'] and not state['removed'] else 0

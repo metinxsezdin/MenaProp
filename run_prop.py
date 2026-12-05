@@ -326,23 +326,49 @@ PAINTER_OPEN = 'Substance Painter is open: save your work there and close Painte
 
 
 def painter_open():
-    """Is a Substance Painter running? run_job.ps1 refuses to start then (it never touches a Painter someone opened)."""
+    """Is a Substance Painter running? A job refuses to start then (it never touches a Painter someone opened)."""
     p = subprocess.run(['tasklist', '/FO', 'CSV', '/NH'], capture_output=True, text=True, errors='replace',
                        creationflags=NOWIN)
     return 'substance 3d painter' in (p.stdout or '').lower()
 
 
+def painter_job(job_path, timeout_min, visible=False):
+    """Run one Substance Painter job out of sight and wait for it (this was substance/run_job.ps1). The work is done by
+    substance/run_hidden.py: hidden desktop, a Windows Job Object that closes Painter and its children when the run
+    ends, timeout with a screenshot of the hung window. Returns the exit code (0 = job OK and all checks passed)."""
+    exe = config().get('painter')
+    if not exe or not os.path.isfile(exe):
+        raise SystemExit('No Substance 3D Painter found on this computer (install it, then "Check again" in the setup).')
+    if painter_open():                         # a Painter someone opened by hand is never touched
+        raise SystemExit(PAINTER_OPEN)
+    job_path = os.path.abspath(job_path)
+    out = os.path.dirname(job_path)
+    prev = [f for f in os.listdir(out) if f != 'job.json' and os.path.isfile(os.path.join(out, f))]
+    if prev:                                   # keep every attempt: the last run's outputs go to attempts/<time>/
+        dst = os.path.join(out, 'attempts', time.strftime('%Y%m%d_%H%M%S'))
+        os.makedirs(dst, exist_ok=True)
+        for f in prev:
+            shutil.move(os.path.join(out, f), os.path.join(dst, f))
+    args = ['--job', job_path, '--timeout-min', str(timeout_min)] + (['--visible'] if visible else [])
+    runner = os.environ.get('PROP_RUNNER')
+    if getattr(sys, 'frozen', False):          # inside MenaProp.exe, which carries run_hidden
+        cmd = [sys.executable, '--run-hidden'] + args
+    elif runner and os.path.isfile(runner):
+        cmd = [runner, '--run-hidden'] + args
+    else:
+        cmd = [sys.executable, os.path.join(HERE, 'substance', 'run_hidden.py')] + args
+    return subprocess.run(cmd, creationflags=NOWIN).returncode
+
+
 def run_painter(job, job_dir, timeout_min, visible=False):
-    """One hidden Painter job (substance/run_job.ps1) in its own folder; returns (exit code, done.json)."""
+    """One hidden Painter job in its own folder; returns (exit code, done.json)."""
     if painter_open():
         raise SystemExit(PAINTER_OPEN)
     os.makedirs(job_dir, exist_ok=True)
     path = os.path.join(job_dir, 'job.json')
     with open(path, 'w', encoding='utf-8') as f:
         json.dump(job, f, indent=1)
-    cmd = ['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', os.path.join(HERE, 'substance', 'run_job.ps1'),
-           '-Job', path, '-TimeoutMin', str(timeout_min)] + (['-Visible'] if visible else [])
-    rc = subprocess.run(cmd, creationflags=NOWIN).returncode
+    rc = painter_job(path, timeout_min, visible)
     try:
         with open(os.path.join(job_dir, 'done.json'), encoding='utf-8') as f:
             res = json.load(f)
@@ -466,7 +492,7 @@ def main():
             done('material', kind='designer', params=params, auto=auto)
         elif a.painter_project:
             # the user's painted Painter project gives the three Unity maps; the Designer material is skipped. The hidden
-            # Painter works in <run>/edit/painter_run (run_job.ps1 moves that folder's old files into attempts/), not in
+            # Painter works in <run>/edit/painter_run (painter_job moves that folder's old files into attempts/), not in
             # substance/, so the mesh maps a later Material change needs stay where they are. The user's file is only
             # opened: export_unity's save goes to the job folder.
             pair = json.load(open(os.path.join(out, 'pair.json'), encoding='utf-8'))
@@ -564,9 +590,7 @@ def main():
             with open(job_path, 'w', encoding='utf-8') as f:
                 json.dump(job, f, indent=1)
             say('Substance Painter: %s (hidden)' % ', '.join(stages))
-            cmd = ['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', os.path.join(HERE, 'substance', 'run_job.ps1'),
-                   '-Job', job_path, '-TimeoutMin', str(a.timeout_min)] + (['-Visible'] if a.visible else [])
-            rc = subprocess.run(cmd, creationflags=NOWIN).returncode
+            rc = painter_job(job_path, a.timeout_min, a.visible)
             res = {}
             try:
                 res = json.load(open(os.path.join(sub, 'done.json'), encoding='utf-8'))

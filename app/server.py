@@ -1,5 +1,5 @@
 # MenaProp app: the whole pipeline from one window (2026-12-05).
-#   python -I app/server.py            (MenaProp.cmd does this) -> opens the app window
+#   python -I app/server.py            -> opens the app in an Edge app window (development; users run MenaProp.exe)
 # A small local web server (127.0.0.1 only, standard library only) plus a page shown in an Edge app window.
 # Jobs: image in -> Tripo (Claude Code, headless, app/tripo_agent.py) -> run_prop.py (align, Painter bake, render)
 # -> results in the window. One job runs at a time (Painter runs one project at a time); the rest wait in the queue.
@@ -400,7 +400,7 @@ def run_pipeline(j, high_url=None, material_only=False, edit_low=None, painter_p
     failed = None
     env = dict(os.environ, PROP_ROOT=ROOT, PYTHONIOENCODING='utf-8')
     if FROZEN:
-        env['PROP_RUNNER'] = sys.executable          # run_job.ps1 starts the Painter runner through the exe
+        env['PROP_RUNNER'] = sys.executable          # the Painter runner is started through the exe
     p = subprocess.Popen(cmd, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding='utf-8',
                          errors='replace', creationflags=NOWIN, env=env)
     PROCS[j['id']] = p
@@ -954,29 +954,88 @@ def unity_run(j, asset_path, product):
     chat_note(j, text[:400])
 
 
-def run_prism(j, req):
-    """Unity FBX (maps embedded) in Blender, then a new product version in the Prism project."""
-    sub =os.path.join(j['out_dir'], 'substance')
+def unity_files(j):
+    """The finished object's low-poly FBX and its three Unity maps; raises when the job has not finished."""
+    sub = os.path.join(j['out_dir'], 'substance')
     maps = {k: os.path.join(sub, '%s_%s.png' % (j['name'], k)) for k in ('AlbedoTransparency', 'MetallicSmoothness', 'Normal')}
     low = os.path.join(j['out_dir'], '%s_low.fbx' % j['name'])
     for f in [low] + list(maps.values()):
         if not os.path.isfile(f):
-            raise RuntimeError('A file is missing for Prism: %s (the job must finish first)' % os.path.basename(f))
+            raise RuntimeError('A file is missing: %s (the job must finish first)' % os.path.basename(f))
+    return low, maps
+
+
+def unity_fbx(j, low, maps, fbx, lods=False):
+    """The Unity-ready FBX of the low-poly (Blender, hidden): material named after the object, maps bound by name."""
     cfg = config()
     if not cfg.get('blender'):
         raise RuntimeError('Blender not found.')
-    update(j, status='pipeline', step='Prism: preparing the Unity FBX')
-    log(j, 'Prism: preparing the Unity FBX (textures embedded)')
-    pdir = os.path.join(j['out_dir'], 'prism')
-    os.makedirs(pdir, exist_ok=True)
-    fbx = os.path.join(pdir, '%s_unity.fbx' % j['name'])
+    os.makedirs(os.path.dirname(fbx), exist_ok=True)
     p = subprocess.run([cfg['blender'], '--background', '--factory-startup', '--python',
                         os.path.join(ROOT, 'tripo', 'make_unity_fbx.py'), '--', low, fbx, j['name'],
                         maps['AlbedoTransparency'], maps['MetallicSmoothness'], maps['Normal']]
-                       + (['--lods'] if req.get('lods') else []),     # LOD0-2 + convex collider in the same FBX
+                       + (['--lods'] if lods else []),                # LOD0-2 + convex collider in the same FBX
                        capture_output=True, text=True, encoding='utf-8', errors='replace', creationflags=NOWIN)
     if p.returncode != 0 or not os.path.isfile(fbx):
         raise RuntimeError('Could not make the Unity FBX: %s' % (p.stdout + p.stderr).strip()[-300:])
+    return fbx
+
+
+# ---- Export: the same files Prism would get, into a folder the user picks (for people without a Prism project).
+# <folder>/<name>/: <name>.fbx, the three Unity maps and the preview picture. Free; runs beside the queue because it
+# only reads the finished object. An existing export of the same object is replaced file by file.
+EXPORT_BUSY = set()
+
+
+def run_export(j, folder, lods=False):
+    try:
+        low, maps = unity_files(j)
+        dst = os.path.join(folder, j['name'])
+        os.makedirs(dst, exist_ok=True)
+        unity_fbx(j, low, maps, os.path.join(dst, '%s.fbx' % j['name']), lods)
+        for m in maps.values():
+            shutil.copyfile(m, os.path.join(dst, os.path.basename(m)))
+        preview = os.path.join(j['out_dir'], '%s_preview_persp.png' % j['name'])
+        if os.path.isfile(preview):
+            shutil.copyfile(preview, os.path.join(dst, '%s_preview.png' % j['name']))
+        update(j, export={'folder': dst.replace('\\', '/'), 't': now_ms(), 'lods': bool(lods)})
+        settings_set(export_folder=folder.replace('\\', '/'))
+        log(j, 'Exported to %s' % dst)
+        chat_add(j, 'export', 'Exported: %s' % dst, folder=dst.replace('\\', '/'))
+    except Exception as e:  # noqa: BLE001  whatever went wrong is shown in the object's chat
+        log(j, 'Export failed: %s' % e)
+        chat_note(j, 'Export failed: %s' % str(e)[:300])
+    finally:
+        EXPORT_BUSY.discard(j['id'])
+
+
+def export_start(j, d):
+    folder = os.path.normpath(str(d.get('folder') or '').strip().strip('"'))
+    if not str(d.get('folder') or '').strip() or not os.path.isabs(folder):
+        raise ValueError('Pick the folder to export into.')
+    if not os.path.isdir(folder):
+        raise ValueError('That folder does not exist: %s' % folder)
+    if j['status'] in ('queued', 'tripo', 'pipeline'):
+        raise ValueError('The object is still running; export it when it finishes.')
+    if j['id'] in EXPORT_BUSY:
+        raise ValueError('This object is already being exported.')
+    try:
+        unity_files(j)
+    except RuntimeError as e:
+        raise ValueError(str(e))
+    EXPORT_BUSY.add(j['id'])
+    threading.Thread(target=run_export, args=(j, folder, bool(d.get('lods'))), daemon=True).start()
+
+
+def run_prism(j, req):
+    """Unity FBX (maps embedded) in Blender, then a new product version in the Prism project."""
+    try:
+        low, maps = unity_files(j)
+    except RuntimeError as e:
+        raise RuntimeError(str(e).replace('A file is missing:', 'A file is missing for Prism:'))
+    update(j, status='pipeline', step='Prism: preparing the Unity FBX')
+    log(j, 'Prism: preparing the Unity FBX (textures embedded)')
+    fbx = unity_fbx(j, low, maps, os.path.join(j['out_dir'], 'prism', '%s_unity.fbx' % j['name']), req.get('lods'))
     update(j, step='Prism: publishing')
     log(j, 'Prism: publishing %s · %s · %s' % (os.path.basename(os.path.dirname(os.path.dirname(req['project']))),
                                               req['asset_path'], req['product']))
@@ -1543,8 +1602,8 @@ def hf_thumb(image_id):
 
 # ------------------------------------------------------------------ http
 # ------------------------------------------------------------------ update check
-# A new version is announced by a small latest.json ({"version", "file", "notes", "page"}) that app/make_release.ps1
-# -PublishTo writes next to the release zip. Where to look: settings "update_source" (a folder, or an https link to
+# A new version is announced by a small latest.json ({"version", "file", "notes", "page"}) that setup/build_setup.ps1
+# writes next to the Setup exe (and into -PublishTo <folder>). Where to look: settings "update_source" (a folder, or an https link to
 # latest.json), else <Prism project>/00_Pipeline/MenaProp on the team's shared drive. The app only tells and opens
 # that place; it never downloads or runs anything by itself.
 UPDATE = {'t': 0, 'data': {'available': False}, 'busy': False}
@@ -1679,6 +1738,7 @@ def public(j):
     d['chat'] = j.get('chat', [])[-100:]
     d['chat_busy'] = j['id'] in CHAT_BUSY
     d['unity_busy'] = j['id'] in UNITY_BUSY
+    d['export_busy'] = j['id'] in EXPORT_BUSY
     files = {}
     summ = j.get('summary') or {}
     res = (summ.get('steps') or {}).get('results') or {}
@@ -1740,7 +1800,7 @@ class Handler(BaseHTTPRequestHandler):
                     .replace('__TOKEN__', TOKEN).replace('__VER__', VERSION))
             return self._send(200, html, 'text/html; charset=utf-8',
                               {'Content-Security-Policy': "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self' blob: data:; frame-ancestors 'none'"})
-        if u.path in ('/app.css', '/app.js', '/viewer.js', '/onboard.css', '/onboard.js', '/winctl.js', '/dropdown.js'):        # the page's own code (no token needed)
+        if u.path in ('/app.css', '/app.js', '/viewer.js', '/onboard.css', '/onboard.js', '/winctl.js', '/dropdown.js', '/ui.js'):        # the page's own code (no token needed)
             with open(os.path.join(RES, u.path[1:]), 'rb') as f:
                 return self._send(200, f.read(), 'text/css; charset=utf-8' if u.path.endswith('.css')
                                   else 'text/javascript; charset=utf-8')
@@ -1774,9 +1834,16 @@ class Handler(BaseHTTPRequestHandler):
                 msg = 'Higgsfield is connected. You can close this tab and go back to MenaProp.'
             except Exception as e:  # noqa: BLE001
                 msg = 'Higgsfield was not connected: %s' % str(e)[:300]
-            page = ('<!doctype html><meta charset="utf-8"><title>MenaProp</title><body style="font:16px Segoe UI,sans-serif;'
-                    'margin:80px auto;max-width:520px;text-align:center"><h2>MenaProp</h2><p>%s</p>'
-                    % msg.replace('&', '&amp;').replace('<', '&lt;'))
+            # the page the browser shows after Higgsfield's consent screen, in the app's look
+            page = ('<!doctype html><meta charset="utf-8"><title>MenaProp</title><style>'
+                    '@font-face{font-family:Manrope;src:url(/fonts/Manrope.ttf) format("truetype");font-weight:200 800}'
+                    'html,body{height:100%%;margin:0}body{display:grid;place-items:center;font:14px/1.5 Manrope,"Segoe UI",sans-serif;color:#1f1d1b;'
+                    'background:radial-gradient(60%% 55%% at 0%% 0%%,#f6e1d6 0,transparent 70%%),radial-gradient(60%% 55%% at 100%% 100%%,#f6e3da 0,transparent 70%%),#efc6b2}'
+                    '.c{width:min(460px,90vw);padding:36px 34px;border-radius:24px;background:#fafaf9;text-align:center;box-shadow:0 24px 60px rgba(122,58,26,.15)}'
+                    'img{width:64px;height:64px}h1{margin:16px 0 6px;font-size:24px;font-weight:600;letter-spacing:-.4px}p{margin:0;color:#7a7a7a}'
+                    '</style><div class="c"><img src="/logos/menaprop.png" alt=""><h1>%s</h1><p>%s</p></div>'
+                    % ('Higgsfield is connected' if msg.startswith('Higgsfield is connected') else 'Higgsfield was not connected',
+                       msg.replace('&', '&amp;').replace('<', '&lt;')))
             return self._send(200, page, 'text/html; charset=utf-8')
         if not self._token_ok(q):
             return self._send(403, {'error': 'token'})
@@ -1807,7 +1874,8 @@ class Handler(BaseHTTPRequestHandler):
                                     'claude': dict(chat.INFO, models=chat.MODELS, efforts=chat.EFFORTS),
                                     'higgsfield_direct': higgsfield_mcp.connected(),
                                     'prism_lib': {k: PRISM_LIB[k] for k in ('project', 'loading', 'error', 'rev', 't')},
-                                    'unity': unity_status(), 'update': update_check()})
+                                    'unity': unity_status(), 'update': update_check(),
+                                    'prism_available': bool(prism_python()), 'export_folder': settings_get().get('export_folder') or ''})
         if u.path == '/prism/preview':
             data = prism_preview((q.get('p') or [''])[0])
             if not data:
@@ -1917,12 +1985,21 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, prism_review(d))
             if u.path == '/api/prism-projects':
                 return self._send(200, prism_projects(force=bool(d.get('force'))))
-            m = re.fullmatch(r'/api/jobs/([0-9a-f]{10})/(cancel|resume|rerun|open|delete|chat|confirm|prism|material|chatset|chatstop|unity|edit)', u.path)
+            m = re.fullmatch(r'/api/jobs/([0-9a-f]{10})/(cancel|resume|rerun|open|delete|chat|confirm|prism|material|chatset|chatstop|unity|edit|export|reveal)', u.path)
             if m:
                 j = job(m.group(1))
                 if not j:
                     return self._send(404, {'error': 'no such job'})
                 act = m.group(2)
+                if act == 'export':                   # the Unity files into a folder (no Prism needed)
+                    export_start(j, d)
+                    return self._send(200, {'ok': True})
+                if act == 'reveal':                   # open the last export's folder
+                    f = (j.get('export') or {}).get('folder') or ''
+                    if not os.path.isdir(f):
+                        raise ValueError('That export folder is gone.')
+                    os.startfile(f)                                    # noqa: S606  a folder this app wrote
+                    return self._send(200, {'ok': True})
                 if act == 'unity':                    # import the latest Prism version into the open Unity editor
                     unity_start(j)
                     return self._send(200, {'ok': True})

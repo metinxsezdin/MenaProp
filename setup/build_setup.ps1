@@ -5,7 +5,9 @@
 # 3. zips it (payload.zip) and builds one self-contained Setup exe around it (setup\setup_main.py + setup.html)
 # Output: dist\MenaProp-Setup-<version>.exe and its SHA256. Nothing is uploaded. The exe is not code-signed, so
 # Windows SmartScreen shows "unknown publisher" on other computers until it is signed.
-param([switch]$KeepApp)        # reuse the app built last time (only the Setup shell changed)
+param([switch]$KeepApp,        # reuse the app built last time (only the Setup shell changed)
+      [string]$PublishTo,     # a folder (e.g. the team's shared drive): the Setup exe and latest.json are copied there
+      [string]$Notes = '')    # one line for latest.json, shown in the app next to "vX is out"
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
 $ver = (Get-Content (Join-Path $root 'VERSION') -Raw).Trim()
@@ -27,10 +29,10 @@ Copy-Item (Join-Path $appDist 'MenaProp\*') $stage -Recurse
 Copy-Item (Join-Path $root 'run_prop.py'), (Join-Path $root 'VERSION') $stage
 foreach ($d in 'tripo', 'substance', 'designer', 'prism') {
     New-Item -ItemType Directory -Force (Join-Path $stage $d) | Out-Null
-    Get-ChildItem (Join-Path $root $d) -File | Where-Object { $_.Extension -in '.py', '.ps1', '.sbsar' } |
+    Get-ChildItem (Join-Path $root $d) -File | Where-Object { $_.Extension -in '.py', '.sbsar' } |
         Copy-Item -Destination (Join-Path $stage $d)
 }
-foreach ($need in 'MenaProp.exe', '_internal', 'run_prop.py', 'designer\prop_material.sbsar', 'substance\run_job.ps1',
+foreach ($need in 'MenaProp.exe', '_internal', 'run_prop.py', 'designer\prop_material.sbsar', 
                   'substance\prop_job_hook.py', 'substance\run_hidden.py', 'prism\publish_prism.py', 'tripo\prepare_pair.py') {
     if (-not (Test-Path (Join-Path $stage $need))) { throw "The staged program is missing $need" }
 }
@@ -55,3 +57,12 @@ if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed ($LASTEXITCODE)" }
 $exe = Join-Path $root "dist\$name.exe"
 "built $exe  ($([math]::Round((Get-Item $exe).Length / 1MB, 1)) MB)"
 "SHA256 $((Get-FileHash $exe -Algorithm SHA256).Hash)"
+# latest.json: what the running app reads to say "vX is out" (settings "update_source": a folder or an https link)
+$latest = [ordered]@{ version = $ver; file = "$name.exe"; notes = $Notes; page = '' } | ConvertTo-Json
+[IO.File]::WriteAllText((Join-Path $root 'dist\latest.json'), $latest, (New-Object Text.UTF8Encoding $false))
+if ($PublishTo) {
+    if (-not (Test-Path $PublishTo)) { throw "PublishTo folder not found: $PublishTo" }
+    Copy-Item $exe $PublishTo -Force
+    Copy-Item (Join-Path $root 'dist\latest.json') $PublishTo -Force
+    "published to $PublishTo"
+}

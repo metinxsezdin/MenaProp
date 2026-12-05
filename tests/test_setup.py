@@ -80,6 +80,59 @@ class SetupTests(unittest.TestCase):
                 server.setup_act(body, 0)
 
 
+class ExportTests(unittest.TestCase):
+    """Export to a folder: what is refused before anything is started (no Blender is run here)."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix='menaprop_exp_')
+        self.job = {'id': 'e' * 10, 'name': 'crate1', 'status': 'done', 'out_dir': os.path.join(self.tmp, 'run')}
+        os.makedirs(os.path.join(self.job['out_dir'], 'substance'))
+
+    def finish(self):
+        d = self.job['out_dir']
+        for f in ('crate1_low.fbx', 'substance/crate1_AlbedoTransparency.png', 'substance/crate1_MetallicSmoothness.png',
+                  'substance/crate1_Normal.png'):
+            open(os.path.join(d, f), 'w').close()
+
+    def test_folder_must_be_a_real_absolute_folder(self):
+        self.finish()
+        for folder in ('', 'relative/path', os.path.join(self.tmp, 'missing')):
+            with self.assertRaises(ValueError, msg=folder):
+                server.export_start(self.job, {'folder': folder})
+        self.assertNotIn(self.job['id'], server.EXPORT_BUSY)
+
+    def test_unfinished_or_running_object_is_refused(self):
+        with self.assertRaises(ValueError):                       # no low-poly, no maps yet
+            server.export_start(self.job, {'folder': self.tmp})
+        self.finish()
+        self.job['status'] = 'pipeline'
+        with self.assertRaises(ValueError):
+            server.export_start(self.job, {'folder': self.tmp})
+
+    def test_one_export_at_a_time_per_object(self):
+        self.finish()
+        server.EXPORT_BUSY.add(self.job['id'])
+        try:
+            with self.assertRaises(ValueError):
+                server.export_start(self.job, {'folder': self.tmp})
+        finally:
+            server.EXPORT_BUSY.discard(self.job['id'])
+
+    def test_export_copies_the_unity_files(self):
+        self.finish()
+        made = {}
+
+        def fake_fbx(j, low, maps, fbx, lods=False):
+            made.update(fbx=fbx, lods=lods)
+            open(fbx, 'w').close()
+        with mock.patch.object(server, 'unity_fbx', fake_fbx), mock.patch.object(server, 'update', lambda j, **kw: j.update(kw)),                 mock.patch.object(server, 'chat_add', lambda *a, **k: None), mock.patch.object(server, 'log', lambda *a: None):
+            server.run_export(self.job, self.tmp, lods=True)
+        out = os.path.join(self.tmp, 'crate1')
+        self.assertEqual(sorted(os.listdir(out)), ['crate1.fbx', 'crate1_AlbedoTransparency.png', 'crate1_MetallicSmoothness.png', 'crate1_Normal.png'])
+        self.assertTrue(made['lods'])
+        self.assertTrue(self.job['export']['folder'].endswith('/crate1'))
+
+
 class InstallerTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix='menaprop_inst_')
@@ -121,6 +174,20 @@ class InstallerTests(unittest.TestCase):
     def test_payload_without_the_exe_is_refused(self):
         with self.assertRaises(RuntimeError):
             installed.install(self.payload({'VERSION': '1.0.0'}), tgt=self.tgt)
+
+    def test_a_tagged_installation_has_its_own_name_folder_and_entry(self):
+        import importlib
+        with mock.patch.dict(os.environ, {'MENAPROP_INSTALL_TAG': 'self-test!'}):
+            tagged = importlib.reload(installed)
+            try:
+                self.assertEqual(tagged.TAG, 'selftest')
+                self.assertTrue(tagged.target().endswith('MenaProp-selftest'))
+                self.assertTrue(tagged.REG.endswith('MenaProp-selftest'))
+                self.assertEqual(tagged.APP, 'MenaProp selftest')
+            finally:
+                os.environ.pop('MENAPROP_INSTALL_TAG', None)
+                importlib.reload(installed)
+        self.assertTrue(installed.REG.endswith('Uninstall' + chr(92) + 'MenaProp'))
 
     def test_running_app_blocks_the_update(self):
         installed.install(self.payload({'MenaProp.exe': 'one'}), tgt=self.tgt)

@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Remove MenaProp</title>
+<style>
+/* "MenaProp.exe --uninstall": the small window that asks before the program is removed (app/installed.py). */
+@font-face{font-family:"Manrope";src:url(fonts/Manrope.ttf) format("truetype");font-weight:200 800}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden;background:#fafaf9;color:#1f1d1b;font:13px/1.5 "Manrope","Segoe UI",system-ui,sans-serif;user-select:none}
+svg.i{width:13px;height:13px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+header{height:56px;display:flex;align-items:center;gap:10px;padding:0 10px 0 22px}
+header img{width:28px;height:28px}
+header b{flex:1;font-size:13px;font-weight:600}
+.winctl{display:flex}
+.winctl button{width:40px;height:34px;border:0;border-radius:10px;background:none;color:#8a8a8a;display:grid;place-items:center;cursor:pointer;transition:background .2s,color .2s}
+.winctl button:hover{background:rgba(0,0,0,.06);color:#1f1d1b}.winctl button.x:hover{background:#e5484d;color:#fff}
+.winctl [data-w="max"],.wingrip{display:none!important}
+main{padding:26px 34px 0;animation:rise .45s cubic-bezier(.2,.8,.2,1) backwards}
+@keyframes rise{from{opacity:0;transform:translateY(10px)}}
+h1{margin:0;font-size:24px;font-weight:600;letter-spacing:-.4px}
+p{margin:10px 0 0;color:#7a7a7a;font-size:13px;max-width:440px}
+.row{position:absolute;left:34px;right:34px;bottom:30px;display:flex;justify-content:flex-end;gap:10px}
+button.b{height:44px;padding:0 20px;border-radius:22px;border:1px solid #dadada;background:none;font:600 13px "Manrope","Segoe UI",sans-serif;color:#1f1d1b;cursor:pointer;transition:transform .12s,filter .15s,background .2s}
+button.b:hover{background:#fff}
+button.b.go{border:0;background:#e86a3e;color:#fff;padding:0 24px}
+button.b.go:hover{filter:brightness(.95);background:#e86a3e}
+button.b:active{transform:scale(.97)}
+button.b:disabled{opacity:.5;cursor:default}
+</style>
+</head>
+<body>
+<header><img src="logos/menaprop.png" alt=""><b id="name">MenaProp</b><div class="winctl" id="winctl"></div></header>
+<main>
+  <h1 id="h">Remove MenaProp?</h1>
+  <p id="p">The program, its shortcuts and its entry in Installed apps are removed. Your objects (Documents\MenaProp), settings and sign-ins are kept.</p>
+</main>
+<div class="row"><button class="b" id="no">Keep it</button><button class="b go" id="go" disabled>Remove</button></div>
+<script src="winctl.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const api = () => window.pywebview.api;
+const end = (title, text) => { $('h').textContent = title; $('p').textContent = text; $('go').hidden = true; $('no').textContent = 'Close'; };
+$('no').onclick = () => api().win_close();
+$('go').onclick = async () => {
+  $('go').disabled = true; $('no').disabled = true;
+  const why = await api().remove();
+  $('no').disabled = false;
+  if (why) end('Not removed', why); else end('MenaProp was removed', 'Your objects and settings were kept. This window can be closed.');
+};
+window.addEventListener('pywebviewready', async () => {
+  const i = await api().info();
+  $('name').textContent = i.app + (i.version ? ' ' + i.version : '');
+  $('h').textContent = 'Remove ' + i.app + '?';
+  if (i.blocked) end('Cannot remove it now', i.blocked); else $('go').disabled = false;
+});
+</script>
+</body>
+</html>

@@ -96,6 +96,14 @@ def main():
                 out = api._window.evaluate_js(js)
             except Exception as e:  # noqa: BLE001
                 out = json.dumps({'error': str(e)})
+            if os.environ.get('MP_SETUP_SELFTEST_INSTALL') and installed.TAG:      # really install (tagged copy only)
+                try:
+                    r = installed.install(PAYLOAD, lambda *a: None)
+                    out = json.dumps(dict(json.loads(out or '{}'), installed=r, version=installed.installed_version(),
+                                          shortcuts=[os.path.isfile(x) for x in installed.shortcuts()],
+                                          registered=installed._registered()))
+                except Exception as e:  # noqa: BLE001
+                    out = json.dumps(dict(json.loads(out or '{}'), install_error=str(e)))
             with open(probe, 'w', encoding='utf-8') as f:
                 f.write(out or '{}')
             api._window.destroy()
