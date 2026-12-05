@@ -52,6 +52,28 @@ def recent_projects():
     return {'current': cur, 'projects': out}
 
 
+def review(core, entity, a):
+    """The review mark of one product version lives in that version's own versioninfo file (keys review, review_note,
+    review_by, review_date), next to Prism's comment / user / date; everything else in the file is kept."""
+    vers = core.products.getVersionsFromContext(dict(entity, product=a.product)) or []
+    v = next((x for x in vers if x.get('version') == a.version and x.get('path')), None)
+    if not v:
+        raise SystemExit('ERROR version not found: %s %s %s' % (entity['asset_path'], a.product, a.version))
+    info_path = core.getVersioninfoPath(v['path'])
+    info = (core.getConfig(configPath=info_path) or {}) if os.path.exists(info_path) else {}
+    for k in ('review', 'review_note', 'review_by', 'review_date'):
+        info.pop(k, None)
+    if a.review != 'none':
+        info.update(review=a.review, review_note=a.note[:300], review_by=str(core.user or ''),
+                    review_date=time.strftime('%d.%m.%y %X'))
+    if not a.dry_run:
+        core.setConfig(data=info, configPath=info_path)
+    print('RESULT ' + json.dumps({'asset_path': entity['asset_path'], 'product': a.product, 'version': a.version,
+                                  'review': info.get('review') or '', 'review_note': info.get('review_note') or '',
+                                  'review_by': info.get('review_by') or '', 'review_date': info.get('review_date') or '',
+                                  'dry_run': a.dry_run}, ensure_ascii=False))
+
+
 def main():
     for s in (sys.stdout, sys.stderr):    # pipes on Windows default to cp1252: messages are Turkish
         try:
@@ -70,16 +92,20 @@ def main():
     ap.add_argument('--comment', default='')
     ap.add_argument('--source', default='MenaProp')
     ap.add_argument('--dry-run', action='store_true')
+    ap.add_argument('--review', choices=('approved', 'changes', 'none'),
+                    help='only mark an existing version (needs --version): approved / changes wanted / none = clear')
+    ap.add_argument('--version')
+    ap.add_argument('--note', default='')
     a = ap.parse_args()
     if a.list_projects:
         print('RESULT ' + json.dumps(recent_projects(), ensure_ascii=False))
         return
-    for k in ('project', 'asset_path', 'product', 'model'):
+    for k in ('project', 'asset_path', 'product') + (('version',) if a.review else ('model',)):
         if not getattr(a, k):
             raise SystemExit('ERROR --%s is required' % k.replace('_', '-'))
     if not os.path.isfile(a.project):
         raise SystemExit('ERROR Prism project not found: %s (is the drive connected?)' % a.project)
-    for f in [a.model] + a.file + ([a.preview] if a.preview else []):
+    for f in ([] if a.review else [a.model]) + a.file + ([a.preview] if a.preview else []):
         if not os.path.isfile(f):
             raise SystemExit('ERROR file not found: %s' % f)
 
@@ -95,6 +121,8 @@ def main():
 
     asset_path = a.asset_path.strip('/\\').replace('\\', '/')
     entity = {'type': 'asset', 'asset_path': asset_path, 'asset': os.path.basename(asset_path)}
+    if a.review:
+        return review(core, entity, a)
     asset_dir = os.path.join(core.assetPath, asset_path)
     created = False
     if not os.path.isdir(asset_dir):

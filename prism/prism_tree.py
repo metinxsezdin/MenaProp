@@ -5,7 +5,8 @@
 #   {project, root, folders: ["Props", "Props/Emergence", ...],            asset folders (may be empty)
 #    assets: [{path: "Props/compass1", name, preview: <file or "">, description,
 #              products: [{name, versions: ["v0001", ...], latest, master, comment, user, date, file,
-#                          history: [{version, comment, user, date}]}]}]}        newest first
+#                          history: [{version, comment, user, date, review, review_note, review_by, review_date}]}]}]}
+#   history is newest first; review is '' / 'approved' / 'changes' (written by publish_prism.py --review)
 # Prism's layout (default template): <project>/03_Production/Assets/<folders...>/<asset>/Export/<product>/<version>/...
 import argparse
 import json
@@ -74,11 +75,14 @@ def main():
                     except Exception:  # noqa: BLE001
                         hi = {}
                     history.append({'version': ver, 'comment': str(hi.get('comment') or '')[:300],
-                                    'user': str(hi.get('user') or hi.get('username') or ''), 'date': str(hi.get('date') or '')})
+                                    'user': str(hi.get('user') or hi.get('username') or ''), 'date': str(hi.get('date') or ''),
+                                    'review': str(hi.get('review') or ''), 'review_note': str(hi.get('review_note') or '')[:300],
+                                    'review_by': str(hi.get('review_by') or ''), 'review_date': str(hi.get('review_date') or '')})
                 if latest:
                     vi = history[0] if history else {}
                     f = core.products.getPreferredFileFromVersion(latest[1]) or ''
                     info = {'comment': vi.get('comment', ''), 'user': vi.get('user', ''), 'date': vi.get('date', ''),
+                            'review': vi.get('review', ''),
                             'file': os.path.basename(f)}
                 products.append(dict({'name': name, 'history': history, 'versions': [x[0] for x in versions],
                                       'latest': latest[0] if latest else None, 'master': master}, **info))

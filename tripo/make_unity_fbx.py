@@ -1,13 +1,18 @@
 # Unity-ready FBX of the finished low-poly for publishing to Prism (2026-12-05).
-#   blender -b --factory-startup --python make_unity_fbx.py -- <low.fbx> <out.fbx> <name> <albedo.png> <metallic_smoothness.png> <normal.png>
+#   blender -b --factory-startup --python make_unity_fbx.py -- <low.fbx> <out.fbx> <name> <albedo.png> <metallic_smoothness.png> <normal.png> [--lods]
 # One mesh named <name>, one material <name>_mat that references the maps by file name only (not embedded).
+# --lods (or environment MENAPROP_LODS=1, for callers that cannot pass a flag): the FBX carries <name>_LOD0, _LOD1
+# (50%), _LOD2 (25%) with the same UVs and the same material (Unity builds a LODGroup from the suffixes) and a convex
+# collision mesh <name>_collider (several: _collider_01, ...) without a material. See make_lods.py. Default: one mesh.
 # The maps are published next to the FBX in the Prism version folder; the Prism Unity package (com.prism.unity 0.3.0+)
 # copies them to Assets/Prism/<asset>/<product>/Textures/ and binds them to the URP Lit material by name
 # (_AlbedoTransparency, _MetallicSmoothness, _Normal).
 import os, sys
 import bpy
 
-src, out, name, albedo, ms, normal = sys.argv[sys.argv.index("--") + 1:][:6]
+args = sys.argv[sys.argv.index("--") + 1:]
+src, out, name, albedo, ms, normal = args[:6]
+with_lods = "--lods" in args or os.environ.get("MENAPROP_LODS") == "1"
 bpy.ops.wm.read_factory_settings(use_empty=True)
 try:
     bpy.ops.wm.fbx_import(filepath=src)
@@ -50,6 +55,17 @@ for o in meshes:
     o.data.materials.clear()
     o.data.materials.append(mat)
     o.select_set(True)
+
+if with_lods:
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import make_lods  # noqa: E402
+    bpy.context.view_layer.objects.active = meshes[0]
+    if len(meshes) > 1:                                         # LODs are made of one mesh
+        bpy.ops.object.join()
+    lods, colliders, report = make_lods.build(meshes[0], name)
+    for o in bpy.data.objects:
+        o.select_set(o in lods or o in colliders)
+    print("LODS", [(e["name"], e["tris"]) for e in report["lods"]], "collider hulls", report["collider"]["hulls"])
 
 bpy.ops.export_scene.fbx(filepath=out, use_selection=True, object_types={"MESH"}, path_mode="STRIP",
                          mesh_smooth_type="FACE", add_leaf_bones=False, bake_space_transform=False)

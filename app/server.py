@@ -45,7 +45,8 @@ import tripo_agent  # noqa: E402
 import chat  # noqa: E402
 import hunyuan3d  # noqa: E402
 import higgsfield_mcp  # noqa: E402
-from run_prop import MATERIAL_PARAMS, material_values  # noqa: E402
+import unity_agent  # noqa: E402
+from run_prop import MATERIAL_PARAMS, material_values, painter_open, PAINTER_OPEN  # noqa: E402
 
 APP_DIR = os.path.join(os.environ.get('LOCALAPPDATA', os.path.expanduser('~')), 'PropPipeline', 'app')
 CFG = os.path.join(os.path.dirname(APP_DIR), 'config.json')
@@ -109,6 +110,58 @@ def log(j, line):
     save_jobs()
 
 
+# ------------------------------------------------------------------ paid generator jobs (what each object cost)
+# Every paid step is recorded when it is submitted: job['costs'] per object, plus an app-wide ledger (costs.json) so
+# the month total still counts objects that were removed from the list. No money amounts: credit prices are not known.
+COSTS_FILE = os.path.join(APP_DIR, 'costs.json')
+COSTS = []
+PAID_TRIPO = {'tripo_image_to_model': 'tripo_model', 'tripo_multiview_to_model': 'tripo_model',
+              'tripo_generate_multiview_images': 'tripo_views', 'tripo_texture_model': 'tripo_texture'}
+
+
+def costs_load():
+    global COSTS
+    try:
+        with open(COSTS_FILE, encoding='utf-8') as f:
+            COSTS = json.load(f)
+    except (OSError, ValueError):
+        COSTS = []
+
+
+def cost_add(j, kind, dedupe=True):
+    """Record one paid step of j. A resumed Tripo run calls the same tool with the same idempotency key and is not
+    charged again, so Tripo steps count once per (kind, attempt)."""
+    attempt = int(j.get('tripo_attempt') or 1)
+    with LOCK:
+        costs = j.setdefault('costs', [])
+        if dedupe and any(c.get('kind') == kind and c.get('attempt') == attempt for c in costs):
+            return
+        c = {'kind': kind, 't': now_ms(), 'attempt': attempt}
+        costs.append(c)
+        COSTS.append(dict(c, job=j['id'], name=j['name']))
+        try:
+            os.makedirs(APP_DIR, exist_ok=True)
+            tmp = COSTS_FILE + '.tmp'
+            with open(tmp, 'w', encoding='utf-8') as f:
+                json.dump(COSTS[-5000:], f, ensure_ascii=False)
+            os.replace(tmp, COSTS_FILE)
+        except OSError:
+            pass
+    save_jobs()
+
+
+def costs_month():
+    """Paid jobs of the current calendar month (local time), per kind."""
+    t = time.localtime()
+    start = time.mktime((t.tm_year, t.tm_mon, 1, 0, 0, 0, 0, 0, -1)) * 1000
+    out = {}
+    with LOCK:
+        for c in COSTS:
+            if c.get('t', 0) >= start:
+                out[c['kind']] = out.get(c['kind'], 0) + 1
+    return out
+
+
 def config():
     try:
         with open(CFG, encoding='utf-8') as f:
@@ -168,43 +221,54 @@ def new_job(d):
     while os.path.exists(out) or any(j.get('out_dir') == out for j in JOBS):
         out = os.path.join(cfg['runs'], '%s_tripo_%d' % (name, n)); n += 1
     os.makedirs(os.path.join(out, 'input'), exist_ok=True)
-    jid = uuid.uuid4().hex[:10]
-    j = {'id': jid, 'name': name, 'mode': mode, 'status': 'queued', 'step': 'Queued', 'created': now_ms(),
-         'settings': {'faceLimit': face_limit, 'highFaces': high_faces, 'sizeLog2': size_log2,
-                      'multiview': bool(d.get('multiview')) and mode == 'tripo' and provider == 'tripo'},
-         'out_dir': out, 'log': [], 'tripo': {}, 'provider': provider if mode == 'tripo' else None,
-         'prism_asset': prism_asset or None}
-    if mode == 'tripo':
-        if d.get('higgsfield_id'):
-            src = HF['urls'].get(str(d['higgsfield_id']))
-            if not src:
-                raise ValueError('Pick the Higgsfield image again.')
-            data = hf_fetch(src['url'])
-            ext = '.' + src['url'].lower().rsplit('.', 1)[-1].replace('jpeg', 'jpg')
-            j['higgsfield'] = {'id': src['id']}
+    try:
+        jid = uuid.uuid4().hex[:10]
+        hold = bool(d.get('hold')) and mode == 'tripo'      # several images at once: each waits for its own approval
+        j = {'id': jid, 'name': name, 'mode': mode, 'status': 'waiting' if hold else 'queued',
+             'step': 'Waiting for approval' if hold else 'Queued', 'created': now_ms(),
+             'settings': {'faceLimit': face_limit, 'highFaces': high_faces, 'sizeLog2': size_log2,
+                          'multiview': bool(d.get('multiview')) and mode == 'tripo' and provider == 'tripo'},
+             'out_dir': out, 'log': [], 'tripo': {}, 'provider': provider if mode == 'tripo' else None,
+             'prism_asset': prism_asset or None}
+        if mode == 'tripo':
+            if d.get('higgsfield_id'):
+                src = HF['urls'].get(str(d['higgsfield_id']))
+                if not src:
+                    raise ValueError('Pick the Higgsfield image again.')
+                data = hf_fetch(src['url'])
+                ext = '.' + src['url'].lower().rsplit('.', 1)[-1].replace('jpeg', 'jpg')
+                j['higgsfield'] = {'id': src['id']}
+            else:
+                m = re.match(r'data:image/(png|jpeg|webp);base64,(.+)', str(d.get('image', '')), re.S)
+                if not m:
+                    raise ValueError('The image must be PNG, JPG or WebP.')
+                data = base64.b64decode(m.group(2))
+                if len(data) > 20 * 1024 * 1024:
+                    raise ValueError('The image is over the 20 MB limit.')
+                ext = {'png': '.png', 'jpeg': '.jpg', 'webp': '.webp'}[m.group(1)]
+            img = os.path.join(out, 'input', name + ext)
+            with open(img, 'wb') as f:
+                f.write(data)
+            j['image'] = os.path.relpath(img, out)
+        elif mode == 'files':
+            hf, lf = str(d.get('highFile', '')).strip('" '), str(d.get('lowFile', '')).strip('" ')
+            for p in (hf, lf) if lf else (hf,):        # low optional: without it the low is made from the high
+                if os.path.splitext(p)[1].lower() not in ('.glb', '.fbx') or not os.path.isfile(p):
+                    raise ValueError('Model file not found or not .glb/.fbx: %s' % p)
+            j.update(high_file=hf, low_file=lf)
         else:
-            m = re.match(r'data:image/(png|jpeg|webp);base64,(.+)', str(d.get('image', '')), re.S)
-            if not m:
-                raise ValueError('The image must be PNG, JPG or WebP.')
-            data = base64.b64decode(m.group(2))
-            if len(data) > 20 * 1024 * 1024:
-                raise ValueError('The image is over the 20 MB limit.')
-            ext = {'png': '.png', 'jpeg': '.jpg', 'webp': '.webp'}[m.group(1)]
-        img = os.path.join(out, 'input', name + ext)
-        with open(img, 'wb') as f:
-            f.write(data)
-        j['image'] = os.path.relpath(img, out)
-    elif mode == 'files':
-        hf, lf = str(d.get('highFile', '')).strip('" '), str(d.get('lowFile', '')).strip('" ')
-        for p in (hf, lf) if lf else (hf,):        # low optional: without it the low is made from the high
-            if os.path.splitext(p)[1].lower() not in ('.glb', '.fbx') or not os.path.isfile(p):
-                raise ValueError('Model file not found or not .glb/.fbx: %s' % p)
-        j.update(high_file=hf, low_file=lf)
-    else:
-        raise ValueError('unknown job type')
+            raise ValueError('unknown job type')
+    except Exception:
+        shutil.rmtree(out, ignore_errors=True)       # nothing was started: do not leave an empty <name>_tripo folder
+        raise
     with LOCK:
         JOBS.insert(0, j)
     save_jobs()
+    if hold:
+        what = ('Hunyuan: textured HD model (one paid job)' if provider == 'hunyuan' else
+                'Tripo: four views, then a textured HD model (two paid jobs)' if j['settings']['multiview'] else
+                'Tripo: textured HD model (one paid job)')
+        chat_add(j, 'confirm', 'Start %s. %s' % (name, what), action={'type': 'start', 'params': {}}, state='pending')
     WAKE.set()
     return j
 
@@ -232,6 +296,8 @@ def run_tripo(j, paid=None):
     last = {'label': None}
 
     def step(label, tool):
+        if tool in PAID_TRIPO:
+            cost_add(j, PAID_TRIPO[tool])
         if label != last['label']:
             last['label'] = label
             update(j, step=label)
@@ -264,6 +330,7 @@ def run_hunyuan(j, fresh=False):
         job_id = hunyuan3d.submit(os.path.join(j['out_dir'], j['image']), j['settings']['highFaces'])
         hy = {'job_id': job_id, 'submitted': now_ms(), 'model': hunyuan3d.settings()['model']}
         update(j, hunyuan=hy)                     # saved before waiting: a restart never submits twice
+        cost_add(j, 'hunyuan_model', dedupe=False)   # every Hunyuan submit is a new paid job
     else:
         log(j, 'The Hunyuan job was already submitted: waiting for its result (no credits)')
 
@@ -278,7 +345,26 @@ def run_hunyuan(j, fresh=False):
     return url
 
 
-def run_pipeline(j, high_url=None, material_only=False):
+def front_render(j):
+    res = (((j.get('summary') or {}).get('steps') or {}).get('results') or {})
+    p = res.get('preview_front') or os.path.join(j['out_dir'], '%s_preview_front.png' % j['name'])
+    return p if os.path.isfile(p) else None
+
+
+def keep_before(j):
+    """A material change overwrites the front render: keep the current one as <name>_before_front.png (only the
+    latest "before" is kept), so the Images tab can show before and after."""
+    src = front_render(j)
+    if not src:
+        return
+    try:
+        shutil.copyfile(src, os.path.join(j['out_dir'], '%s_before_front.png' % j['name']))
+    except OSError as e:
+        log(j, 'Could not keep the earlier front render: %s' % e)
+
+
+def run_pipeline(j, high_url=None, material_only=False, edit_low=None, painter_project=None, painter_prep=None):
+    """edit_low / painter_project / painter_prep: the manual fix loop (see edit_paths)."""
     s = j['settings']
     update(j, status='pipeline', step='Rebuilding the material' if material_only else 'Preparing the models')
     head = [sys.executable, '--run-prop'] if FROZEN else [sys.executable, '-I', os.path.join(ROOT, 'run_prop.py')]
@@ -289,19 +375,30 @@ def run_pipeline(j, high_url=None, material_only=False):
     src = os.path.join(j['out_dir'], 'source')
     if material_only:
         cmd += ['--material-only']
+        keep_before(j)
+    elif painter_prep:                     # makes the user's Painter copy only; results and summary stay as they are
+        cmd += ['--painter-prep', painter_prep]
+    elif painter_project:                  # the user's painted project gives the maps (no Designer this time)
+        cmd += ['--painter-project', painter_project]
+        keep_before(j)
     elif high_url:                         # the low is made from the high in Blender
         cmd += ['--high-url', high_url]
     elif j['mode'] == 'files':
-        cmd += ['--high-file', j['high_file']] + (['--low-file', j['low_file']] if j.get('low_file') else [])
+        cmd += ['--high-file', j['high_file']] + (['--low-file', j['low_file']] if j.get('low_file') and not edit_low else [])
     else:                                  # re-run without Tripo: the HD downloaded last time
         hs = [f for f in os.listdir(src) if f.startswith('%s_high_src' % j['name'])] if os.path.isdir(src) else []
         if not hs:
             raise RuntimeError('No downloaded model; the Tripo step must finish first.')
         cmd += ['--high-file', os.path.join(src, hs[0])]
+    if edit_low:                           # the user's Blender edit is the low (same HD as before)
+        cmd += ['--low-file', edit_low, '--edited-low']
+        keep_before(j)
     steps = [('aligning', 'Blender: aligning the low to the high'), ('making the low', 'Blender: making the low from the HD + colour bake'),
              ('Substance Painter', 'Substance Painter: bake + material + export'),
              ('Painter started', 'Substance Painter is running (hidden)'), ('result: OK', 'Render and maps are being prepared'),
-             ('downloaded', 'Models downloaded')]
+             ('downloaded', 'Models downloaded'), ('your edited low', 'Blender: your mesh + colour bake'),
+             ('preparing your copy', 'Painter: preparing your copy'), ('your Painter project', 'Painter: exporting your paint')]
+    failed = None
     env = dict(os.environ, PROP_ROOT=ROOT, PYTHONIOENCODING='utf-8')
     if FROZEN:
         env['PROP_RUNNER'] = sys.executable          # run_job.ps1 starts the Painter runner through the exe
@@ -313,10 +410,16 @@ def run_pipeline(j, high_url=None, material_only=False):
         if not line or 'http' in line:     # never keep a line that could hold a signed URL
             continue
         log(j, line[9:] if re.match(r'\d\d:\d\d:\d\d ', line) else line)
+        if 'FAILED: ' in line:
+            failed = line.split('FAILED: ', 1)[1]
         for key, label in steps:
             if key in line:
                 update(j, step=label)
     p.wait()
+    if painter_prep:                       # no summary is written by this mode: the message comes from the output
+        if p.returncode != 0:
+            raise RuntimeError(failed or 'run_prop.py failed (exit %s)' % p.returncode)
+        return
     summ = None
     try:
         with open(os.path.join(j['out_dir'], 'summary.json'), encoding='utf-8') as f:
@@ -326,6 +429,236 @@ def run_pipeline(j, high_url=None, material_only=False):
     update(j, summary=summ)
     if p.returncode != 0:
         raise RuntimeError((summ or {}).get('error') or 'run_prop.py failed (exit %s)' % p.returncode)
+
+
+# ------------------------------------------------------------------ manual fix loop: Blender mesh, Painter paint
+# The user fixes a finished object by hand and the app takes the edit back and runs the rest again, free. <run>/edit/
+# holds the files the user edits; the app makes each once and never writes over it (a newer automatic result moves it
+# to edit/old/, kept). Blender: <name>_low_edit.blend (the low + its albedo) -> exported to <name>_low_edit.fbx -> the
+# pipeline again with it as the low. Painter: <name>_paint.spp (the bake project + the Designer material as a layer,
+# made by a hidden Painter run) -> its three Unity maps replace the material.
+# j['edit']: 'mesh' / 'paint' while the low / the maps are the user's; '<file>_made' / '<file>_used': the edit file's
+# time when made / last used, so "Use edit" shows only after the user saved it.
+EDIT_TOOLS = ('blender', 'painter')
+EDIT_ACTIONS = ('open', 'apply', 'revert')
+EDIT_KINDS = ('edit_prep', 'edit_mesh', 'edit_paint')
+EDIT_OPENING = set()             # job ids whose Blender file is being made right now
+DETACHED = getattr(subprocess, 'DETACHED_PROCESS', 0) | getattr(subprocess, 'CREATE_NEW_PROCESS_GROUP', 0)
+
+
+class EditRefused(Exception):
+    """The edit cannot be used; nothing of the object was changed."""
+
+
+def edit_paths(j):
+    d, n = os.path.join(j['out_dir'], 'edit'), j['name']
+    return {'dir': d, 'blend': os.path.join(d, n + '_low_edit.blend'), 'fbx': os.path.join(d, n + '_low_edit.fbx'),
+            'spp': os.path.join(d, n + '_paint.spp')}
+
+
+def mtime(p):
+    try:
+        return os.path.getmtime(p)
+    except OSError:
+        return None
+
+
+def edit_state(j):
+    """For the UI: which edit file exists, whether it was saved since it was made / last used, what is in use."""
+    e, p = j.get('edit') or {}, edit_paths(j)
+    out = {'mesh': bool(e.get('mesh')), 'paint': bool(e.get('paint'))}
+    for tool, key in (('blender', 'blend'), ('painter', 'spp')):
+        t = mtime(p[key])
+        last = max(e.get(key + '_made') or 0, e.get(key + '_used') or 0)
+        out[tool] = {'file': t is not None, 'new': bool(t and t > last + 1)}
+    return out
+
+
+def edit_shelve(j, keys):
+    """Edit files made from an earlier result go to edit/old/ (kept, never deleted), so the next Open starts fresh."""
+    p, e, moved = edit_paths(j), dict(j.get('edit') or {}), []
+    for k in keys:
+        if os.path.isfile(p[k]):
+            base, ext = os.path.splitext(os.path.basename(p[k]))
+            dst = os.path.join(p['dir'], 'old', '%s_%s%s' % (base, time.strftime('%Y%m%d_%H%M%S'), ext))
+            try:
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                os.rename(p[k], dst)
+                moved.append(os.path.basename(p[k]))
+            except OSError as ex:             # still open in Blender / Painter: it stays, and stays usable
+                log(j, 'Could not move %s to edit/old: %s' % (os.path.basename(p[k]), ex))
+                continue
+        e.pop(k + '_made', None)
+        e.pop(k + '_used', None)
+    update(j, edit=e)
+    if moved:
+        log(j, 'Edit files of the earlier result moved to edit/old: %s' % ', '.join(moved))
+
+
+def edit_after_run(j, want):
+    """An automatic run replaces hand edits: a material run the painted maps; any other run the mesh and the maps,
+    and the edit files (made from the earlier low) move to edit/old/."""
+    e = j.get('edit')
+    if not e:
+        return
+    if want == 'material':
+        if e.get('paint'):
+            update(j, edit={k: v for k, v in e.items() if k != 'paint'})
+        return
+    update(j, edit={k: v for k, v in e.items() if k not in ('mesh', 'paint')})
+    edit_shelve(j, ['blend', 'spp'])
+
+
+def edit_launch(exe, path):
+    """Blender / Painter UI on the user's file, detached: it stays open after the app closes. PROP_JOB / PROP_TOOLS
+    are left out so Painter's job hook stays idle."""
+    env = {k: v for k, v in os.environ.items() if k not in ('PROP_JOB', 'PROP_TOOLS')}
+    subprocess.Popen([exe, path], cwd=os.path.dirname(path), env=env, close_fds=True, creationflags=DETACHED)
+
+
+def blender_ui(exe):
+    launcher = os.path.join(os.path.dirname(exe), 'blender-launcher.exe')   # no console window
+    return launcher if os.path.isfile(launcher) else exe
+
+
+def edit_error(text):
+    return next((l[11:].strip() for l in reversed(text.splitlines()) if l.startswith('EDIT ERROR ')), '')
+
+
+def blender_open(j, exe):
+    """Thread: make the .blend once (the low + its albedo, tripo/edit_low.py), then open Blender on it."""
+    p = edit_paths(j)
+    try:
+        if not os.path.isfile(p['blend']):
+            low = os.path.join(j['out_dir'], '%s_low.fbx' % j['name'])
+            albedo = os.path.join(j['out_dir'], 'substance', '%s_AlbedoTransparency.png' % j['name'])
+            r = subprocess.run([exe, '--background', '--factory-startup', '--python', os.path.join(ROOT, 'tripo', 'edit_low.py'),
+                                '--', 'make', low, albedo if os.path.isfile(albedo) else '-', p['blend']],
+                               capture_output=True, text=True, encoding='utf-8', errors='replace', creationflags=NOWIN, timeout=600)
+            if r.returncode != 0 or not os.path.isfile(p['blend']):
+                raise RuntimeError(edit_error(r.stdout + r.stderr) or 'Blender exit %s' % r.returncode)
+            update(j, edit=dict(j.get('edit') or {}, blend_made=mtime(p['blend'])))
+            log(j, 'Edit file made: edit/%s' % os.path.basename(p['blend']))
+        edit_launch(blender_ui(exe), p['blend'])
+        log(j, 'Blender opened: edit/%s' % os.path.basename(p['blend']))
+    except Exception as e:  # noqa: BLE001  the click must always get an answer in the chat
+        chat_note(j, 'Could not open Blender: %s' % str(e)[:300])
+    finally:
+        EDIT_OPENING.discard(j['id'])
+
+
+def edit_action(j, tool, action):
+    """POST /api/jobs/<id>/edit. Returns a short text for the UI (or raises ValueError)."""
+    if tool not in EDIT_TOOLS or action not in EDIT_ACTIONS:
+        raise ValueError('tool must be blender or painter; action open, apply or revert.')
+    if j['status'] != 'done':
+        raise ValueError('Edit by hand works on a finished object.')
+    if not os.path.isfile(os.path.join(j['out_dir'], '%s_low.fbx' % j['name'])):
+        raise ValueError('This object has no finished result.')
+    cfg, p, e = config(), edit_paths(j), j.get('edit') or {}
+    exe = cfg.get('blender' if tool == 'blender' else 'painter') or ''
+    if action == 'revert':
+        if tool == 'blender':
+            if not e.get('mesh'):
+                raise ValueError('The low is the automatic one already.')
+            schedule(j, 'pipeline', from_chat=False)
+            chat_note(j, 'Back to the automatic low: re-run without credits.')
+        else:
+            if not e.get('paint'):
+                raise ValueError('The maps are the Designer material already.')
+            schedule(j, 'material', from_chat=False)
+            chat_note(j, 'Back to the Designer material.')
+        return 'queued'
+    if not os.path.isfile(exe):
+        raise ValueError('%s not found on this computer.' % ('Blender' if tool == 'blender' else 'Substance Painter'))
+    if action == 'open':
+        if tool == 'blender':
+            if j['id'] in EDIT_OPENING:
+                return 'opening'
+            EDIT_OPENING.add(j['id'])
+            threading.Thread(target=blender_open, args=(j, exe), daemon=True).start()
+            return 'opening'
+        if os.path.isfile(p['spp']):
+            edit_launch(exe, p['spp'])
+            log(j, 'Painter opened: edit/%s' % os.path.basename(p['spp']))
+            return 'opened'
+        if not os.path.isfile(os.path.join(j['out_dir'], 'substance', j['name'] + '.spp')):
+            raise ValueError('This object has no Painter project; run it again first.')
+        if painter_open():                     # the copy is made by a hidden Painter, which needs Painter closed
+            raise ValueError(PAINTER_OPEN)
+        schedule(j, 'edit_prep', from_chat=False)
+        chat_note(j, 'Preparing your Painter copy (about a minute), then Painter opens.')
+        return 'queued'
+    # apply
+    key = 'blend' if tool == 'blender' else 'spp'
+    if not os.path.isfile(p[key]):
+        raise ValueError('Open it in %s first.' % ('Blender' if tool == 'blender' else 'Painter'))
+    if tool == 'painter' and painter_open():
+        raise ValueError(PAINTER_OPEN)
+    schedule(j, 'edit_mesh' if tool == 'blender' else 'edit_paint', from_chat=False)
+    chat_note(j, 'Using your Blender edit: new colour bake, Painter bake and material.' if tool == 'blender'
+              else 'Using your Painter edit: its maps replace the material.')
+    return 'queued'
+
+
+def blender_export(j):
+    """The saved .blend -> edit/<name>_low_edit.fbx (headless Blender). EditRefused when it cannot be used."""
+    p, exe = edit_paths(j), config().get('blender') or ''
+    if not os.path.isfile(p['blend']):
+        raise EditRefused('No Blender edit yet: "Open in Blender" first.')
+    r = subprocess.run([exe, '--background', '--factory-startup', p['blend'], '--python', os.path.join(ROOT, 'tripo', 'edit_low.py'),
+                        '--', 'export', p['fbx']],
+                       capture_output=True, text=True, encoding='utf-8', errors='replace', creationflags=NOWIN, timeout=900)
+    out = r.stdout + r.stderr
+    if r.returncode != 0 or 'EDIT exported' not in out:
+        raise EditRefused('Your Blender edit was not used: %s' % (edit_error(out) or 'Blender exit %s' % r.returncode))
+    log(j, 'Blender: %s' % next(l for l in out.splitlines() if l.startswith('EDIT exported')).replace(p['dir'] + os.sep, '')[5:])
+
+
+def run_edit(j, kind):
+    """Worker part of the manual fix loop. A refusal before anything was overwritten leaves the object as it was."""
+    p = edit_paths(j)
+    try:
+        if kind == 'edit_prep':
+            try:
+                run_pipeline(j, painter_prep=p['spp'])
+            except RuntimeError as ex:         # the copy failed: the object's results were not touched
+                raise EditRefused('Your Painter copy was not made: %s' % ex)
+            update(j, status='done', step='Done', error='', edit=dict(j.get('edit') or {}, spp_made=mtime(p['spp'])))
+            edit_launch(config().get('painter') or '', p['spp'])
+            chat_note(j, 'Opened in Painter. Paint, save, close Painter, then "Use edit".')
+            return
+        if kind == 'edit_mesh':
+            update(j, status='pipeline', step='Blender: reading your edit')
+            used = mtime(p['blend'])
+            blender_export(j)
+            run_pipeline(j, edit_low=p['fbx'])
+            e = {k: v for k, v in (j.get('edit') or {}).items() if k != 'paint'}
+            update(j, edit=dict(e, mesh={'t': now_ms()}, blend_used=used))
+            edit_shelve(j, ['spp'])             # a Painter copy holds the old low
+            text = 'Your mesh is in: new colour bake, Painter bake and material.'
+        else:
+            if painter_open():
+                raise EditRefused(PAINTER_OPEN)
+            used = mtime(p['spp'])
+            run_pipeline(j, painter_project=p['spp'])
+            update(j, edit=dict(j.get('edit') or {}, paint={'t': now_ms()}, spp_used=used))
+            text = 'Your paint is in.'
+        update(j, status='done', step='Done', error='', finished=now_ms())
+        log(j, 'Done')
+        chat_add(j, 'result', text, finished=j['finished'])
+    except EditRefused as ex:
+        if j.get('status') == 'canceled':
+            return
+        update(j, status='done', step='Done', error='')
+        log(j, 'Edit not used: %s' % ex)
+        chat_note(j, str(ex)[:400])
+    except Exception as ex:  # noqa: BLE001  every failure ends up on the job card
+        if j.get('status') == 'canceled':
+            return
+        update(j, status='failed', step='Error', error=str(ex)[:600], finished=now_ms())
+        log(j, 'ERROR: %s' % ex)
+        chat_note(j, 'The run failed: %s' % str(ex)[:300])
 
 
 # ------------------------------------------------------------------ Prism Pipeline (prism/publish_prism.py)
@@ -401,6 +734,7 @@ def prism_validate(req):
     if not re.fullmatch(PRISM_PRODUCT_RE, req['product']):
         raise ValueError('The product name can have letters, digits and _.')
     req['comment'] = str(req.get('comment') or '').strip()[:300]
+    req['lods'] = bool(req.get('lods'))
     return req
 
 
@@ -471,6 +805,41 @@ def prism_library(force=False, project=None):
                 'error': PRISM_LIB['error'], 'rev': PRISM_LIB['rev']}
 
 
+def prism_review(d):
+    """Mark a product version approved / changes wanted / none (prism/publish_prism.py --review). The mark is stored in
+    the Prism project, so the whole team sees it; the cached tree is patched at once and read again in the background."""
+    proj = PRISM_LIB['project'] or settings_get().get('prism_project')
+    req = prism_validate({'project': proj, 'asset_path': d.get('asset_path'), 'product': d.get('product')})
+    version, status = str(d.get('version') or ''), str(d.get('status') or '')
+    if not re.fullmatch(r'v\d{1,6}', version):
+        raise ValueError('That is not a version.')
+    if status not in ('approved', 'changes', 'none'):
+        raise ValueError('The status must be approved, changes or none.')
+    note = ' '.join(str(d.get('note') or '').split())[:300]
+    try:
+        p = subprocess.run(prism_cmd('--project', req['project'], '--asset-path', req['asset_path'], '--product', req['product'],
+                                     '--version', version, '--review', status, '--note', note),
+                           capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=180,
+                           creationflags=NOWIN, env=dict(os.environ, PYTHONIOENCODING='utf-8'))
+    except (RuntimeError, OSError, subprocess.TimeoutExpired) as e:
+        raise ValueError('Prism did not answer: %s' % str(e)[:200])
+    line = next((x for x in p.stdout.splitlines() if x.startswith('RESULT ')), None)
+    if not line:
+        err = next((x for x in (p.stdout + p.stderr).splitlines() if x.startswith('ERROR')), None)
+        raise ValueError((err or 'Prism could not save the review (exit %s).' % p.returncode)[:300])
+    r = json.loads(line[7:])
+    with LOCK:
+        a = next((x for x in (PRISM_LIB['tree'] or {}).get('assets') or [] if x.get('path') == r['asset_path']), None)
+        pr = next((x for x in (a or {}).get('products') or [] if x.get('name') == r['product']), None)
+        for h in (pr or {}).get('history') or []:
+            if h.get('version') == version:
+                h.update({k: r[k] for k in ('review', 'review_note', 'review_by', 'review_date')})
+        if pr and pr.get('latest') == version:
+            pr['review'] = r['review']
+        PRISM_LIB['rev'] += 1
+    return r
+
+
 def prism_preview(asset_path):
     tree = PRISM_LIB['tree'] or {}
     a = next((x for x in tree.get('assets') or [] if x.get('path') == asset_path), None)
@@ -534,6 +903,58 @@ def prism_defaults(j):
             'product': pr.get('product') or '%s_model' % j['name']}
 
 
+# ------------------------------------------------------------------ Unity import (app/unity_agent.py)
+# After a publish Unity still has to import the product. Claude Code (headless) calls the Prism Unity package's
+# prism_import through the unity-mcp server; the open Unity editor does the import. Runs beside the job queue.
+UNITY_BUSY = set()
+UNITY_PROCS = {}
+
+
+def prism_latest(asset_path, product):
+    tree = PRISM_LIB['tree'] or {}
+    a = next((x for x in tree.get('assets') or [] if x.get('path') == asset_path), None)
+    pr = next((x for x in (a or {}).get('products') or [] if x.get('name') == product), None)
+    return (pr or {}).get('latest')
+
+
+def unity_start(j):
+    if j['id'] in UNITY_BUSY:
+        raise ValueError('The Unity import is already running.')
+    if not unity_status()['ok']:
+        raise ValueError('Set the Unity project first (Prism tab).')
+    d = prism_defaults(j)
+    if not re.fullmatch(PRISM_ASSET_RE, d['asset_path'] or '') or not re.fullmatch(PRISM_PRODUCT_RE, d['product'] or ''):
+        raise ValueError('The Prism asset path or product name is not valid.')
+    if not (prism_latest(d['asset_path'], d['product']) or (j.get('prism') or {}).get('version')):
+        raise ValueError('This product has no version in Prism yet; send it to Prism first.')
+    if not tripo_agent.find_claude():
+        raise ValueError('Claude Code was not found.')
+    UNITY_BUSY.add(j['id'])
+    update(j)
+    threading.Thread(target=unity_run, args=(j, d['asset_path'], d['product']), daemon=True).start()
+
+
+def unity_run(j, asset_path, product):
+    log(j, 'Unity: importing %s · %s (latest version)' % (asset_path, product))
+    try:
+        r = unity_agent.run(asset_path, product, os.path.join(APP_DIR, 'unity_agent'),
+                            on_proc=lambda p: UNITY_PROCS.__setitem__(j['id'], p))
+        if r.get('ok'):
+            text = 'Imported into Unity: %s %s' % (product, r.get('version') or 'latest')
+            if r.get('prefab'):
+                text += ' (prefab %s)' % r['prefab']
+        else:
+            text = 'Unity import failed: %s' % (r.get('error') or 'no reason was given')
+    except Exception as e:  # noqa: BLE001  every failure ends up as a note in the chat
+        text = 'Unity import failed: %s' % e
+    finally:
+        UNITY_PROCS.pop(j['id'], None)
+        UNITY_BUSY.discard(j['id'])
+        UNITY_CACHE['data'] = None             # the Prism tab reads Unity's import records again
+    log(j, text[:300])
+    chat_note(j, text[:400])
+
+
 def run_prism(j, req):
     """Unity FBX (maps embedded) in Blender, then a new product version in the Prism project."""
     sub =os.path.join(j['out_dir'], 'substance')
@@ -552,7 +973,8 @@ def run_prism(j, req):
     fbx = os.path.join(pdir, '%s_unity.fbx' % j['name'])
     p = subprocess.run([cfg['blender'], '--background', '--factory-startup', '--python',
                         os.path.join(ROOT, 'tripo', 'make_unity_fbx.py'), '--', low, fbx, j['name'],
-                        maps['AlbedoTransparency'], maps['MetallicSmoothness'], maps['Normal']],
+                        maps['AlbedoTransparency'], maps['MetallicSmoothness'], maps['Normal']]
+                       + (['--lods'] if req.get('lods') else []),     # LOD0-2 + convex collider in the same FBX
                        capture_output=True, text=True, encoding='utf-8', errors='replace', creationflags=NOWIN)
     if p.returncode != 0 or not os.path.isfile(fbx):
         raise RuntimeError('Could not make the Unity FBX: %s' % (p.stdout + p.stderr).strip()[-300:])
@@ -623,6 +1045,15 @@ def worker():
                     if follow and j.get('status') != 'canceled':
                         schedule(j, follow)
                 continue
+            if want in EDIT_KINDS:               # manual fix loop: the user's Blender / Painter edit
+                try:
+                    run_edit(j, want)
+                finally:
+                    PROCS.pop(j['id'], None)
+                    follow = j.pop('followup', None)
+                    if follow and j.get('status') != 'canceled':
+                        schedule(j, follow)
+                continue
             try:
                 hy = j.get('provider') == 'hunyuan'
                 if want == 'paid':
@@ -636,6 +1067,7 @@ def worker():
                     run_pipeline(j)
                 update(j, status='done', step='Done', error='', finished=now_ms())
                 log(j, 'Done')
+                edit_after_run(j, want)          # automatic results replace hand edits
                 # the chat-centred UI shows every finished run as a result card in the object's conversation
                 chat_add(j, 'result', {'material': 'Material updated.',
                                        'pipeline': 'Re-run finished.',
@@ -673,7 +1105,9 @@ def chat_note(j, text):
 
 def schedule(j, kind, from_chat=True):
     """Queue a free/paid run of this job; if it is running now, run it right after (one follow-up, the bigger wins)."""
-    rank = {'prism': 0, 'material': 1, 'pipeline': 2, 'paid': 3}
+    rank = {'prism': 0, 'edit_prep': 0, 'material': 1, 'edit_paint': 1, 'pipeline': 2, 'edit_mesh': 2, 'paid': 3}
+    if j['status'] == 'waiting':
+        raise ValueError('This object has not started yet; approve its start first.')
     if j['status'] in ('queued', 'tripo', 'pipeline'):
         if rank[kind] >= rank.get(j.get('followup') or '', 0):
             j['followup'] = kind
@@ -686,7 +1120,9 @@ def schedule(j, kind, from_chat=True):
 
 def apply_actions(j, actions):
     for a in actions:
-        kind, params = a.get('type'), a.get('params') or {}
+        kind, params = a.get('type'), a.get('params')
+        if not isinstance(params, dict):
+            params = {}
         try:
             if kind == 'set_material':
                 if params.get('reset'):
@@ -1107,12 +1543,87 @@ def hf_thumb(image_id):
 
 
 # ------------------------------------------------------------------ http
+# ------------------------------------------------------------------ update check
+# A new version is announced by a small latest.json ({"version", "file", "notes", "page"}) that app/make_release.ps1
+# -PublishTo writes next to the release zip. Where to look: settings "update_source" (a folder, or an https link to
+# latest.json), else <Prism project>/00_Pipeline/MenaProp on the team's shared drive. The app only tells and opens
+# that place; it never downloads or runs anything by itself.
+UPDATE = {'t': 0, 'data': {'available': False}, 'busy': False}
+
+
+def ver_key(v):
+    m = re.match(r'(\d+)\.(\d+)\.(\d+)', str(v or ''))
+    return tuple(int(x) for x in m.groups()) if m else (0, 0, 0)
+
+
+def update_source():
+    s = settings_get()
+    if s.get('update_source'):
+        return str(s['update_source'])
+    return os.path.join(os.path.dirname(s['prism_project']), 'MenaProp') if s.get('prism_project') else None
+
+
+def update_read():
+    src = update_source()
+    data = {'available': False, 'source': src}
+    try:
+        if not src:
+            return data
+        if src.lower().startswith('https://'):
+            import urllib.request
+            with urllib.request.urlopen(urllib.request.Request(src, headers={'User-Agent': 'MenaProp'}), timeout=8) as r:
+                d = json.loads(r.read(65536).decode('utf-8-sig'))
+        elif re.match(r'[a-z]+://', src.lower()):
+            raise ValueError('only a folder or an https link')
+        else:
+            with open(os.path.join(src, 'latest.json'), encoding='utf-8-sig') as f:
+                d = json.loads(f.read(65536))
+        latest = str(d.get('version') or '')[:20]
+        page = str(d.get('page') or '')
+        data.update(latest=latest, available=ver_key(latest) > ver_key(VERSION), notes=str(d.get('notes') or '')[:300],
+                    file=os.path.basename(str(d.get('file') or ''))[:120], page=page if page.lower().startswith('https://') else '')
+    except Exception as e:  # noqa: BLE001  no drive, no file, bad JSON: simply no update is shown
+        data['error'] = str(e)[:200]
+    finally:
+        UPDATE.update(t=time.time(), data=data, busy=False)
+    return data
+
+
+def update_check(force=False):
+    """The last answer; reads again in the background once an hour (a shared drive can be slow or away)."""
+    if not UPDATE['busy'] and (force or time.time() - UPDATE['t'] > 3600):
+        UPDATE['busy'] = True
+        threading.Thread(target=update_read, daemon=True).start()
+    return UPDATE['data']
+
+
+def update_open():
+    d = UPDATE['data'] or {}
+    src = d.get('source') or ''
+    if d.get('page'):
+        webbrowser.open(d['page'])
+    elif src and not re.match(r'[a-z]+://', src.lower()) and os.path.isdir(src):
+        os.startfile(src)                                # noqa: S606  the folder that holds the release zip
+    else:
+        raise ValueError('The place of the new version cannot be opened: %s' % (src or 'not set'))
+
+
+def update_set(src):
+    src = str(src or '').strip().strip('"')
+    if src and not (src.lower().startswith('https://') or os.path.isdir(src)):
+        raise ValueError('Give a folder that exists, or an https link to latest.json.')
+    settings_set(update_source=src or None)
+    UPDATE.update(t=0)
+    return update_check(force=True)
+
+
 def public(j):
     d = {k: v for k, v in j.items() if k not in ('log', 'chat', 'paid_request', 'prism_request')}
     d['prism_defaults'] = prism_defaults(j)
     d['log'] = j.get('log', [])[-80:]
     d['chat'] = j.get('chat', [])[-100:]
     d['chat_busy'] = j['id'] in CHAT_BUSY
+    d['unity_busy'] = j['id'] in UNITY_BUSY
     files = {}
     summ = j.get('summary') or {}
     res = (summ.get('steps') or {}).get('results') or {}
@@ -1122,12 +1633,15 @@ def public(j):
                       ('glb', res.get('glb') or os.path.join(j['out_dir'], j['name'] + '_preview.glb'))):
         if path and os.path.isfile(path):
             files[key] = os.path.relpath(path, j['out_dir']).replace('\\', '/')
+    if os.path.isfile(os.path.join(j['out_dir'], '%s_before_front.png' % j['name'])):
+        files['before'] = '%s_before_front.png' % j['name']        # the front render before the last material change
     if j.get('image'):
         files['input'] = j['image'].replace('\\', '/')
     for view in ('front', 'left', 'back', 'right'):          # Tripo's four views, when the object was made from them
         if os.path.isfile(os.path.join(j['out_dir'], 'multiview', view + '.jpeg')):
             files['mv_' + view] = 'multiview/%s.jpeg' % view
     d['files'] = files
+    d['edit'] = edit_state(j)
     return d
 
 
@@ -1166,9 +1680,14 @@ class Handler(BaseHTTPRequestHandler):
         u = urllib.parse.urlparse(self.path)
         q = urllib.parse.parse_qs(u.query)
         if u.path == '/':
-            html = open(os.path.join(RES, 'index.html'), encoding='utf-8').read().replace('__TOKEN__', TOKEN)
+            html = (open(os.path.join(RES, 'index.html'), encoding='utf-8').read()
+                    .replace('__TOKEN__', TOKEN).replace('__VER__', VERSION))
             return self._send(200, html, 'text/html; charset=utf-8',
                               {'Content-Security-Policy': "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self' blob: data:; frame-ancestors 'none'"})
+        if u.path in ('/app.css', '/app.js', '/viewer.js'):        # the page's own code (no token needed)
+            with open(os.path.join(RES, u.path[1:]), 'rb') as f:
+                return self._send(200, f.read(), 'text/css; charset=utf-8' if u.path.endswith('.css')
+                                  else 'text/javascript; charset=utf-8')
         if u.path.startswith('/vendor/'):                  # three.js (public library files, no token needed)
             base = os.path.realpath(os.path.join(RES, 'vendor'))
             p = os.path.realpath(os.path.join(base, urllib.parse.unquote(u.path[len('/vendor/'):])))
@@ -1204,7 +1723,8 @@ class Handler(BaseHTTPRequestHandler):
                                     'painter': bool(cfg.get('painter') and os.path.isfile(cfg['painter'])),
                                     'painter_version': cfg.get('painter_version', ''),
                                     'blender': bool(cfg.get('blender') and os.path.isfile(cfg['blender'])),
-                                    'runs': cfg.get('runs', ''), 'claude': bool(tripo_agent.find_claude()),
+                                    'runs': cfg.get('runs', ''), 'claude_found': bool(tripo_agent.find_claude()),
+                                    'costs_month': costs_month(),
                                     'material_params': {k: v[0] for k, v in MATERIAL_PARAMS.items()},
                                     'hunyuan': hunyuan3d.configured(), 'hunyuan_model': hunyuan3d.settings()['model'],
                                     'master': {'chat': MASTER['chat'][-100:], 'busy': MASTER['busy'],
@@ -1214,7 +1734,7 @@ class Handler(BaseHTTPRequestHandler):
                                     'claude': dict(chat.INFO, models=chat.MODELS, efforts=chat.EFFORTS),
                                     'higgsfield_direct': higgsfield_mcp.connected(),
                                     'prism_lib': {k: PRISM_LIB[k] for k in ('project', 'loading', 'error', 'rev', 't')},
-                                    'unity': unity_status()})
+                                    'unity': unity_status(), 'update': update_check()})
         if u.path == '/prism/preview':
             data = prism_preview((q.get('p') or [''])[0])
             if not data:
@@ -1260,6 +1780,8 @@ class Handler(BaseHTTPRequestHandler):
             d = json.loads(self.rfile.read(n) or b'{}')
         except ValueError:
             return self._send(400, {'error': 'json'})
+        if not isinstance(d, dict):
+            return self._send(400, {'error': 'The request must be a JSON object.'})
         try:
             if u.path == '/api/jobs':
                 return self._send(200, public(new_job(d)))
@@ -1308,14 +1830,29 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, unity_status())
             if u.path == '/api/prism/library':
                 return self._send(200, prism_library(force=bool(d.get('force')), project=d.get('project') or None))
+            if u.path == '/api/update':               # open the place of the new version / look again / set the place
+                if d.get('action') == 'open':
+                    update_open()
+                elif 'source' in d:
+                    update_set(d.get('source'))
+                else:
+                    update_check(force=True)
+                return self._send(200, dict(UPDATE['data'], current=VERSION))
+            if u.path == '/api/prism/review':
+                return self._send(200, prism_review(d))
             if u.path == '/api/prism-projects':
                 return self._send(200, prism_projects(force=bool(d.get('force'))))
-            m = re.fullmatch(r'/api/jobs/([0-9a-f]{10})/(cancel|resume|rerun|open|delete|chat|confirm|prism|material|chatset|chatstop)', u.path)
+            m = re.fullmatch(r'/api/jobs/([0-9a-f]{10})/(cancel|resume|rerun|open|delete|chat|confirm|prism|material|chatset|chatstop|unity|edit)', u.path)
             if m:
                 j = job(m.group(1))
                 if not j:
                     return self._send(404, {'error': 'no such job'})
                 act = m.group(2)
+                if act == 'unity':                    # import the latest Prism version into the open Unity editor
+                    unity_start(j)
+                    return self._send(200, {'ok': True})
+                if act == 'edit':                     # manual fix loop: {tool: blender|painter, action: open|apply|revert}
+                    return self._send(200, {'ok': True, 'state': edit_action(j, d.get('tool'), d.get('action'))})
                 if act == 'material':                 # the Materyal panel: same free path as the chat's set_material
                     if not os.path.isdir(os.path.join(j['out_dir'], 'substance')):
                         raise ValueError('This object has no material yet; set it when the job finishes.')
@@ -1336,7 +1873,7 @@ class Handler(BaseHTTPRequestHandler):
                         raise ValueError('The object is still running; send it when it finishes.')
                     if not os.path.isfile(os.path.join(j['out_dir'], '%s_low.fbx' % j['name'])):
                         raise ValueError('This object has no finished result.')
-                    req = prism_validate({k: d.get(k) for k in ('project', 'asset_path', 'product', 'comment')})
+                    req = prism_validate({k: d.get(k) for k in ('project', 'asset_path', 'product', 'comment', 'lods')})
                     update(j, prism_request=req)
                     schedule(j, 'prism', from_chat=False)
                     chat_note(j, 'Sending to Prism: %s · %s · %s' % (
@@ -1366,10 +1903,23 @@ class Handler(BaseHTTPRequestHandler):
                     msg = next((c for c in j.get('chat', []) if c.get('id') == d.get('msg_id') and c.get('role') == 'confirm'), None)
                     if not msg or msg.get('state') != 'pending':
                         raise ValueError('This confirmation is no longer valid.')
+                    start = msg['action']['type'] == 'start'
+                    if j['status'] == 'waiting' and not start:
+                        raise ValueError('This object has not started yet; approve its start first.')
                     if not d.get('accept'):
                         msg['state'] = 'declined'
+                        if start and j['status'] == 'waiting':
+                            j.update(status='canceled', step='Not started')
                         update(j)
                         chat_note(j, 'Cancelled: %s' % msg['text'])
+                        return self._send(200, {'ok': True})
+                    if start:                         # a held object (several images added at once) starts now
+                        if j['status'] != 'waiting':
+                            raise ValueError('This confirmation is no longer valid.')
+                        msg['state'] = 'approved'
+                        update(j, status='queued', step='Queued', error='')
+                        log(j, 'Start approved')
+                        WAKE.set()
                         return self._send(200, {'ok': True})
                     if msg['action']['type'] == 'publish_prism':
                         req = prism_validate(dict(msg['action'].get('params') or {}))
@@ -1399,6 +1949,8 @@ class Handler(BaseHTTPRequestHandler):
                 elif act in ('resume', 'rerun'):
                     if j['status'] in ('tripo', 'pipeline', 'queued'):
                         raise ValueError('The job is already running or queued.')
+                    if j['status'] == 'waiting':
+                        raise ValueError('Approve the start in the chat first.')
                     # resume: run again from where it stopped (same Tripo keys = no second charge for finished tasks)
                     # rerun: only the free part (align, Painter, render) with the models already downloaded
                     update(j, status='queued', step='Queued', error='', resume='pipeline' if act == 'rerun' else None)
@@ -1413,6 +1965,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, {'ok': True})
         except ValueError as e:
             return self._send(400, {'error': str(e)})
+        except (TypeError, AttributeError, KeyError) as e:      # wrong types in the body: answer, never drop the connection
+            return self._send(400, {'error': 'Bad request: %s' % str(e)[:200]})
         return self._send(404, {'error': 'not found'})
 
 
@@ -1448,10 +2002,30 @@ def fix_streams():
             pass
 
 
+INSTANCE_LOCK = []
+
+
+def lock_state_folder():
+    """Hold APP_DIR\\instance.lock for the life of the process. A second server on the same state folder would keep its
+    own copy of the jobs in memory and overwrite jobs.json (a setting changed in one was lost in the other)."""
+    import msvcrt
+    os.makedirs(APP_DIR, exist_ok=True)
+    f = open(os.path.join(APP_DIR, 'instance.lock'), 'a+')
+    try:
+        f.seek(0)
+        msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+    except OSError:
+        f.close()
+        raise RuntimeError('MenaProp is already running (another window or a development server uses this data folder).')
+    INSTANCE_LOCK.append(f)
+
+
 def start():
     """Start the server and the job worker in background threads. Returns (url, stop). Used by app/main.py (window)."""
+    lock_state_folder()
     os.makedirs(APP_DIR, exist_ok=True)
     load_jobs()
+    costs_load()
     master_load()
     hf_load()
     prism_lib_load()
@@ -1475,7 +2049,7 @@ def start():
 
     def stop():
         srv.shutdown()
-        for p in list(PROCS.values()):
+        for p in list(PROCS.values()) + list(UNITY_PROCS.values()):
             kill_tree(p)
         try:
             with open(INSTANCE, encoding='utf-8') as f:

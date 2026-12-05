@@ -192,9 +192,11 @@ def _access(force_refresh=False):
         c = _client()
         st, _, text = _http(c['token_endpoint'], {'grant_type': 'refresh_token', 'refresh_token': tok['refresh_token'],
                                                   'client_id': c['client_id'], 'resource': MCP_URL}, form=True)
-        if st != 200:
+        if st in (400, 401):          # the refresh token is refused: the sign-in is really over
             disconnect()
             raise HfError('The Higgsfield sign-in expired. Connect again.')
+        if st != 200:                 # busy / rate limited: keep the sign-in, try again later
+            raise HfError('Higgsfield could not renew the sign-in right now (HTTP %s). Try again.' % st)
         _store(json.loads(text), tok)
         return _tokens()['access_token']
 

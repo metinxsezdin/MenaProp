@@ -8,6 +8,9 @@
 #   {"mesh": "D:/.../model.fbx", "basecolor": "D:/.../bc.png" (optional), "out_dir": "D:/.../out",
 #    "name": "compass", "shots": ["front", "side", "top", "persp"], "save": true, "quit": true}
 # Output in out_dir: <name>_<shot>.png (viewport grabs), <name>.spp, job_log.txt, done.json
+# Stage jobs ("stages": [...]) run prop_fakebake.py; "project": "<x.spp>" with the stage open_project opens that
+# project instead of creating one (manual fix loop, 2026-12-05). The opened file is never saved over: every save goes
+# to out_dir/<name>.spp ("save": false skips the final one).
 
 import json
 import os
@@ -272,6 +275,15 @@ def _check_job(job):
     bc = job.get('basecolor')
     if bc and (os.path.splitext(str(bc))[1].lower() not in ('.png', '.jpg', '.jpeg') or not os.path.isfile(str(bc))):
         raise RuntimeError('job basecolor missing or not an image')
+    # manual fix loop: a project to open instead of creating one (stage open_project in prop_fakebake.py), and the
+    # material maps put on it as a layer. prop_fakebake checks them again, so an older installed hook stays safe.
+    pr = job.get('project')
+    if pr and (os.path.splitext(str(pr))[1].lower() != '.spp' or not os.path.isfile(str(pr))):
+        raise RuntimeError('job project missing or not an .spp file')
+    lm = job.get('layer_maps')
+    if lm is not None and (not isinstance(lm, dict) or any(
+            os.path.splitext(str(p))[1].lower() != '.png' or not os.path.isfile(str(p)) for p in lm.values())):
+        raise RuntimeError('job layer_maps must name existing .png files')
     out = os.path.realpath(str(job.get('out_dir', '')))
     job_dir = os.path.realpath(os.path.dirname(os.environ.get('PROP_JOB', '')))
     if not out or out != job_dir:

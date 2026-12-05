@@ -7,11 +7,13 @@ Writes designer/prop_material.sbs (editable) and designer/prop_material.sbsar (w
 
 The material keeps the Tripo base colour and builds everything else from masks of the maps Painter bakes from the HD:
   inputs   basecolor (Tripo colour baked onto the low), ao, curvature (0.5 flat, white convex, black concave)
-  masks    nonmetal = bright parts of the base colour (pearl, enamel, paper); metal = the rest
+  masks    nonmetal = bright parts of the base colour (pearl, enamel, paper)  max  coloured parts (chroma = max - min
+                      of the channels after the prop's own metal tint is balanced to grey); metal = the rest
            cavity   = dark AO  max  concave curvature (blurred a little)
            edges    = convex curvature
   base     metal parts lifted towards silver, oxide (dark warm grey, never black) in metal cavities,
-           polished brighter edges on metal; non-metal parts keep the Tripo colour
+           polished brighter edges on metal; non-metal parts keep the Tripo colour, or are tinted (free recolour of
+           a dial / enamel: luminance of the original x tint colour, so engraving and shading survive)
   rough    metal 0.30, non-metal 0.22, oxide 0.68, polished edges 0.14
   metallic metal mask, oxide 0.6
 Values are first guesses: tune them here and rebuild.
@@ -103,7 +105,7 @@ def output(src, name, usage, channels, space, x, y):
     return nid
 
 
-COPY, MULTIPLY, MAX = 0, 3, 5
+COPY, SUBTRACT, MULTIPLY, MAX, MIN = 0, 2, 3, 5, 6
 call('create_graph', graph_id='PropMaterial', open_in_editor=True)
 
 # inputs (per prop, set by sbsrender --set-entry)
@@ -114,9 +116,28 @@ cv = node('input_grayscale', 'curvature', 0, 500)
 # masks
 lum = node('grayscaleconversion', 'luminance', 200, 0, channelsweights=('float4', [0.299, 0.587, 0.114, 0.0]))
 link(bc, lum, 'input1')
-nonmetal = levels(lum, 'nonmetal_mask', 400, 0, 0.70, 0.82)
-expose(nonmetal, 'levelinlow', 'nonmetal_low')          # base colour brighter than this starts to be non-metal
-expose(nonmetal, 'levelinhigh', 'nonmetal_high')        # ... and is fully non-metal above this
+bright = levels(lum, 'bright_mask', 400, 0, 0.70, 0.82)
+expose(bright, 'levelinlow', 'nonmetal_low')            # base colour brighter than this starts to be non-metal
+expose(bright, 'levelinhigh', 'nonmetal_high')          # ... and is fully non-metal above this
+# Coloured parts are non-metal too (bluish pearls on grey silver were painted as metal: brightness alone missed them).
+# The generator's "silver" is never neutral (scales1: warm, chroma up to 0.035; its pearls only 0.05), so plain
+# saturation cannot separate them: first balance the prop's own median colour to grey (sat_balance = min/median per
+# channel, measured per prop by run_prop.auto_material), then chroma = max(R,G,B) - min(R,G,B).
+bal = levels(bc, 'sat_balance', 200, -700, 0.0, 1.0)
+expose(bal, 'levelouthigh', 'sat_balance')
+chan = []
+for i, c in enumerate('rgb'):
+    w = [0.0, 0.0, 0.0, 0.0]; w[i] = 1.0
+    n = node('grayscaleconversion', 'sat_' + c, 400, -800 + 100 * i, channelsweights=('float4', w))
+    link(bal, n, 'input1')
+    chan.append(n)
+c_max = blend(chan[2], blend(chan[0], chan[1], 'sat_max_rg', 600, -800, MAX), 'sat_max', 800, -800, MAX)
+c_min = blend(chan[2], blend(chan[0], chan[1], 'sat_min_rg', 600, -650, MIN), 'sat_min', 800, -650, MIN)
+chroma = blend(c_min, c_max, 'chroma', 1000, -700, SUBTRACT)        # destination - source = max - min
+coloured = levels(chroma, 'coloured_mask', 1200, -700, 0.03, 0.05)
+expose(coloured, 'levelinlow', 'nonmetal_sat_low')      # chroma where a part starts to count as non-metal
+expose(coloured, 'levelinhigh', 'nonmetal_sat_high')    # ... and is fully non-metal above this (1 / 1 = off)
+nonmetal = blend(coloured, bright, 'nonmetal_mask', 500, -100, MAX)
 metal = levels(nonmetal, 'metal_mask', 600, 0, 0.0, 1.0, 1.0, 0.0)
 cav_ao = levels(ao, 'cavity_ao', 200, 300, 0.45, 0.95, 1.0, 0.0)
 expose(cav_ao, 'levelinhigh', 'cavity_reach')           # higher = oxide reaches further out of the recesses
@@ -140,7 +161,16 @@ expose(bc2, 'opacitymult', 'oxide_amount')
 polish = value('polished_colour', 1200, 200, 'polish_color', rgb=(0.96, 0.96, 0.94))
 bc3 = blend(polish, bc2, 'polished_edges', 1400, 100, COPY, edge_metal, 0.5)
 expose(bc3, 'opacitymult', 'polish_amount')
-output(bc3, 'basecolor', 'baseColor', 'RGB', 'sRGB', 1700, 100)
+# free recolour of the non-metal parts: tinted = luminance / nonmetal_tint_norm * nonmetal_tint. run_prop sets
+# nonmetal_tint_norm to the luminance of the tint colour, so the original luminance is kept (highlights clip to white).
+lum_rgb = blend(uniform('tint_white', 1250, 350, rgb=(1.0, 1.0, 1.0)), uniform('tint_black', 1250, 450, rgb=(0.0, 0.0, 0.0)),
+                'luminance_rgb', 1400, 400, COPY, lum)
+tint = levels(lum_rgb, 'nonmetal_tint', 1550, 400, 0.0, 1.0)
+expose(tint, 'levelouthigh', 'nonmetal_tint')
+expose(tint, 'levelinhigh', 'nonmetal_tint_norm')
+bc4 = blend(tint, bc3, 'nonmetal_tinted', 1700, 250, COPY, nonmetal, 0.0)
+expose(bc4, 'opacitymult', 'nonmetal_tint_amount')      # 0 = keep the Tripo colour on non-metal, 1 = fully tinted
+output(bc4, 'basecolor', 'baseColor', 'RGB', 'sRGB', 1900, 100)
 
 # roughness
 r_metal = value('rough_metal', 1000, 800, 'rough_metal', grey=0.30)
@@ -156,6 +186,7 @@ output(r3, 'roughness', 'roughness', 'L', 'Raw', 1800, 950)
 m_ox = value('metal_oxide', 1000, 1250, 'metal_oxide', grey=0.6)
 m1 = blend(m_ox, metal, 'metallic_mix', 1200, 1200, COPY, cav_metal, 0.8)
 output(m1, 'metallic', 'metallic', 'L', 'Raw', 1500, 1200)
+output(nonmetal, 'nonmetal', 'mask', 'L', 'Raw', 1500, 1400)   # the mask itself, to check a prop (run_prop does not render it)
 print('exposed parameters:', ', '.join(PARAMS))
 
 state = call('export_graph_state', include_parameters=False)

@@ -1,0 +1,1069 @@
+// MenaProp app logic (served as /app.js). TOKEN comes from the small inline script in index.html.
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const md = s => esc(s).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
+// files only change when a run finishes: version the URLs by that, so images don't reload on every log line
+const fileUrl = (j, rel) => `/files/${j.id}/${rel.split('/').map(encodeURIComponent).join('/')}?t=${TOKEN}&v=${j.finished || 0}`;
+async function api(path, body) {
+  const r = await fetch(path, {method: body ? 'POST' : 'GET', headers: {'X-Token': TOKEN, 'Content-Type': 'application/json'},
+                               body: body ? JSON.stringify(body) : undefined});
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.error || ('HTTP ' + r.status));
+  return d;
+}
+let MASTER = {chat: [], busy: false, thinking: null};
+let JOBS = [], sel = localStorage.getItem('mp.sel') || null, keys = {}, drafts = {}, stick = true, loaded = false;
+const running = j => j.status === 'tripo' || j.status === 'pipeline';
+const current = () => JOBS.find(j => j.id === sel);
+function select(id) {
+  if (sel && sel !== 'new') drafts[sel] = $('ta').value;
+  sel = id; localStorage.setItem('mp.sel', id || '');
+  keys = {}; stick = true; $('prismBox').innerHTML = '';
+  $('ta').value = drafts[id] || ''; autosize();
+  render();
+  if (id && id !== 'new') setTimeout(() => $('ta').focus(), 30);
+}
+
+// ---------------- left: objects
+function statusText(j) {
+  if (j.chat_thinking) return 'Claude ' + j.chat_thinking + '…';
+  if ((j.chat || []).some(m => m.role === 'confirm' && m.state === 'pending')) return 'Waiting for your approval';
+  return {waiting: 'Waiting for approval', queued: 'Queued', tripo: j.step || 'Tripo', pipeline: j.step || 'Running', done: 'Ready · ' + ago(j.finished),
+          failed: 'Error', canceled: 'Cancelled'}[j.status] || j.status;
+}
+function dotClass(j) {
+  if ((j.chat || []).some(m => m.role === 'confirm' && m.state === 'pending')) return 'ask';
+  return running(j) || j.chat_thinking ? 'run' : j.status;
+}
+function ago(ms) {
+  if (!ms) return '';
+  const s = Math.round((Date.now() - ms) / 1000);
+  if (s < 60) return 'just now'; if (s < 3600) return Math.round(s / 60) + ' min ago';
+  if (s < 86400) return Math.round(s / 3600) + ' h ago'; return new Date(ms).toLocaleDateString('en-GB');
+}
+// ---------------- left: the Prism project as the library (asset folders > assets), with this app's objects on their assets
+let PLIB = {project: null, tree: null, loading: false, error: null, rev: -1}, PPROJ = null, UNITY = {project: '', ok: false, imports: {}};
+const store = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) || d; } catch (e) { return d; } };
+const closedFolders = new Set(store('mp.closed', [])), pins = new Set(store('mp.pins', []));
+let recent = store('mp.recent', []), lFilter = 'all', lGrid = localStorage.getItem('mp.grid') === '1';
+const msel = new Set();                      // objects picked with Ctrl+click
+const jobAsset = j => (j.prism_defaults && j.prism_defaults.asset_path) || 'Props/' + j.name;
+const prismAsset = path => ((PLIB.tree || {}).assets || []).find(a => a.path === path);
+async function loadLibrary(force, project) {
+  try { PLIB = await api('/api/prism/library', {force: !!force, project: project || null}); keys.list = null; render(); }
+  catch (e) { PLIB = Object.assign({}, PLIB, {error: e.message}); }
+}
+async function loadPrismList() {
+  try { PPROJ = await api('/api/prism-projects', {}); } catch (e) { PPROJ = {available: false, projects: []}; }
+  const s = $('pLib'), want = PLIB.project || PPROJ.selected;
+  $('plib').hidden = !PPROJ.available;
+  s.innerHTML = (want ? '' : '<option value="">Pick a Prism project</option>')
+    + PPROJ.projects.map(p => `<option value="${esc(p.config)}" ${p.config === want ? 'selected' : ''} ${p.reachable ? '' : 'disabled'}>${esc(p.name)}${p.reachable ? '' : ' (offline)'}</option>`).join('');
+}
+$('pLib').onchange = () => { if ($('pLib').value) loadLibrary(true, $('pLib').value); };
+$('pLibRefresh').onclick = () => loadLibrary(true);
+
+// ---- one entry per asset path: what Prism has (a) and this app's objects on it (jobs)
+function prismDate(s) {                      // "05.12.26 18:40:54" -> ms
+  const m = /^(\d\d)\.(\d\d)\.(\d\d),?\s+(\d\d):(\d\d)/.exec(s || '');
+  return m ? new Date(2000 + +m[3], +m[2] - 1, +m[1], +m[4], +m[5]).getTime() : 0;
+}
+function entries() {
+  const map = new Map();
+  for (const a of (PLIB.tree || {}).assets || []) map.set(a.path, {path: a.path, name: a.name, a, jobs: []});
+  for (const j of JOBS) {
+    const k = jobAsset(j);
+    if (!map.has(k)) map.set(k, {path: k, name: k.split('/').pop(), a: null, jobs: []});
+    map.get(k).jobs.push(j);
+  }
+  return [...map.values()].map(e => {
+    const j = e.jobs[0], prods = e.a ? e.a.products : [];
+    const prod = j ? prods.find(x => x.name === (j.prism_defaults || {}).product) : prods.filter(x => x.latest).sort((x, y) => prismDate(y.date) - prismDate(x.date))[0];
+    const hist = j && j.prism && j.prism.history || [], lastPub = hist.length ? hist[hist.length - 1].t : 0;
+    const uni = prod ? UNITY.imports[e.path + '|' + prod.name] : null;
+    return Object.assign(e, {
+      prod, latest: prod && prod.latest || '', review: prod && prod.latest ? prod.review || 'open' : '', sel: j ? j.id : 'asset:' + e.path,
+      approval: e.jobs.some(x => (x.chat || []).some(m => m.role === 'confirm' && m.state === 'pending')),
+      error: e.jobs.some(x => x.status === 'failed'),
+      unpublished: !!j && !(prod && prod.latest),                      // only in this app, not in Prism yet
+      drift: !!j && !!lastPub && (j.finished || 0) > lastPub + 3000,   // changed here after it was sent to Prism
+      recent: (j && Date.now() - (j.updated || 0) < 864e5) || (prod && Date.now() - prismDate(prod.date) < 864e5),
+      unity: uni ? uni.version : '', unityOld: !!(uni && prod && prod.latest && uni.version !== prod.latest && uni.version !== 'master'),
+      img: j ? ((j.files || {}).input ? fileUrl(j, j.files.input) : (j.files || {}).preview ? fileUrl(j, j.files.preview) : null)
+             : (e.a && e.a.preview ? `/prism/preview?p=${encodeURIComponent(e.path)}&t=${TOKEN}&v=${PLIB.rev}` : null),
+      sub: j ? statusText(j) : prods.length ? prods.length + (prods.length > 1 ? ' products' : ' product') : 'No exports yet',
+      dot: j ? dotClass(j) : ''});
+  });
+}
+const FILTERS = [['all', 'All', () => true], ['approval', 'Approval', e => e.approval], ['unpublished', 'Unpublished', e => e.unpublished],
+                 ['open', 'To review', e => e.review === 'open'], ['changes', 'Changes wanted', e => e.review === 'changes'],
+                 ['approved', 'Approved', e => e.review === 'approved'], ['drift', 'Changed', e => e.drift], ['error', 'Error', e => e.error], ['recent', 'Today', e => e.recent]];
+function badge(e) {
+  const v = e.latest ? e.latest + (e.drift ? ' ↑' : '') : (e.jobs.length && PLIB.tree ? 'new' : '');
+  const rv = REVIEW[e.review] ? ' ' + e.review : '';
+  return v ? `<span class="ver ${e.drift ? 'drift' : ''} ${e.latest ? '' : 'new'}${rv}" title="${e.drift ? 'Changed here after it was sent to Prism' : e.latest ? 'Latest version in Prism' + (rv ? ' · ' + REVIEW[e.review] : '') : 'Not in Prism yet'}">${e.review === 'approved' ? '✓ ' : e.review === 'changes' ? '↺ ' : ''}${esc(v)}</span>` : '';
+}
+function rowHtml(e, showPath) {
+  const on = e.sel === sel ? 'on' : '', ms = e.jobs.some(j => msel.has(j.id)) ? 'msel' : '', pin = `<span class="pin ${pins.has(e.path) ? 'on' : ''}" data-pin="${esc(e.path)}" title="Pin">★</span>`;
+  if (lGrid) return `<div class="tile ${on} ${ms}" data-sel="${esc(e.sel)}" data-path="${esc(e.path)}" title="${esc(e.path)}">${e.img ? `<img src="${e.img}" alt="" loading="lazy">` : '<span class="ph"></span>'}${pin}${badge(e)}
+    <div class="cap"><span>${esc(e.name)}</span>${e.dot ? `<i class="dot ${e.dot}"></i>` : ''}</div></div>`;
+  return `<div class="item ${on} ${ms}" data-sel="${esc(e.sel)}" data-path="${esc(e.path)}" title="${esc(e.path)}">${e.img ? `<img src="${e.img}" alt="" loading="lazy">` : '<span class="ph"></span>'}${pin}
+    <span class="t"><div class="n">${esc(e.name)}</div><div class="s">${esc(showPath ? e.path.split('/').slice(0, -1).join(' / ') || e.sub : e.sub)}</div></span>
+    ${e.unity && e.unityOld ? `<span class="uni ${e.unityOld ? 'old' : ''}" title="Unity has ${esc(e.unity)}${e.unityOld ? ', Prism has ' + esc(e.latest) : ''}">U ${esc(e.unity)}</span>` : ''}${badge(e)}${e.dot ? `<i class="dot ${e.dot}"></i>` : ''}</div>`;
+}
+const wrap = rows => lGrid ? `<div class="tiles">${rows}</div>` : rows;
+function renderList() {
+  $('newBtn').classList.toggle('on', sel === 'new'); $('masterBtn').classList.toggle('on', sel === 'master');
+  $('masterSub').textContent = MASTER.thinking ? 'Claude ' + MASTER.thinking + '…' : 'Main chat';
+  $('masterDot').hidden = !MASTER.busy; $('masterDot').className = 'dot run';
+  $('pLibRefresh').classList.toggle('spin', !!PLIB.loading); $('lGrid').classList.toggle('on', lGrid);
+  const all = entries(), q = $('lQ').value.trim().toLowerCase();
+  const fk = FILTERS.map(([k, label, fn]) => { const n = k === 'all' ? 0 : all.filter(fn).length; return k === 'all' || n || lFilter === k ? `<button data-f="${k}" class="${lFilter === k ? 'on' : ''}">${label}${n ? `<b>${n}</b>` : ''}</button>` : ''; }).join('');
+  if (keys.filt !== fk) { $('lFilt').innerHTML = fk; keys.filt = fk; }
+  const pass = FILTERS.find(f => f[0] === lFilter)[2];
+  let h = PLIB.loading && !PLIB.tree ? '<div class="empty" style="padding:14px 8px">Reading the Prism project…</div>' : PLIB.error && !PLIB.tree ? `<div class="empty" style="padding:14px 8px">${esc(PLIB.error)}</div>` : '';
+  if (q || lFilter !== 'all') {              // a flat result list
+    const hits = all.filter(e => pass(e) && (!q || e.path.toLowerCase().includes(q) || e.jobs.some(j => j.name.toLowerCase().includes(q)))).sort((x, y) => x.name.localeCompare(y.name));
+    h += hits.length ? wrap(hits.map(e => rowHtml(e, true)).join('')) : '<div class="empty" style="padding:20px 8px">Nothing matches</div>';
+  } else {
+    const by = new Map(all.map(e => [e.path, e]));
+    const pinned = [...pins].map(k => by.get(k)).filter(Boolean), rec = recent.map(k => by.get(k)).filter(e => e && !pins.has(e.path)).slice(0, 4);
+    if (pinned.length) h += '<div class="lhead">Pinned</div>' + wrap(pinned.map(e => rowHtml(e, true)).join(''));
+    if (rec.length) h += '<div class="lhead">Recent</div>' + wrap(rec.map(e => rowHtml(e, true)).join(''));
+    const node = () => ({folders: {}, items: []}), rootN = node(), at = parts => parts.reduce((n, x) => n.folders[x] || (n.folders[x] = node()), rootN);
+    for (const e of all) at(e.path.split('/').slice(0, -1)).items.push(e);
+    const count = n => n.items.length + Object.values(n.folders).reduce((s, c) => s + count(c), 0);
+    const draw = (n, prefix) => Object.keys(n.folders).filter(k => count(n.folders[k])).sort((x, y) => x.localeCompare(y)).map(name => {
+        const path = prefix ? prefix + '/' + name : name, c = n.folders[name], closed = closedFolders.has(path);
+        return `<button class="fold" data-fold="${esc(path)}"><i>${closed ? '▸' : '▾'}</i>${esc(name)}<small>${count(c)}</small></button>` + (closed ? '' : `<div class="kids">${draw(c, path)}</div>`);
+      }).join('') + wrap(n.items.sort((x, y) => x.name.localeCompare(y.name)).map(e => rowHtml(e)).join(''));
+    if (pinned.length || rec.length) h += '<div class="lhead">' + esc((PLIB.tree || {}).project || 'Objects') + '</div>';
+    h += draw(rootN, '') || (h ? '' : '<div class="empty" style="padding:20px 8px">No objects yet</div>');
+  }
+  if (keys.list !== h) { $('list').innerHTML = h; keys.list = h; }
+  // several objects picked: one bar to act on all of them
+  const picked = JOBS.filter(j => msel.has(j.id));
+  const mb = picked.length ? `<b>${picked.length} selected</b>${picked.length === 2 ? '<button class="btn" data-m="compare">Compare</button>' : ''}<button class="btn" data-m="ask">Ask all…</button><button class="btn" data-m="prism">Send to Prism</button><button class="btn" data-m="clear">Clear</button>` : '';
+  if (keys.mbar !== mb) { $('mbar').innerHTML = mb; $('mbar').hidden = !mb; keys.mbar = mb; }
+}
+const relist = () => { keys.list = null; renderList(); };
+$('lQ').addEventListener('input', relist);
+$('lGrid').onclick = () => { lGrid = !lGrid; localStorage.setItem('mp.grid', lGrid ? '1' : '0'); relist(); };
+$('lFilt').addEventListener('click', e => { const b = e.target.closest('[data-f]'); if (b) { lFilter = b.dataset.f; keys.filt = null; relist(); } });
+$('list').addEventListener('click', e => {
+  const pin = e.target.closest('[data-pin]');
+  if (pin) { const k = pin.dataset.pin; pins.has(k) ? pins.delete(k) : pins.add(k); localStorage.setItem('mp.pins', JSON.stringify([...pins])); relist(); return; }
+  const f = e.target.closest('[data-fold]');
+  if (f) { const k = f.dataset.fold; closedFolders.has(k) ? closedFolders.delete(k) : closedFolders.add(k); localStorage.setItem('mp.closed', JSON.stringify([...closedFolders])); relist(); return; }
+  const b = e.target.closest('[data-sel]'); if (!b) return;
+  if ((e.ctrlKey || e.metaKey || e.shiftKey) && !b.dataset.sel.startsWith('asset:')) {       // pick several objects
+    const id = b.dataset.sel; msel.has(id) ? msel.delete(id) : msel.add(id);
+    const cur = current(); if (cur && msel.size === 1 && cur.id !== id) msel.add(cur.id);
+    relist(); return;
+  }
+  msel.clear();
+  recent = [b.dataset.path].concat(recent.filter(k => k !== b.dataset.path)).slice(0, 8); localStorage.setItem('mp.recent', JSON.stringify(recent));
+  select(b.dataset.sel);
+});
+$('mbar').addEventListener('click', async e => {
+  const b = e.target.closest('[data-m]'); if (!b) return;
+  const picked = JOBS.filter(j => msel.has(j.id));
+  if (b.dataset.m === 'clear') { msel.clear(); relist(); return; }
+  if (b.dataset.m === 'compare' && picked.length === 2) { select('cmp:' + picked.map(j => j.id).join(',')); return; }
+  if (b.dataset.m === 'ask') {               // the master chat passes it on to each object's agent
+    select('master'); $('ta').value = `For ${picked.map(j => j.name).join(', ')}: `; autosize(); $('ta').focus(); return;
+  }
+  if (b.dataset.m === 'prism') {
+    const ready = picked.filter(j => (j.files || {}).maps && j.prism_defaults && j.prism_defaults.project);
+    if (!ready.length) { alert('None of the selected objects can be sent yet (finished result and a Prism project are needed).'); return; }
+    if (!confirm(`Send ${ready.length} object${ready.length > 1 ? 's' : ''} to Prism as new versions?\n\n` + ready.map(j => `${j.name}  →  ${j.prism_defaults.asset_path} / ${j.prism_defaults.product}`).join('\n'))) return;
+    for (const j of ready) { try { await api(`/api/jobs/${j.id}/prism`, Object.assign({comment: 'MenaProp'}, j.prism_defaults)); } catch (err) { alert(j.name + ': ' + err.message); } }
+    msel.clear(); refresh();
+  }
+});
+// drop a concept image on a folder (or on the list): a new object starts in that folder
+function dropTarget(e) { const f = e.target.closest('.fold'); return f || (e.target.closest('#list') ? $('list') : null); }
+['dragenter', 'dragover'].forEach(ev => $('list').addEventListener(ev, e => {
+  if (![...(e.dataTransfer.types || [])].includes('Files')) return;
+  e.preventDefault(); document.querySelectorAll('#list .over, #list.over').forEach(x => x.classList.remove('over'));
+  const tg = dropTarget(e); if (tg) tg.classList.add('over');
+}));
+['dragleave', 'drop'].forEach(ev => $('list').addEventListener(ev, e => { if (ev === 'drop' || !$('list').contains(e.relatedTarget)) document.querySelectorAll('#list .over, #list.over').forEach(x => x.classList.remove('over')); }));
+$('list').addEventListener('drop', e => {
+  const file = e.dataTransfer.files && e.dataTransfer.files[0]; if (!file) return;
+  e.preventDefault();
+  const f = e.target.closest('.fold'), folder = f ? f.dataset.fold : 'Props';
+  if (e.dataTransfer.files.length > 1) { select('new'); if (mode !== 'tripo') setMode('tripo'); takeFiles(e.dataTransfer.files, folder); return; }
+  const name = file.name.replace(/\.[^.]+$/, '').replace(/[^A-Za-z0-9_]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 60);
+  select('new'); if (mode !== 'tripo') setMode('tripo');
+  $('fName').value = name; $('fAsset').value = folder + '/' + name; assetTouched = true; takeFile(file);
+});
+
+// ---- Prism details: versions, Unity
+const REVIEW = {approved: 'Approved', changes: 'Changes wanted'};
+function historyHtml(pr, path) {
+  return (pr.history || []).length ? `<div class="hist">${pr.history.map(v => `<div class="hrow"><span class="v">${esc(v.version)}</span><span><span class="m">${[v.user, v.date].filter(Boolean).map(esc).join(' · ')}</span>${v.comment ? `<br>${esc(v.comment)}` : ''}
+    ${v.review ? `<br><span class="rev ${esc(v.review)}">${REVIEW[v.review] || esc(v.review)}</span> <span class="m">${[v.review_by, v.review_date].filter(Boolean).map(esc).join(' · ')}</span>${v.review_note ? `<br>${esc(v.review_note)}` : ''}` : ''}</span>
+    ${path ? `<span class="revb" data-rpath="${esc(path)}" data-rprod="${esc(pr.name)}" data-rver="${esc(v.version)}">${v.review === 'approved' ? '' : '<button data-review="approved" title="Approve this version">✓</button>'}${v.review === 'changes' ? '' : '<button data-review="changes" title="Ask for changes">↺</button>'}${v.review ? '<button data-review="none" title="Clear the review">×</button>' : ''}</span>` : ''}</div>`).join('')}</div>` : '';
+}
+// approve / ask for changes on a Prism version: written into the Prism project, so the team sees it
+async function reviewClick(e) {
+  const b = e.target.closest('button[data-review]'); if (!b) return false;
+  const w = b.closest('.revb'), status = b.dataset.review; let note = '';
+  if (status === 'changes') { note = prompt('What should change? (the team sees this in Prism)', ''); if (note === null) return true; }
+  w.querySelectorAll('button').forEach(x => x.disabled = true);
+  try { await api('/api/prism/review', {asset_path: w.dataset.rpath, product: w.dataset.rprod, version: w.dataset.rver, status, note}); await loadLibrary(false); keys = {}; render(); }
+  catch (err) { alert(err.message); w.querySelectorAll('button').forEach(x => x.disabled = false); }
+  return true;
+}
+document.addEventListener('click', e => { if (e.target.closest('button[data-review]')) reviewClick(e); });
+function productHtml(path, pr) {
+  const u = UNITY.imports[path + '|' + pr.name];
+  return `<div class="prod"><div class="top"><b>${esc(pr.name)}</b><span class="ver">${esc(pr.latest || 'no version')}</span>${pr.master ? '<span class="meta">master</span>' : ''}
+    ${u ? `<span class="meta" style="margin-left:auto;${pr.latest && u.version !== pr.latest && u.version !== 'master' ? 'color:var(--warn)' : ''}">Unity has ${esc(u.version)}</span>` : UNITY.ok ? '<span class="meta" style="margin-left:auto">not in Unity</span>' : ''}</div>
+    ${pr.file ? `<div class="meta">${esc(pr.file)}</div>` : ''}${historyHtml(pr, path)}</div>`;
+}
+const unityLine = () => `<div class="stats" style="margin-top:14px">Unity project: <b>${esc(UNITY.project || 'not set')}</b>${UNITY.project && !UNITY.ok ? ' (not found)' : ''} <button class="link" data-unity>Change</button></div>`;
+async function askUnity() {
+  const v = prompt('Unity project folder (the one with Assets and ProjectSettings). Leave empty to turn it off.', UNITY.project || '');
+  if (v === null) return;
+  try { UNITY = await api('/api/unity-project', {path: v}); keys = {}; render(); } catch (e) { alert(e.message); }
+}
+// a Prism asset that has no object in this app yet: what Prism holds, and a way to start one here
+function renderAsset() {
+  const a = prismAsset(sel.slice(6));
+  $('newv').hidden = $('chead').hidden = $('thread').hidden = $('composer').hidden = true; $('assetv').hidden = false;
+  $('assetBox').classList.remove('wide');
+  const h = !a ? '<div class="empty">This asset is not in the Prism project any more.</div>'
+    : `<h2>${esc(a.name)}</h2><div class="path">${esc((PLIB.tree || {}).project || '')} / ${esc(a.path)}</div>`
+      + (a.preview ? `<img class="hero" src="/prism/preview?p=${encodeURIComponent(a.path)}&t=${TOKEN}&v=${PLIB.rev}" data-zoom alt="">` : '')
+      + (a.description ? `<p>${esc(a.description)}</p>` : '')
+      + (a.products.length ? a.products.map(pr => productHtml(a.path, pr)).join('') : '<div class="note" style="text-align:left;padding:0">Nothing has been exported for this asset yet.</div>')
+      + `<div class="btns" style="margin-top:16px"><button class="btn pri" data-newfor="${esc(a.path)}">New object for this asset</button></div>` + unityLine();
+  if (keys.asset !== h) { $('assetBox').innerHTML = h; keys.asset = h; }
+}
+// two objects side by side (Ctrl+click two, then Compare in the selection bar)
+function modelSource(j) {
+  if (j.mode === 'files') return 'Own files';
+  if (j.provider === 'hunyuan') return 'Hunyuan' + (j.hunyuan && j.hunyuan.model ? ' ' + j.hunyuan.model : '');
+  return 'Tripo' + ((j.settings || {}).multiview ? ', four views' : '');
+}
+function prismVersion(j) {
+  const d = j.prism_defaults || {}, a = prismAsset(d.asset_path), pr = a && a.products.find(x => x.name === d.product);
+  return (pr && pr.latest) || (j.prism || {}).version || '';
+}
+function matDiffHtml(j) {
+  const rows = Object.entries(j.material || {}).filter(([k, v]) => k in MATP && !same(v, MATP[k]));
+  if (!rows.length) return '<span>Material</span><b>defaults</b>';
+  return rows.map(([k, v]) => `<span>${esc(MAT_LABELS[k] || k)}</span><b>${Array.isArray(v) ? `<i class="sw" style="background:${toHex(v)}"></i>` : (+v).toFixed(2)}</b>`).join('');
+}
+function compareCol(j) {
+  const f = j.files || {}, shot = (k, t) => f[k] ? `<figure><img src="${fileUrl(j, f[k])}" data-zoom alt=""><figcaption>${t}</figcaption></figure>` : `<figure><span class="ph"></span><figcaption>${t}: none</figcaption></figure>`;
+  return `<div class="ccol"><h3><button class="link" data-open="${j.id}">${esc(j.name)}</button></h3><div class="path">${esc(modelSource(j))} · ${esc(statusText(j))}</div>
+    <div class="gal">${shot('front', 'Front')}${shot('preview', '3/4')}</div>
+    <div class="stats">${stats(j).map(x => `<span>${x}</span>`).join('')}</div>
+    <div class="kv" style="margin-top:12px">${matDiffHtml(j)}<span>In Prism</span><b>${esc(prismVersion(j) || 'not yet')}</b></div></div>`;
+}
+function renderCompare() {
+  const js = sel.slice(4).split(',').map(id => JOBS.find(j => j.id === id));
+  $('newv').hidden = $('chead').hidden = $('thread').hidden = $('composer').hidden = true; $('assetv').hidden = false;
+  const h = js.length === 2 && js.every(Boolean) ? `<div class="cmp">${js.map(compareCol).join('')}</div>`
+    : '<div class="empty">One of these objects is no longer in the list.</div>';
+  $('assetBox').classList.add('wide');
+  if (keys.asset !== h) { $('assetBox').innerHTML = h; keys.asset = h; }
+}
+$('assetBox').addEventListener('click', e => {
+  if (e.target.closest('[data-unity]')) { askUnity(); return; }
+  const b = e.target.closest('[data-newfor]'); if (!b) return;
+  const path = b.dataset.newfor;
+  select('new'); $('fAsset').value = path; assetTouched = true;
+  if (!$('fName').value) $('fName').value = path.split('/').pop().replace(/[^A-Za-z0-9_]+/g, '_').slice(0, 60);
+  validate();
+});
+// right panel > Prism: where this object lives in Prism, its versions, and what Unity has
+function renderPrismTab(j) {
+  let h = '<div class="empty">Select an object</div>';
+  if (j) {
+    const d = j.prism_defaults || {}, a = prismAsset(d.asset_path), pr = a && a.products.find(x => x.name === d.product);
+    const hist = j.prism && j.prism.history || [], lastPub = hist.length ? hist[hist.length - 1].t : 0, drift = lastPub && (j.finished || 0) > lastPub + 3000;
+    h = `<div class="kv"><span>Project</span><b>${esc((PLIB.tree || {}).project || '—')}</b><span>Asset</span><b>${esc(d.asset_path || '')}</b><span>Product</span><b>${esc(d.product || '')}</b>
+        <span>In Prism</span><b>${pr && pr.latest ? esc(pr.latest) : 'not yet'}</b></div>`
+      + (drift ? '<div class="warnbox">This object changed after it was sent to Prism. Send it again to publish the new look.</div>' : '')
+      + (pr ? productHtml(d.asset_path, pr) : '')
+      + (a ? a.products.filter(x => x !== pr).map(x => productHtml(a.path, x)).join('') : '')
+      + `<div class="btns">${(j.files || {}).maps ? '<button class="btn pri" data-prismsend>Send to Prism</button>' : ''}${unityButton(j, pr)}</div>` + unityLine();
+  }
+  if (keys.ptab !== h) { $('prismpanel').innerHTML = h; keys.ptab = h; }
+}
+// Unity still has to import what Prism has: the server asks the open Unity editor (through Claude Code) to do it
+function unityButton(j, pr) {
+  if (!UNITY.ok || !((pr && pr.latest) || (j.prism || {}).version)) return '';
+  return j.unity_busy ? '<button class="btn" disabled>Importing into Unity…</button>' : '<button class="btn" data-unityimport>Import into Unity</button>';
+}
+$('prismpanel').addEventListener('click', async e => {
+  if (e.target.closest('[data-unity]')) { askUnity(); return; }
+  const u = e.target.closest('[data-unityimport]');
+  if (u && current()) {
+    u.disabled = true;
+    try { await api(`/api/jobs/${current().id}/unity`, {}); stick = true; refresh(); } catch (err) { alert(err.message); u.disabled = false; }
+    return;
+  }
+  if (e.target.closest('[data-prismsend]') && current()) openPrism(current());
+});
+$('newBtn').onclick = () => select('new');
+$('masterBtn').onclick = () => select('master');
+
+// ---------------- middle: the conversation of one object
+const STEPS = ['Model', 'Low + colour', 'Painter', 'Result'];
+function stepIndex(j) {
+  if (j.status === 'tripo') return 0;
+  const s = j.step || '';
+  if (/Render/.test(s)) return 3;
+  if (/Painter/.test(s)) return 2;
+  return j.status === 'pipeline' ? 1 : -1;
+}
+function stats(j) {
+  const s = (j.summary || {}).steps || {}, al = s.align || {}, pa = s.painter || {}, a = al.after || {}, out = [];
+  if (al.faces != null) out.push(`Low <b>${al.faces}</b> faces`);
+  if (al.high_tris != null) out.push(`High <b>${(al.high_tris / 1000).toFixed(0)}k</b> tri`);
+  if (a.low_to_high) out.push(`Low–high gap <b>${Math.max(a.low_to_high.p95_pct, a.high_to_low.p95_pct).toFixed(2)}%</b>`);
+  if (pa.checks_passed != null) out.push(`Painter <b>${pa.checks_passed}</b> checks passed${(pa.checks_failed || []).length ? ', ' + pa.checks_failed.length + ' failed' : ''}`);
+  if ((j.settings || {}).sizeLog2) out.push(`Texture <b>${2 ** j.settings.sizeLog2}</b>`);
+  if ((j.costs || []).length) out.push(`Paid jobs <b>${j.costs.length}</b>`);
+  return out;
+}
+// paid generator jobs: recorded by the server when each paid step is submitted (no money amounts)
+const COST_NAMES = {tripo_model: ['Tripo model', 'Tripo models'], tripo_views: ['views job', 'views jobs', 'Tripo four views'],
+                    tripo_texture: ['Tripo texture', 'Tripo textures'], hunyuan_model: ['Hunyuan model', 'Hunyuan models']};
+const costName = (k, n) => (COST_NAMES[k] || [k, k])[n === 1 ? 0 : 1];
+function renderSpend(month) {
+  const h = Object.keys(COST_NAMES).filter(k => month[k]).map(k => `${month[k]} ${costName(k, month[k])}`).join(' · ');
+  if (keys.spend !== h) { $('spend').textContent = h ? 'This month: ' + h : ''; $('spend').hidden = !h; keys.spend = h; }
+}
+function costsHtml(j) {
+  const c = j.costs || [];
+  if (!c.length) return '';
+  const when = t => new Date(t).toLocaleString('en-GB', {day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'});
+  return `<div class="paid"><h4>Paid jobs</h4>${c.map(x => `<div class="prow"><span>${esc(when(x.t))}</span><span>${esc((COST_NAMES[x.kind] || [])[2] || costName(x.kind, 1))}</span><span class="m">run ${esc(x.attempt)}</span></div>`).join('')}</div>`;
+}
+// The latest result is one quiet row with a thumbnail; the pictures themselves live in the right panel.
+function resultCard(j, m) {
+  const f = j.files || {}, src = f.preview || f.front;
+  return `<button class="res" data-act="gallery">${src ? `<img src="${fileUrl(j, src)}" alt="">` : ''}
+    <span><b>${esc(m.text.replace(/\.$/, ''))}</b><small>${ago(m.finished || j.finished)}</small></span></button>`;
+}
+function prismCard(m) {
+  const r = m.prism || {};
+  return `<div class="note">Sent to Prism: <b>${esc(r.project)}</b> · ${esc(r.asset_path)} · ${esc(r.product)} <b>${esc(r.version)}</b></div>`;
+}
+// tool calls of a turn, as Claude Code lists them
+const toolName = n => n.startsWith('mcp__') ? n.split('__').slice(1).join(' · ') : n;
+const toolLine = x => `<div class="tl"><b>${esc(toolName(x.name || ''))}</b> ${esc(x.detail || '')}</div>`;
+function toolsHtml(tools) {
+  if (!tools || !tools.length) return '';
+  return `<details class="tools"><summary>${tools.length} tool${tools.length === 1 ? '' : 's'} used ▸</summary>${tools.map(toolLine).join('')}</details>`;
+}
+function traceHtml(trace, thinking) {
+  if (!thinking) return '';
+  return `<div class="trace">${(trace || []).slice(-5).map(toolLine).join('')}</div><div class="typing">Claude ${esc(thinking)}…</div>`;
+}
+// "Materyal değişiyor: oxide_amount=0.65, oxide_color=[...]" -> Turkish labels and a colour swatch
+function prettyNote(text) {
+  return md(text).replace(/(\w+)=(\[[\d.,\s]+\]|[\d.]+|true)/g, (all, k, v) => {
+    const label = MAT_LABELS[k]; if (!label) return k === 'reset' ? 'defaults' : all;
+    if (v[0] === '[') { try { return `${label} <i class="sw" style="background:${toHex(JSON.parse(v))}"></i>`; } catch (e) { return label; } }
+    return `${label} ${(+v).toFixed(2)}`;
+  });
+}
+function intro(j) {
+  const f = j.files || {}, s = j.settings || {};
+  const what = j.mode === 'files' ? 'Start with my own models' : 'Make a prop from this image';
+  return `<div class="m user">${f.input ? `<img class="concept" src="${fileUrl(j, f.input)}" data-zoom alt="">` : ''}
+    <div class="bub">${what}: <b>${esc(j.name)}</b>${s.faceLimit ? ` · ${s.faceLimit} faces ·${2 ** (s.sizeLog2 || 10)} px` : ''}</div></div>`;
+}
+function renderMsgs(j) {
+  const chat = j.chat || [];
+  const results = chat.filter(m => m.role === 'result');
+  const lastRes = results[results.length - 1];
+  const out = [intro(j)];
+  // jobs from before the chat-centred UI have no result message: show their result right after the start
+  if (!results.length && j.files && (j.files.preview || j.files.maps)) out.push(resultCard(j, {text: 'Ready.', finished: j.finished}));
+  for (const m of chat) {
+    if (m.role === 'user') out.push(`<div class="m user">${m.via === 'master' ? '<span class="who">From the main chat</span>' : ''}<div class="bub">${esc(m.text)}</div></div>`);
+    else if (m.role === 'assistant') out.push(`<div class="m assistant"><span class="who">Claude</span>${toolsHtml(m.tools)}<div class="bub">${md(m.text)}</div></div>`);
+    else if (m.role === 'note') {
+      // notes that only repeat what a later row says add nothing
+      if (/^(Materyal güncellendi|Yeniden çalıştırma bitti|Tripo işi ve devamı bitti|Material updated|Re-run finished|Tripo job and the rest finished|New model finished)/.test(m.text)) continue;
+      if (/^(Prism'e gönderiliyor|Onaylandı, Prism|Sending to Prism|Approved, Prism)/.test(m.text) && chat.slice(chat.indexOf(m) + 1).some(x => x.role === 'prism')) continue;
+      out.push(`<div class="note">${prettyNote(m.text)}</div>`);
+    }
+    else if (m.role === 'result') { if (m === lastRes) out.push(resultCard(j, m)); }   // older results add nothing
+    else if (m.role === 'prism') out.push(prismCard(m));
+    else if (m.role === 'confirm') {
+      const a = m.action || {}, p = a.params || {}, isPrism = a.type === 'publish_prism';
+      const det = isPrism ? [(p.project || '').split(/[\\/]/).slice(-3, -2)[0], p.asset_path, p.product].filter(Boolean).map(esc).join(' · ')
+                          : [p.texture_prompt ? '“' + esc(p.texture_prompt) + '”' : '', p.texture_quality === 'detailed' ? '4K texture' : '',
+                             p.highFaces ? (p.highFaces / 1000) + 'k faces' : ''].filter(Boolean).join(' · ');
+      if (m.state !== 'pending') {     // answered: one line is enough
+        out.push(`<div class="note">${m.state === 'approved' ? 'Approved' : 'Cancelled'}: ${esc(m.text)}</div>`);
+        continue;
+      }
+      out.push(`<div class="card confirm"><div class="h">${isPrism ? 'Send to Prism?' : 'Spends ' + (j.provider === 'hunyuan' ? 'Hunyuan' : 'Tripo') + ' credits'}</div><div>${esc(m.text)}</div>${det ? `<div class="det">${det}</div>` : ''}
+        <div class="btns"><button class="btn pri" data-confirm="${m.id}" data-accept="1" data-kind="${isPrism ? 'prism' : 'paid'}">Approve</button><button class="btn" data-confirm="${m.id}">Cancel</button></div></div>`);
+    }
+  }
+  return out.join('');
+}
+function renderTail(j) {
+  const out = [];
+  if (running(j) && /^Prism/.test(j.step || '')) {
+    out.push(`<div class="card prog"><div class="h">Sending to Prism</div><div class="bar"><span class="now"></span></div><div class="step">${esc(j.step)}</div></div>`);
+  } else if (running(j) || j.status === 'queued') {
+    const idx = stepIndex(j), first = j.mode === 'files' ? 1 : 0;
+    const bars = STEPS.map((n, i) => `<span class="${i < first || i < idx ? 'done' : i === idx ? 'now' : ''}"></span>`).join('');
+    out.push(`<div class="card prog"><div class="h">${j.status === 'queued' ? 'Queued' : 'Running'}</div><div class="bar">${bars}</div>
+      <div class="lbl">${STEPS.map(n => `<span>${n}</span>`).join('')}</div><div class="step">${esc(j.step || '')}</div>
+      <div class="btns"><button class="btn" data-act="cancel">Cancel</button></div></div>`);
+  } else if (j.status === 'failed') {
+    out.push(`<div class="card fail"><div class="h">A step failed</div><div class="msgtxt">${esc(j.error || '')}</div>
+      <div class="btns"><button class="btn pri" data-act="resume">Continue where it stopped</button></div></div>`);
+  } else if (j.status === 'canceled') {
+    out.push(`<div class="note">Cancelled. <button class="link" data-act="resume">Continue where it stopped</button></div>`);
+  }
+  out.push(traceHtml(j.chat_trace, j.chat_thinking));
+  return out.join('');
+}
+function renderHead(j) {
+  const f = j.files || {}, canRerun = !running(j) && j.status !== 'queued';
+  // only what applies right now: no greyed-out rows
+  const items = ['<button data-act="open">Open folder</button>'];
+  if (canRerun && (Object.keys(j.tripo || {}).length || j.hunyuan || j.mode === 'files')) items.push('<button data-act="rerun">Run again without credits</button>');
+  if (j.status === 'failed' || j.status === 'canceled') items.push('<button data-act="resume">Continue where it stopped</button>');
+  if (running(j) || j.status === 'queued') items.push('<button data-act="cancel">Cancel</button>');
+  if (!running(j)) items.push('<button class="danger" data-act="delete">Remove from list</button>');
+  return `${f.input ? `<img src="${fileUrl(j, f.input)}" alt="">` : ''}
+    <div><div class="n">${esc(j.name)}</div><div class="s">${esc(statusText(j))}</div></div>
+    <span class="sp"></span>
+    ${f.glb ? '<button class="hbtn only-narrow" data-act="view3d">3D</button>' : ''}
+    ${canRerun && f.maps ? '<button class="hbtn" data-act="prismform">Send to Prism</button>' : ''}
+    <div class="menu" id="menu"><button class="hbtn" data-act="menu" title="More">⋯</button><div class="pop">${items.join('')}</div></div>`;
+}
+function suggestions(j) {
+  if ((j.chat || []).some(m => m.role === 'user')) return [];
+  if (j.status !== 'done') return [];
+  return ['How does it look? Anything missing?', 'Reduce the oxide a little', 'Make the metal shinier', 'Fewer polygons: 3000 faces'];
+}
+// ---------------- master chat: sees every object; the object chats answer as its agents
+function renderMaster() {
+  $('newv').hidden = true; $('chead').hidden = $('thread').hidden = $('composer').hidden = false;
+  const chat = MASTER.chat || [];
+  const hk = `<span class="ph mst" style="width:38px;height:38px;border-radius:8px">M</span>
+    <div><div class="n">All objects</div><div class="s">${JOBS.length} object${JOBS.length === 1 ? '' : 's'}${MASTER.thinking ? ' · Claude ' + esc(MASTER.thinking) + '…' : ''}</div></div>
+    <span class="sp"></span>${chat.length ? '<button class="hbtn" data-act="masterclear">Clear</button>' : ''}`;
+  if (keys.head !== hk) { $('chead').innerHTML = hk; keys.head = hk; }
+  const mk = 'master|' + chat.length + '|' + chat.map(m => (m.state || '') + (m.text || '').length).join(',');
+  if (keys.msgs !== mk) {
+    $('msgs').innerHTML = chat.map(m => {
+      if (m.role === 'user') return `<div class="m user"><div class="bub">${esc(m.text)}</div></div>`;
+      if (m.role === 'assistant') return `<div class="m assistant"><span class="who">Claude</span>${toolsHtml(m.tools)}<div class="bub">${md(m.text)}</div></div>`;
+      if (m.role === 'agent') {
+        const j = JOBS.find(x => x.id === m.job), f = (j && j.files) || {};
+        const tail = m.state === 'working' ? '<span class="typing">replying…</span>'
+          : `<div class="ans">${md(m.text)}</div>${m.needs_confirm ? `<div class="btns"><button class="btn pri" data-open="${m.job}">Waiting for approval: open the object</button></div>` : ''}`;
+        return `<div class="agent"><div class="ah">${j && f.input ? `<img src="${fileUrl(j, f.input)}" alt="">` : ''}<b>${esc(m.name)}</b><span class="sp" style="flex:1"></span><button class="link" data-open="${m.job}">Open</button></div>
+          <div class="ask">${esc(m.asked)}</div>${tail}</div>`;
+      }
+      return `<div class="note">${md(m.text)}</div>`;
+    }).join('') || '<div class="empty">Ask about all objects, or give all of them a task at once.</div>';
+    keys.msgs = mk;
+  }
+  const tk = traceHtml(MASTER.trace, MASTER.thinking);
+  if (keys.tail !== tk) { $('tail').innerHTML = tk; keys.tail = tk; }
+  const sg = chat.length || !JOBS.length ? '' : ['Compare the objects: which one is better?', 'Reduce the oxide a little on all of them', 'Which objects have not gone to Prism?']
+    .map(s => `<button type="button" data-sug="${esc(s)}">${esc(s)}</button>`).join('');
+  if (keys.sugs !== sg) { $('sugs').innerHTML = sg; keys.sugs = sg; }
+  composerState(MASTER, MASTER.busy);
+  if (stick) $('thread').scrollTop = $('thread').scrollHeight;
+}
+function renderChat() {
+  $('assetv').hidden = true;
+  if (sel && sel.startsWith('asset:')) return renderAsset();
+  if (sel && sel.startsWith('cmp:')) return renderCompare();
+  if (sel === 'master') return renderMaster();
+  const j = current(), isNew = sel === 'new' || !j;
+  $('newv').hidden = !isNew; $('chead').hidden = $('thread').hidden = $('composer').hidden = isNew;
+  // only once the state has arrived: the library can render first, and an empty JOBS then is not "no objects"
+  if (isNew) { if (sel !== 'new' && !JOBS.length && loaded) sel = 'new'; return; }
+  const th = $('thread');
+  const hk = renderHead(j);
+  if (keys.head !== hk) { $('chead').innerHTML = hk; keys.head = hk; }
+  const chat = j.chat || [];
+  const mk = j.id + '|' + chat.length + '|' + chat.map(m => m.state || '').join('') + '|' + j.finished + '|' + j.status + '|' + Math.floor(Date.now() / 60000);
+  if (keys.msgs !== mk) { $('msgs').innerHTML = renderMsgs(j); keys.msgs = mk; }
+  const tk = renderTail(j);
+  if (keys.tail !== tk) { $('tail').innerHTML = tk; keys.tail = tk; }
+  const sg = suggestions(j).map(s => `<button type="button" data-sug="${esc(s)}">${esc(s)}</button>`).join('');
+  if (keys.sugs !== sg) { $('sugs').innerHTML = sg; keys.sugs = sg; }
+  composerState(j, j.chat_busy);
+  if (stick) th.scrollTop = th.scrollHeight;
+}
+$('thread').addEventListener('scroll', () => { const t = $('thread'); stick = t.scrollTop + t.clientHeight >= t.scrollHeight - 30; });
+$('thread').addEventListener('load', () => { if (stick) $('thread').scrollTop = $('thread').scrollHeight; }, true);
+
+// ---------------- Claude Code controls under the message box: model, effort, plan mode, stop, slash commands
+let CLAUDE = {slash_commands: [], models: ['sonnet', 'opus', 'haiku', 'fable'], efforts: ['low', 'medium', 'high', 'xhigh', 'max']};
+const APP_CMDS = [['clear', 'Clear the chat; Claude starts fresh'], ['model', 'Change the model'], ['effort', 'Change the thinking effort'],
+                  ['plan', 'Turn plan mode on/off'], ['usage', 'Usage of this chat'], ['compact', 'Summarise the conversation to free space'],
+                  ['context', 'Show context usage'], ['help', 'Commands']];
+const holder = () => sel === 'master' ? MASTER : current();
+const chatUrl = what => sel === 'master' ? `/api/master/${what}` : `/api/jobs/${sel}/${what}`;
+let busyNow = false;
+function composerState(h, busy) {
+  busyNow = !!busy;
+  const s = $('send');
+  s.textContent = busy ? '■' : '↑'; s.title = busy ? 'Stop' : 'Send (Enter)'; s.classList.toggle('stop', !!busy); s.disabled = false;
+  $('ta').placeholder = busy ? 'Claude is replying…' : 'Write a message · / for commands';
+  const mk = CLAUDE.models.join() + CLAUDE.efforts.join();
+  if (keys.copts !== mk) {
+    $('cModel').innerHTML = CLAUDE.models.map(m => `<option value="${m}">${m[0].toUpperCase() + m.slice(1)}</option>`).join('');
+    $('cEffort').innerHTML = '<option value="">Effort: auto</option>' + CLAUDE.efforts.map(e => `<option value="${e}">Effort: ${e}</option>`).join('');
+    keys.copts = mk;
+  }
+  const model = h.chat_model || 'sonnet';
+  if (![...$('cModel').options].some(o => o.value === model)) $('cModel').add(new Option(model, model));
+  if (document.activeElement !== $('cModel')) $('cModel').value = model;
+  if (document.activeElement !== $('cEffort')) $('cEffort').value = h.chat_effort || '';
+  $('cPlan').classList.toggle('on', h.chat_mode === 'plan');
+}
+async function chatSet(body) { try { await api(chatUrl('chatset'), body); refresh(); } catch (err) { alert(err.message); } }
+$('cModel').onchange = () => chatSet({model: $('cModel').value});
+$('cEffort').onchange = () => chatSet({effort: $('cEffort').value});
+$('cPlan').onclick = () => chatSet({mode: $('cPlan').classList.contains('on') ? '' : 'plan'});
+
+let slashIdx = 0;
+function slashItems() {
+  const v = $('ta').value;
+  if (!/^\/[\w:-]*$/.test(v)) return [];
+  const q = v.slice(1).toLowerCase(), seen = new Set(), out = [];
+  for (const [c, d] of APP_CMDS) { seen.add(c); if (c.startsWith(q)) out.push([c, d]); }
+  for (const c of CLAUDE.slash_commands || []) if (!seen.has(c) && c.toLowerCase().includes(q)) { seen.add(c); out.push([c, '']); }
+  return out.slice(0, 40);
+}
+function renderSlash() {
+  const items = slashItems(), box = $('slash');
+  box.hidden = !items.length;
+  if (!items.length) return;
+  slashIdx = Math.min(slashIdx, items.length - 1);
+  box.innerHTML = items.map(([c, d], i) => `<button type="button" class="${i === slashIdx ? 'on' : ''}" data-cmd="${esc(c)}"><b>/${esc(c)}</b><span>${esc(d)}</span></button>`).join('');
+  const on = box.querySelector('.on'); if (on) on.scrollIntoView({block: 'nearest'});
+}
+function pickSlash(c) { $('ta').value = '/' + c + ' '; $('slash').hidden = true; autosize(); $('ta').focus(); }
+$('slash').addEventListener('mousedown', e => { const b = e.target.closest('[data-cmd]'); if (b) { e.preventDefault(); pickSlash(b.dataset.cmd); } });
+$('ta').addEventListener('input', () => { slashIdx = 0; renderSlash(); });
+$('ta').addEventListener('blur', () => setTimeout(() => { $('slash').hidden = true; }, 150));
+$('ta').addEventListener('keydown', e => {
+  if ($('slash').hidden) return;
+  const items = slashItems(); if (!items.length) return;
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); slashIdx = (slashIdx + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length; renderSlash(); }
+  else if (e.key === 'Tab' || (e.key === 'Enter' && $('ta').value.slice(1) !== items[slashIdx][0])) { e.preventDefault(); e.stopImmediatePropagation(); pickSlash(items[slashIdx][0]); }
+  else if (e.key === 'Escape') { e.stopPropagation(); $('slash').hidden = true; }
+});
+
+function autosize() { const t = $('ta'); t.style.height = 'auto'; t.style.height = Math.min(t.scrollHeight, 180) + 'px'; }
+$('ta').addEventListener('input', autosize);
+$('ta').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('form').requestSubmit(); } });
+$('form').addEventListener('submit', async e => {
+  e.preventDefault();
+  $('slash').hidden = true;
+  if (busyNow) { try { await api(chatUrl('chatstop'), {}); } catch (err) { alert(err.message); } return; }
+  if (sel === 'master') {
+    const text = $('ta').value.trim(); if (!text) return;
+    $('send').disabled = true;
+    try { await api('/api/master/chat', {text}); $('ta').value = ''; drafts.master = ''; autosize(); stick = true; refresh(); }
+    catch (err) { alert(err.message); $('send').disabled = false; }
+    return;
+  }
+  const j = current(), text = $('ta').value.trim();
+  if (!j || !text) return;
+  $('send').disabled = true;
+  try { await api(`/api/jobs/${j.id}/chat`, {text}); $('ta').value = ''; drafts[j.id] = ''; autosize(); stick = true; refresh(); }
+  catch (err) { alert(err.message); $('send').disabled = false; }
+});
+$('sugs').addEventListener('click', e => { const b = e.target.closest('[data-sug]'); if (b) { $('ta').value = b.dataset.sug; autosize(); $('form').requestSubmit(); } });
+
+// buttons anywhere in the conversation / header
+document.querySelector('.chat').addEventListener('click', async e => {
+  const z = e.target.closest('[data-zoom]');
+  if (z) { $('lbImg').src = z.src; $('lb').classList.add('on'); return; }
+  const o = e.target.closest('[data-open]'); if (o) { select(o.dataset.open); return; }
+  if (e.target.closest('[data-act="masterclear"]')) { if (confirm('Clear the main chat? The object chats stay.')) { try { await api('/api/master/clear', {}); keys = {}; refresh(); } catch (err) { alert(err.message); } } return; }
+  const j = current(); if (!j) return;
+  const c = e.target.closest('button[data-confirm]');
+  if (c) {
+    const accept = !!c.dataset.accept;
+    if (accept && c.dataset.kind !== 'prism' && !confirm('This job spends ' + (j.provider === 'hunyuan' ? 'Hunyuan' : 'Tripo') + ' credits. Approve?')) return;
+    c.disabled = true;
+    try { await api(`/api/jobs/${j.id}/confirm`, {msg_id: c.dataset.confirm, accept}); stick = true; refresh(); }
+    catch (err) { alert(err.message); c.disabled = false; }
+    return;
+  }
+  const b = e.target.closest('button[data-act]'); if (!b || b.disabled) return;
+  const act = b.dataset.act;
+  if (act === 'menu') { $('menu').classList.toggle('on'); return; }
+  $('menu') && $('menu').classList.remove('on');
+  if (act === 'gallery') { showTab('img'); $('view').classList.add('open'); return; }
+  if (act === 'prismform') { openPrism(j); return; }
+  if (act === 'prismclose') { $('prismBox').innerHTML = ''; return; }
+  if (act === 'prismsend') { sendPrism(j, b); return; }
+  if (act === 'prismreload') { loadPrismProjects(true); return; }
+  if (act === 'view3d') { showTab('3d'); $('view').classList.add('open'); $('vFull').textContent = 'Close (Esc)'; window.dispatchEvent(new Event('resize')); return; }
+  if (act === 'cancel' && !confirm('Cancel the job? Tripo tasks that already started may keep running on Tripo.')) return;
+  if (act === 'resume' && !confirm('Continue the job where it stopped? Finished Tripo tasks are not charged again; unfinished ones may start again.')) return;
+  if (act === 'delete' && !confirm(`Remove "${j.name}" from the list? Its files stay in its folder.`)) return;
+  b.disabled = true;
+  try { await api(`/api/jobs/${j.id}/${act}`, {}); if (act === 'delete') select(null); stick = true; refresh(); }
+  catch (err) { alert(err.message); b.disabled = false; }
+});
+// ---------------- Prism Pipeline: publish the finished prop as a product version
+async function loadPrismProjects(force) {
+  const sel = $('pProject'); if (!sel) return;
+  sel.innerHTML = '<option>Reading Prism projects…</option>'; sel.disabled = true;
+  try {
+    const d = await api('/api/prism-projects', {force: !!force});
+    const j = current(), want = (j && j.prism_defaults && j.prism_defaults.project) || d.selected;
+    if (!d.available) { sel.innerHTML = '<option value="">Prism not found</option>'; return; }
+    sel.innerHTML = d.projects.map(p => `<option value="${esc(p.config)}" ${p.config === want ? 'selected' : ''} ${p.reachable ? '' : 'disabled'}>${esc(p.name)}${p.reachable ? '' : ' (drive not connected)'}${p.config === d.current ? ' · open in Prism' : ''}</option>`).join('')
+      || '<option value="">No projects in Prism</option>';
+    sel.disabled = false;
+  } catch (e) { sel.innerHTML = `<option value="">${esc(e.message)}</option>`; }
+}
+function openPrism(j) {
+  const d = j.prism_defaults || {}, last = j.prism;
+  $('prismBox').innerHTML = `<div class="card"><div class="h">Send to Prism</div>
+    <div class="stats" style="margin:0 0 4px">Writes a new product version to the team's Prism project: a Unity FBX with the textures embedded + the Unity maps. Unity imports it with its Prism tools.</div>
+    <label class="f">Prism project<span style="display:flex;gap:6px"><select id="pProject" style="flex:1"></select><button class="btn" type="button" data-act="prismreload" title="Reload">↻</button></span></label>
+    <div class="row3" style="grid-template-columns:1fr 1fr">
+      <label class="f">Asset path<input id="pAsset" value="${esc(d.asset_path)}" autocomplete="off"></label>
+      <label class="f">Product<input id="pProduct" value="${esc(d.product)}" autocomplete="off"></label>
+    </div>
+    <label class="f">Version note<input id="pComment" placeholder="e.g. first version, less oxide" autocomplete="off"></label>
+    <label class="f" style="flex-direction:row;align-items:center;gap:8px;color:var(--ink);font-size:13.5px"><input type="checkbox" id="pLods" style="width:auto" ${localStorage.getItem('mp.lods') === '1' ? 'checked' : ''}> LODs and collider (LOD0–2 + convex collision mesh)</label>
+    ${last ? `<div class="stats">Last publish: <b>${esc(last.project_name)}</b> · ${esc(last.asset_path)} · ${esc(last.product)} <b>${esc(last.version)}</b></div>` : ''}
+    <div class="btns"><button class="btn pri" data-act="prismsend">Send</button><button class="btn" data-act="prismclose">Cancel</button></div>
+    <p class="err" id="pErr" style="text-align:left"></p></div>`;
+  loadPrismProjects(false);
+  stick = true; setTimeout(() => { $('thread').scrollTop = $('thread').scrollHeight; $('pComment').focus(); }, 30);
+}
+async function sendPrism(j, b) {
+  const body = {project: $('pProject').value, asset_path: $('pAsset').value.trim(), product: $('pProduct').value.trim(), comment: $('pComment').value.trim(), lods: $('pLods').checked};
+  localStorage.setItem('mp.lods', body.lods ? '1' : '0');
+  if (!body.project) { $('pErr').textContent = 'Select a Prism project.'; return; }
+  b.disabled = true; $('pErr').textContent = '';
+  try { await api(`/api/jobs/${j.id}/prism`, body); $('prismBox').innerHTML = ''; stick = true; refresh(); }
+  catch (e) { $('pErr').textContent = e.message; b.disabled = false; }
+}
+document.addEventListener('click', e => { if (!e.target.closest('#menu') && $('menu')) $('menu').classList.remove('on'); });
+$('lb').onclick = () => $('lb').classList.remove('on');
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Escape') return;
+  $('lb').classList.remove('on'); $('view').classList.remove('open', 'full'); $('vFull').textContent = 'Enlarge';
+  window.dispatchEvent(new Event('resize'));
+});
+
+// ---------------- new object
+let mode = 'tripo', image = null, hfId = null;
+function setMode(m) {
+  mode = m;
+  $('paneTripo').hidden = m !== 'tripo'; $('paneFiles').hidden = m !== 'files';
+  $('modeLink').textContent = m === 'tripo' ? 'Start with my own model files (no Tripo)' : 'Start from a concept image (Tripo)';
+  $('provRow').hidden = m !== 'tripo' || !HUNYUAN;
+  const hy = HUNYUAN && $('fProv').value === 'hunyuan';
+  $('mvRow').hidden = m !== 'tripo' || hy; const mv = !$('mvRow').hidden && $('fMv').checked;
+  const many = m === 'tripo' && batch.length > 1;
+  $('nameRow').hidden = many; $('assetLbl').textContent = many ? 'Prism folder' : 'Prism asset'; $('batch').hidden = !many;
+  $('start').textContent = many ? `Add ${batch.length} to the queue` : 'Start';
+  $('costNote').textContent = many ? 'Nothing is spent yet: each object asks for your approval before it starts.' : m !== 'tripo' ? 'Spends no credits.' : hy ? `Spends Hunyuan credits (one paid job, model ${HUNYUAN_MODEL}).` : mv ? 'Spends Tripo credits (two paid jobs: four views, then the model).' : 'Spends Tripo credits (one paid job).';
+  if (m === 'files') document.querySelector('details.set').open = true;
+  validate();
+}
+let HUNYUAN = false, HUNYUAN_MODEL = '';
+$('fProv').value = localStorage.getItem('mp.prov') || 'tripo';
+$('fMv').onchange = () => setMode(mode);
+$('fProv').onchange = () => { localStorage.setItem('mp.prov', $('fProv').value); setMode(mode); };
+$('modeLink').onclick = () => setMode(mode === 'tripo' ? 'files' : 'tripo');
+function validate() {
+  if (mode === 'tripo' && batch.length > 1) { $('start').disabled = false; return; }
+  const nameOk = /^[A-Za-z0-9_]{1,60}$/.test($('fName').value.trim());
+  $('start').disabled = !(nameOk && (mode === 'tripo' ? !!image : !!$('fHighFile').value.trim()));
+}
+['fName', 'fHighFile', 'fLowFile'].forEach(id => $(id).addEventListener('input', validate));
+let assetTouched = false;
+$('fAsset').addEventListener('input', () => { assetTouched = !!$('fAsset').value.trim(); });
+$('fName').addEventListener('input', () => { if (!assetTouched) $('fAsset').value = $('fName').value.trim() ? 'Props/' + $('fName').value.trim() : ''; });
+// several images at once: one object per image, each held until its own approval (see new_job 'hold')
+let batch = [];
+const cleanName = s => s.replace(/\.[^.]+$/, '').replace(/[^A-Za-z0-9_]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 56) || 'object';
+function renderBatch() {
+  $('batch').innerHTML = batch.map((b, i) => `<span><img src="${b.image}" alt=""><i>${esc(b.name)}</i><button data-rm="${i}" title="Remove">×</button></span>`).join('');
+}
+function takeFiles(list, folder) {
+  const files = [...(list || [])].filter(f => /^image\/(png|jpeg|webp)$/.test(f.type) && f.size <= 20 * 1024 * 1024).slice(0, 20);
+  if (files.length < 2) { batch = []; setMode(mode); return takeFile(files[0] || (list || [])[0]); }
+  const used = new Set(); batch = [];
+  Promise.all(files.map(f => new Promise(res => { const rd = new FileReader(); rd.onload = () => res(rd.result); rd.readAsDataURL(f); }))).then(urls => {
+    files.forEach((f, i) => { let n = cleanName(f.name), k = 2; while (used.has(n.toLowerCase())) n = cleanName(f.name) + '_' + k++; used.add(n.toLowerCase()); batch.push({name: n, image: urls[i]}); });
+    image = null; hfId = null; $('err').textContent = ''; $('drop').querySelectorAll('img').forEach(x => x.remove());
+    $('dropBig').textContent = batch.length + ' images'; $('dropHint').textContent = 'Names come from the file names';
+    $('fAsset').value = folder || 'Props'; assetTouched = true; renderBatch(); setMode('tripo');
+  });
+}
+$('batch').addEventListener('click', e => {
+  const b = e.target.closest('[data-rm]'); if (!b) return;
+  batch.splice(+b.dataset.rm, 1);
+  if (batch.length < 2) { batch = []; resetNew(); } else { $('dropBig').textContent = batch.length + ' images'; renderBatch(); }
+  setMode(mode);
+});
+function resetNew() {
+  image = null; hfId = null; batch = []; assetTouched = false; $('fAsset').value = ''; $('fName').value = ''; $('fHighFile').value = ''; $('fLowFile').value = '';
+  $('drop').querySelectorAll('img').forEach(x => x.remove()); $('file').value = '';
+  $('dropBig').textContent = 'Drop the concept image or click'; $('dropHint').textContent = 'Show the whole object · PNG / JPG / WebP · up to 20 MB';
+}
+function takeFile(f) {
+  if (!f) return;
+  if (!/^image\/(png|jpeg|webp)$/.test(f.type)) { $('err').textContent = 'Must be PNG, JPG or WebP.'; return; }
+  if (f.size > 20 * 1024 * 1024) { $('err').textContent = 'The image is over the 20 MB limit.'; return; }
+  const rd = new FileReader();
+  rd.onload = () => {
+    image = rd.result; hfId = null; $('err').textContent = '';
+    const d = $('drop'); d.querySelectorAll('img').forEach(x => x.remove());
+    const im = new Image(); im.src = image; im.alt = ''; d.prepend(im);
+    $('dropBig').textContent = f.name; $('dropHint').textContent = 'Click or drop a new image to change it';
+    if (!$('fName').value) $('fName').value = f.name.replace(/\.[^.]+$/, '').replace(/[^A-Za-z0-9_]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 60);
+    validate();
+  };
+  rd.readAsDataURL(f);
+}
+$('file').onchange = e => takeFiles(e.target.files);
+const drop = $('drop');
+['dragenter', 'dragover'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add('over'); }));
+['dragleave', 'drop'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove('over'); }));
+drop.addEventListener('drop', e => takeFiles(e.dataTransfer.files, batch.length > 1 ? $('fAsset').value.trim() : null));
+$('start').onclick = async () => {
+  $('start').disabled = true; $('err').textContent = '';
+  const body = {mode, prism_asset: $('fAsset').value.trim() || null, name: $('fName').value.trim(), faceLimit: +$('fFaces').value, highFaces: +$('fHigh').value, sizeLog2: +$('fSize').value};
+  if (mode === 'tripo') { body.multiview = !$('mvRow').hidden && $('fMv').checked; if (hfId) body.higgsfield_id = hfId; else body.image = image; body.provider = HUNYUAN ? $('fProv').value : 'tripo'; } else { body.highFile = $('fHighFile').value.trim(); body.lowFile = $('fLowFile').value.trim(); }
+  try {
+    let j = null;
+    if (mode === 'tripo' && batch.length > 1) {          // held objects: nothing starts before each approval
+      const folder = ($('fAsset').value.trim() || 'Props').replace(/^\/+|\/+$/g, '');
+      while (batch.length) {
+        const b = batch[0], made = await api('/api/jobs', Object.assign({}, body, {name: b.name, prism_asset: folder + '/' + b.name, image: b.image, hold: true}));
+        j = j || made; batch.shift(); renderBatch();
+      }
+      lFilter = 'approval'; keys.filt = null;
+    } else j = await api('/api/jobs', body);
+    resetNew(); setMode(mode);
+    await refresh(); select(j.id);
+  } catch (e) { $('err').textContent = e.message; if (batch.length > 1) { $('dropBig').textContent = batch.length + ' images'; setMode(mode); } }
+  validate();
+};
+setMode('tripo');
+
+// ---------------- Higgsfield: pick a generated image as the concept (read-only; listing goes through Claude, so it is slow)
+const HFP = {projects: null, project: null, path: [], folders: [], images: [], cursor: null, loading: false};
+const hfFolder = () => HFP.path.length ? HFP.path[HFP.path.length - 1].id : null;
+function hfRenderProjects() {
+  const q = $('hfSearch').value.trim().toLowerCase();
+  $('hfProjects').innerHTML = HFP.projects === null ? '<div class="msg">Reading projects…</div>'
+    : HFP.projects.filter(p => p.name.toLowerCase().includes(q)).map(p => `<button data-p="${esc(p.id)}" class="${HFP.project && HFP.project.id === p.id ? 'on' : ''}" title="${esc(p.name)}">${esc(p.name)}</button>`).join('')
+      || '<div class="msg">No project</div>';
+}
+function hfRenderGrid(err) {
+  const cells = HFP.images.map(i => `<button data-img="${esc(i.id)}"><img loading="lazy" src="/hf/${encodeURIComponent(i.id)}?t=${TOKEN}" alt="">${i.liked ? '<span class="lk">♥</span>' : ''}</button>`).join('');
+  const crumbs = !HFP.project ? '' : `<div class="crumbs">` + (HFP.path.length ? `<button data-up="0">${esc(HFP.project.name)}</button>` : `<b>${esc(HFP.project.name)}</b>`)
+    + HFP.path.map((f, i) => ' / ' + (i < HFP.path.length - 1 ? `<button data-up="${i + 1}">${esc(f.name)}</button>` : `<b>${esc(f.name)}</b>`)).join('')
+    + (HFP.path.length ? '' : ' <span>· all folders</span>') + '</div>';
+  const folds = HFP.folders.length ? `<div class="fold">${HFP.folders.map(f => `<button data-folder="${esc(f.id)}" data-fname="${esc(f.name)}">${esc(f.name)}</button>`).join('')}</div>` : '';
+  $('hfGrid').innerHTML = err ? crumbs + `<div class="msg">${esc(err)}</div>`
+    : !HFP.project ? '<div class="msg">Pick a project</div>'
+    : crumbs + folds + (cells ? `<div class="cells">${cells}</div>` : '')
+      + (HFP.loading ? `<div class="msg">Reading images…</div>`
+         : HFP.cursor ? '<div class="btns" style="justify-content:center"><button class="btn" id="hfMore">Load more</button></div>'
+         : cells ? '' : '<div class="msg">No generated images here</div>');
+  $('hfInfo').textContent = HFP.project ? `${HFP.images.length} images` : '';
+}
+async function hfLoadProjects(force) {
+  HFP.projects = null; hfRenderProjects();
+  try { HFP.projects = (await api('/api/higgsfield/projects', {force: !!force})).projects; hfRenderProjects(); }
+  catch (e) { HFP.projects = []; $('hfProjects').innerHTML = `<div class="msg">${esc(e.message)}</div>`; }
+}
+async function hfLoadImages(more, force) {
+  if (HFP.loading || !HFP.project) return;
+  const pid = HFP.project.id, fid = hfFolder();
+  HFP.loading = true; if (!more) { HFP.images = []; HFP.cursor = null; HFP.folders = []; } hfRenderGrid();
+  try {
+    const r = await api('/api/higgsfield/images', {project_id: pid, folder_id: fid, cursor: more ? HFP.cursor : null, force: !!force});
+    if (!HFP.project || HFP.project.id !== pid || hfFolder() !== fid) return;
+    if (!more) HFP.folders = r.folders || [];
+    HFP.images = HFP.images.concat(r.images); HFP.cursor = r.cursor; HFP.loading = false; hfRenderGrid();
+  } catch (e) { HFP.loading = false; hfRenderGrid(e.message); }
+  finally { if (HFP.project && HFP.project.id === pid && hfFolder() === fid) HFP.loading = false; }
+}
+$('hfBtn').onclick = () => { $('hfp').hidden = false; $('hfGateBtn').textContent = 'Connect Higgsfield'; if (!HF_DIRECT) return; if (HFP.projects === null || !HFP.projects.length) hfLoadProjects(false); else hfRenderProjects(); };
+$('hfGateBtn').onclick = () => $('hfConnect').onclick();
+$('hfClose').onclick = () => { $('hfp').hidden = true; };
+let HF_DIRECT = null;
+function hfDirect(on) {
+  if (on === HF_DIRECT) return;
+  const was = HF_DIRECT; HF_DIRECT = on;
+  const b = $('hfConnect'); b.hidden = false;
+  b.textContent = on ? 'Disconnect' : 'Connect Higgsfield'; b.hidden = !on; $('hfReload').hidden = !on;
+  b.title = 'Remove the Higgsfield sign-in from this computer.';
+  document.querySelector('#hfp .body').hidden = !on; $('hfGate').hidden = on;
+  if (!on) { HFP.projects = null; HFP.project = null; HFP.path = []; HFP.images = []; HFP.folders = []; $('hfInfo').textContent = ''; }
+  if (on && !$('hfp').hidden && HFP.projects === null) hfLoadProjects(false);
+}
+$('hfConnect').onclick = async () => {
+  try {
+    if (HF_DIRECT) { if (confirm('Disconnect Higgsfield from MenaProp on this computer?')) await api('/api/higgsfield/disconnect', {}); }
+    else { await api('/api/higgsfield/connect', {}); $('hfGateBtn').textContent = 'Approve in your browser…'; }
+    refresh();
+  } catch (e) { alert(e.message); }
+};
+$('hfReload').onclick = () => { if (HFP.project) hfLoadImages(false, true); else hfLoadProjects(true); };
+$('hfSearch').oninput = hfRenderProjects;
+$('hfp').addEventListener('click', e => {
+  if (e.target === $('hfp')) { $('hfp').hidden = true; return; }
+  const p = e.target.closest('[data-p]');
+  if (p) { HFP.project = HFP.projects.find(x => x.id === p.dataset.p); HFP.path = []; HFP.loading = false; hfRenderProjects(); hfLoadImages(false); return; }
+  const fo = e.target.closest('[data-folder]');
+  if (fo) { HFP.path.push({id: fo.dataset.folder, name: fo.dataset.fname}); HFP.loading = false; hfLoadImages(false); return; }
+  const up = e.target.closest('[data-up]');
+  if (up) { HFP.path = HFP.path.slice(0, +up.dataset.up); HFP.loading = false; hfLoadImages(false); return; }
+  if (e.target.closest('#hfMore')) { hfLoadImages(true); return; }
+  const b = e.target.closest('[data-img]');
+  if (b) {
+    hfId = b.dataset.img; image = 'higgsfield'; $('err').textContent = '';
+    const d = $('drop'); d.querySelectorAll('img').forEach(x => x.remove());
+    const im = new Image(); im.src = `/hf/${encodeURIComponent(hfId)}?t=${TOKEN}`; im.alt = ''; d.prepend(im);
+    $('dropBig').textContent = 'From Higgsfield: ' + [HFP.project.name].concat(HFP.path.map(f => f.name)).join(' / '); $('dropHint').textContent = 'Click or drop a new image to change it';
+    if (!$('fName').value) $('fName').value = HFP.project.name.replace(/[^A-Za-z0-9_]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 50).toLowerCase() + '_1';
+    $('hfp').hidden = true; validate();
+  }
+});
+document.addEventListener('keydown', e => { if (e.key === 'Escape') $('hfp').hidden = true; });
+
+// ---------------- right: 3D + maps of the selected object
+function renderView() {
+  const j = current();
+  const glb = j && j.files && j.files.glb ? fileUrl(j, j.files.glb) : null;
+  if (window.viewer) {
+    const msg = !j ? 'Select an object' : running(j) || j.status === 'queued' ? 'Running…' : 'This object has no 3D model';
+    const vk = glb || msg;
+    if (keys.view !== vk) { keys.view = vk; glb ? window.viewer.show(glb) : window.viewer.clear(msg); }
+  }
+  const st = j ? stats(j) : [];
+  const sh = st.map(x => `<span>${x}</span>`).join('');
+  if (keys.vstats !== sh) { $('vstats').innerHTML = sh; $('vstats').hidden = !sh; keys.vstats = sh; }
+  renderGallery(j); renderMaterial(j); renderLog(j); renderPrismTab(j); renderEdit(j);
+  // master chat: the panel shows every object instead of one object's tabs
+  const all = sel === 'master';
+  if (keys.allMode !== all) {
+    keys.allMode = all;
+    document.querySelectorAll('#vtabs [data-tab]').forEach(b => b.hidden = all);
+    document.querySelectorAll('#view [data-pane]').forEach(p => p.hidden = all ? p.dataset.pane !== 'all' : p.dataset.pane !== vtab);
+    window.dispatchEvent(new Event('resize'));
+  }
+  if (all) {
+    const h = JOBS.length ? `<div class="gal">${JOBS.map(o => {
+      const f = o.files || {}, src = f.preview || f.front || f.input;
+      return `<figure data-open="${o.id}" style="cursor:pointer">${src ? `<img loading="lazy" src="${fileUrl(o, src)}" alt="">` : '<img alt="">'}<figcaption><b style="color:var(--ink)">${esc(o.name)}</b> · ${esc(statusText(o))}</figcaption></figure>`;
+    }).join('')}</div>` : '<div class="empty">No objects yet</div>';
+    if (keys.all !== h) { $('allpanel').innerHTML = h; keys.all = h; }
+  }
+}
+
+// tabs of the right panel (remembered)
+let vtab = localStorage.getItem('mp.vtab') || '3d';
+function showTab(t) {
+  vtab = t; localStorage.setItem('mp.vtab', t);
+  document.querySelectorAll('#vtabs [data-tab]').forEach(b => b.classList.toggle('on', b.dataset.tab === t));
+  document.querySelectorAll('#view [data-pane]').forEach(p => p.hidden = p.dataset.pane !== t);
+  if (t === 'log') { const pane = $('logpanel').parentElement; pane.scrollTop = pane.scrollHeight; }
+  window.dispatchEvent(new Event('resize'));
+}
+$('vtabs').addEventListener('click', e => { const b = e.target.closest('[data-tab]'); if (b) showTab(b.dataset.tab); });
+showTab(vtab);
+
+function renderGallery(j) {
+  let h = '<div class="empty">Select an object</div>';
+  if (j) {
+    const f = j.files || {};
+    // with a "before" the front render and it share the first row, so the material change reads side by side
+    const items = (f.before ? [['front', 'Render (front)'], ['before', 'Before the last change'], ['preview', 'Render (3/4)']]
+                            : [['preview', 'Render (3/4)'], ['front', 'Render (front)']]).concat([['sheet', 'Low-poly shape'], ['input', 'Concept image'], ['mv_front', 'View: front'], ['mv_left', 'View: left'], ['mv_back', 'View: back'], ['mv_right', 'View: right'], ['maps', 'Unity maps', 'wide']])
+      .filter(([k]) => f[k]);
+    h = items.length ? `<div class="gal">${items.map(([k, t, c]) => `<figure class="${c || ''}"><img loading="lazy" src="${fileUrl(j, f[k])}" data-zoom alt=""><figcaption>${t}</figcaption></figure>`).join('')}</div>`
+                     : `<div class="empty">${running(j) || j.status === 'queued' ? 'Running…' : 'No images'}</div>`;
+  }
+  if (keys.gal !== h) { $('gallery').innerHTML = h; keys.gal = h; }
+}
+
+function renderLog(j) {
+  let h = '';
+  if (j) {
+    const w = ((((j.summary || {}).steps || {}).align || {}).warnings || []);
+    // the paid jobs come after the log: the pane opens scrolled to the bottom
+    h = (w.length ? `<div class="warnbox">${w.map(esc).join('<br>')}</div>` : '')
+      + `<div class="btns" style="margin:0"><button class="btn" data-act="open">Open folder</button></div>`
+      + `<pre class="logpre">${esc((j.log || []).join('\n')) || 'No log'}</pre>` + costsHtml(j);
+  }
+  if (keys.log !== h) {
+    const pane = $('logpanel').parentElement, atBottom = pane.scrollTop + pane.clientHeight >= pane.scrollHeight - 20;
+    $('logpanel').innerHTML = h; keys.log = h;
+    if (atBottom) pane.scrollTop = pane.scrollHeight;
+  }
+}
+document.querySelector('.view').addEventListener('click', async e => {
+  const z = e.target.closest('[data-zoom]');
+  if (z) { $('lbImg').src = z.src; $('lb').classList.add('on'); return; }
+  const o = e.target.closest('[data-open]'); if (o) { select(o.dataset.open); return; }
+  const b = e.target.closest('#logpanel button[data-act="open"]');
+  if (b && current()) { try { await api(`/api/jobs/${current().id}/open`, {}); } catch (err) { alert(err.message); } }
+});
+
+// ---------------- edit by hand: Blender (the low) / Painter (the maps), taken back with "Use edit" (free)
+function renderEdit(j) {
+  const ed = j && j.edit, on = !!(ed && j.status === 'done' && j.files && j.files.glb);
+  let h = '';
+  if (on) {
+    const tool = (t, label) => `<button data-edit="${t}:open">${label}</button>` + (ed[t] && ed[t].new ? `<button class="pri" data-edit="${t}:apply" title="Take the saved ${label.slice(8)} file back and run the rest again (free)">Use edit</button>` : '');
+    const st = (show, text, t, tip) => show ? `<span class="st">${text} <button class="link" data-edit="${t}:revert" title="${tip}">reset</button></span>` : '';
+    h = `<span class="lbl">Edit by hand</span>${tool('blender', 'Open in Blender')}${tool('painter', 'Open in Painter')}`
+      + st(ed.mesh, 'Your mesh', 'blender', 'Back to the automatic low (free re-run)') + st(ed.paint, 'Hand-painted', 'painter', 'Back to the Designer material');
+  }
+  if (keys.edit !== h) { $('vedit').innerHTML = h; $('vedit').hidden = !h; keys.edit = h; }
+}
+document.querySelector('.view').addEventListener('click', async e => {
+  const b = e.target.closest('[data-edit]'), j = current(); if (!b || !j) return;
+  const [tool, action] = b.dataset.edit.split(':');
+  if (action === 'revert' && tool === 'blender' && !confirm('Back to the automatic low? Your Blender file moves to edit/old.')) return;
+  b.disabled = true;
+  try { await api(`/api/jobs/${j.id}/edit`, {tool, action}); keys.edit = null; stick = true; refresh(); }
+  catch (err) { alert(err.message); b.disabled = false; }
+});
+
+// ---------------- Materyal: the Designer material's values, free to change (material-only run, ~20 s)
+let MATP = {};
+const MAT_GROUPS = [
+  ['Metal', [['silver_amount', 'Silver plating', 'Tripo colour ↔ full silver'], ['silver_bright', 'Metal brightness'], ['rough_metal', 'Metal roughness', 'low = mirror-like']]],
+  ['Oxide', [['oxide_amount', 'Oxide amount'], ['oxide_color', 'Oxide colour'], ['cavity_reach', 'Oxide spread', 'deep only ↔ wide'],
+                          ['rough_oxide', 'Oxide roughness'], ['metal_oxide', 'Oxide metalness']]],
+  ['Polished edges', [['polish_amount', 'Polish amount'], ['polish_color', 'Polish colour'], ['edge_low', 'Edge threshold', 'low = more edges'],
+                       ['rough_polish', 'Edge roughness']]],
+  ['Mother-of-pearl / enamel', [['nonmetal_low', 'Start threshold', 'above this brightness it no longer counts as metal'], ['nonmetal_high', 'Full threshold'],
+                                           ['rough_nonmetal', 'Roughness'], ['nonmetal_tint_amount', 'Tint amount', '0 keeps the generated colour; brightness and engraving are kept'],
+                                           ['nonmetal_tint', 'Tint colour'], ['nonmetal_sat_low', 'Colour threshold', 'coloured parts (pearls, gems) above this count as non-metal'],
+                                           ['nonmetal_sat_high', 'Colour full threshold']]],
+];
+const MAT_LABELS = Object.fromEntries(MAT_GROUPS.flatMap(g => g[1]).map(r => [r[0], r[1].toLowerCase()]));
+let matDraft = null;          // {id, values} while the user is editing
+const toHex = c => '#' + c.map(x => Math.round(Math.min(Math.max(x, 0), 1) * 255).toString(16).padStart(2, '0')).join('');
+const fromHex = h => [1, 3, 5].map(i => +(parseInt(h.substr(i, 2), 16) / 255).toFixed(3));
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+function matNow(j) { return Object.assign({}, MATP, (j && j.material) || {}); }
+function matChanges(j) {
+  if (!matDraft || !j || matDraft.id !== j.id) return {};
+  const now = matNow(j), out = {};
+  for (const k in matDraft.values) if (!same(matDraft.values[k], now[k])) out[k] = matDraft.values[k];
+  return out;
+}
+function renderMaterial(j, force) {
+  const pane = $('matpanel');
+  const has = j && j.files && (j.files.maps || j.files.glb);
+  const dirty = Object.keys(matChanges(j)).length;
+  $('tabMat').classList.toggle('dirty', !!dirty);
+  const painted = !!(j && j.edit && j.edit.paint);
+  const k = j ? j.id + '|' + JSON.stringify(j.material || {}) + '|' + !!has + '|' + j.status + '|' + painted : '';
+  if (!force && keys.mat === k) return;
+  if (!force && dirty) { updateMatBar(j); return; }  // never rebuild under the user's fingers
+  keys.mat = k;
+  if (!j) { pane.innerHTML = '<div class="empty">Select an object</div>'; return; }
+  if (!has) { pane.innerHTML = `<div class="empty">${running(j) || j.status === 'queued' ? 'Running…' : 'This object has no material'}</div>`; return; }
+  const now = matNow(j);
+  matDraft = {id: j.id, values: JSON.parse(JSON.stringify(now))};
+  const row = ([key, label, hint]) => {
+    const v = now[key], def = MATP[key], isColor = Array.isArray(def);
+    const changed = !same(v, def);
+    const input = isColor ? `<input type="color" data-k="${key}" value="${toHex(v)}">`
+                          : `<input type="range" min="0" max="1" step="0.01" data-k="${key}" value="${v}">`;
+    return `<div class="mrow" title="${esc(hint || '')}"><div class="lbl ${changed ? 'changed' : ''}">${esc(label)}</div>${input}<span class="val" data-v="${key}">${isColor ? '' : (+v).toFixed(2)}</span></div>`;
+  };
+  pane.innerHTML = (painted ? '<div class="warnbox">Hand-painted maps in use: Apply replaces them. <button class="link" data-edit="painter:revert">Back to Designer</button></div>' : '')
+    + MAT_GROUPS.map(([title, rows]) => `<div class="mgroup"><h4>${esc(title)}</h4>${rows.filter(r => r[0] in MATP).map(row).join('')}</div>`).join('')
+    + `<div class="mbar"><span class="txt" id="matTxt"></span><button class="btn" data-mat="undo">Undo</button><button class="btn" data-mat="reset">Defaults</button><button class="btn pri" data-mat="apply">Apply</button></div>`;
+  updateMatBar(j);
+}
+function updateMatBar(j) {
+  const n = Object.keys(matChanges(j)).length, busy = j && (running(j) || j.status === 'queued');
+  const txt = $('matTxt'); if (!txt) return;
+  txt.textContent = n ? `${n} change${n === 1 ? '' : 's'}${busy ? ' · applied when the job finishes' : ''}` : (busy ? 'Running…' : '');
+  document.querySelector('[data-mat="apply"]').disabled = !n;
+  document.querySelector('[data-mat="undo"]').disabled = !n;
+  document.querySelector('[data-mat="reset"]').disabled = !j || !Object.keys(j.material || {}).length;
+  $('tabMat').classList.toggle('dirty', !!n);
+}
+$('matpanel').addEventListener('input', e => {
+  const k = e.target.dataset.k, j = current(); if (!k || !matDraft || !j) return;
+  matDraft.values[k] = e.target.type === 'color' ? fromHex(e.target.value) : +e.target.value;
+  const v = $('matpanel').querySelector(`[data-v="${k}"]`); if (v && e.target.type !== 'color') v.textContent = (+e.target.value).toFixed(2);
+  updateMatBar(j);
+});
+$('matpanel').addEventListener('click', async e => {
+  const b = e.target.closest('[data-mat]'), j = current(); if (!b || !j) return;
+  if (b.dataset.mat === 'undo') { matDraft = null; renderMaterial(j, true); return; }
+  const body = b.dataset.mat === 'reset' ? {reset: true} : {params: matChanges(j)};
+  if (b.dataset.mat === 'reset' && !confirm('Reset the material to its default values?')) return;
+  b.disabled = true;
+  try { await api(`/api/jobs/${j.id}/material`, body); matDraft = null; keys.mat = null; stick = true; refresh(); }
+  catch (err) { alert(err.message); b.disabled = false; }
+});
+
+$('vFull').onclick = () => {
+  const v = $('view'), on = !(v.classList.contains('full') || v.classList.contains('open'));
+  v.classList.toggle('full', on); if (!on) v.classList.remove('open');
+  $('vFull').textContent = on ? 'Shrink (Esc)' : 'Enlarge';
+  window.dispatchEvent(new Event('resize'));
+};
+window.addEventListener('viewer-ready', () => { keys.view = null; renderView(); });
+
+// ---------------- status + polling
+function chips(st) {
+  const t = {connected: ['ok', 'Tripo'], 'needs-login': ['warn', 'Tripo: sign-in needed'], missing: ['bad', 'Tripo not added'],
+             'no-claude': ['bad', 'Claude Code missing'], unknown: ['warn', 'Tripo ?'], null: ['', 'Tripo…']}[st.tripo] || ['', 'Tripo'];
+  // quiet when everything is fine: only problems are shown
+  const h = [t[0] === 'warn' || t[0] === 'bad' ? `<span class="chip ${t[0]}" title="Check again" id="tripoChip" style="cursor:pointer"><i></i>${t[1]}</span>` : '',
+    st.painter ? '' : `<span class="chip bad"><i></i>Painter missing</span>`,
+    st.blender ? '' : `<span class="chip bad"><i></i>Blender missing</span>`,
+    st.claude_found ? '' : `<span class="chip bad"><i></i>Claude Code missing</span>`,
+    st.update && st.update.available ? `<span class="chip ok" id="updChip" style="cursor:pointer" title="${esc(st.update.notes || 'Open the new version')}"><i></i>v${esc(st.update.latest)} is out</span>` : ''].join('');
+  if (keys.chips !== h) {
+    $('chips').innerHTML = h; $('chips').hidden = !h; keys.chips = h;
+    if ($('updChip')) $('updChip').onclick = async () => { try { await api('/api/update', {action: 'open'}); } catch (e) { alert(e.message); } };
+    if ($('tripoChip')) $('tripoChip').onclick = async () => { $('tripoChip').lastChild.textContent = 'Tripo…'; try { await api('/api/tripo-check', {}); } catch (e) {} keys.chips = null; refresh(); };
+  }
+}
+function render() { renderList(); renderChat(); renderView(); }
+async function refresh() {
+  try {
+    const st = await api('/api/state');
+    $('ver').textContent = 'v' + st.version;
+    JOBS = st.jobs; loaded = true; MATP = st.material_params || {}; renderSpend(st.costs_month || {}); MASTER = st.master || MASTER; if (st.unity) UNITY = st.unity; if (st.claude) CLAUDE = st.claude; hfDirect(!!st.higgsfield_direct); chips(st);
+    if (HUNYUAN !== !!st.hunyuan || HUNYUAN_MODEL !== st.hunyuan_model) { HUNYUAN = !!st.hunyuan; HUNYUAN_MODEL = st.hunyuan_model || ''; setMode(mode); }
+    if (st.prism_lib && st.prism_lib.rev !== PLIB.rev) loadLibrary(false);
+    if (sel !== 'new' && sel !== 'master' && !/^(asset|cmp):/.test(sel || '') && !current()) sel = JOBS.length ? 'master' : 'new';
+    render();
+  } catch (e) { $('chips').hidden = false; $('chips').innerHTML = `<span class="chip bad"><i></i>The app is closed: open MenaProp again</span>`; keys.chips = null; }
+}
+refresh(); setInterval(refresh, 1500);
+loadLibrary(false).then(loadPrismList);

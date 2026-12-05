@@ -78,6 +78,9 @@ class PropJob:
     normal_png: str = ''
     files: dict = dataclasses.field(default_factory=dict)
     variants: list = None           # for normal_variants(): list of dicts, see DEFAULT_VARIANTS
+    # manual fix loop: open this .spp instead of creating a project; layer maps for designer_layer()
+    project: str = ''
+    layer_maps: dict = None
 
 
 ANCHOR_NAME = 'basecolor_anchor'
@@ -509,8 +512,8 @@ def export_meshmaps(job: PropJob):
 # The hook only dispatches: which stages exist, which are asynchronous and how a job file maps to PropJob live here,
 # so updating the repo is enough and the copy in Painter's startup folder rarely has to change.
 STAGES = ('setup', 'shape', 'normal', 'normal_variants', 'bake', 'bake_high', 'surface', 'material_oxidized_silver',
-          'export_unity', 'export_meshmaps')
-ASYNC_STAGES = ('bake', 'bake_high')                   # called with on_done
+          'export_unity', 'export_meshmaps', 'open_project', 'designer_layer')
+ASYNC_STAGES = ('bake', 'bake_high', 'open_project')   # called with on_done
 STAGE_FUNCS = {'normal': 'normal_pass'}
 
 
@@ -520,6 +523,8 @@ def job_from_dict(d):
                 height_depth=float(d.get('height_depth', 4.0)), high_mesh=d.get('high_mesh', ''),
                 bake_frontal=float(d.get('bake_frontal', 0.03)), bake_rear=float(d.get('bake_rear', 0.03)))
     j.variants = d.get('variants')
+    j.project = str(d.get('project') or '')
+    j.layer_maps = d.get('layer_maps') if isinstance(d.get('layer_maps'), dict) else None
     return j
 
 
@@ -623,6 +628,47 @@ def material_oxidized_silver(job: PropJob):
         if mask:
             _check(job, 'material %s mask' % name, f.has_mask() and len(f.mask_effects()) > 0, '%d mask effect(s)' % len(f.mask_effects()))
         _say('material layer %s (mask %s)' % (name, mask))
+
+
+# ---------------------------------------------------------------- manual fix loop (2026-12-05)
+# The user paints a copy of the bake project by hand; these stages open such a project instead of creating one (an
+# asynchronous stage, so the installed prop_job_hook.py needs no change) and put the Designer material on it as a layer.
+def open_project(job: PropJob, on_done=None):
+    _version_check()
+    p = job.project
+    if not (p and p.lower().endswith('.spp') and os.path.isfile(p)):
+        raise RuntimeError('project to open missing or not an .spp: %s' % p)
+    if project.is_open():
+        raise RuntimeError('a project is already open; the job never touches it')
+
+    def _entered(_e):
+        event.DISPATCHER.disconnect(event.ProjectEditionEntered, _entered)
+        _say('project opened: %s' % p)
+        if on_done:
+            on_done()
+    _connect(event.ProjectEditionEntered, _entered)
+    project.open(p)
+
+
+def designer_layer(job: PropJob):
+    """The Designer material (base colour, metallic, roughness at work size) as one fill layer on top of the stack:
+    the bake project only holds the Tripo colour, and hand-painting must start from the look the app made."""
+    m = job.layer_maps or {}
+    _, stack = _stack()
+    chans = {'basecolor': ts.ChannelType.BaseColor, 'metallic': ts.ChannelType.Metallic,
+             'roughness': ts.ChannelType.Roughness}
+    for k, ch in chans.items():
+        p = str(m.get(k) or '')
+        if not (p.lower().endswith('.png') and os.path.isfile(p)):
+            raise RuntimeError('designer layer: %s map missing: %s' % (k, p))
+        if not stack.has_channel(ch):
+            stack.add_channel(ch, ts.ChannelFormat.L8 if k != 'basecolor' else ts.ChannelFormat.sRGB8)
+    f = ls.insert_fill(ls.InsertPosition.from_textureset_stack(stack))
+    f.set_name('Designer_Material')
+    f.active_channels = set(chans.values())
+    for k, ch in chans.items():
+        f.set_source(ch, resource.import_project_resource(m[k], resource.Usage.TEXTURE).identifier())
+        _check(job, 'designer layer: %s' % k, type(f.get_source(ch)).__name__ == 'SourceBitmap', type(f.get_source(ch)).__name__)
 
 
 # ---------------------------------------------------------------- 5 export for Unity URP

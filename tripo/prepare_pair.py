@@ -10,10 +10,21 @@
 #
 # LOW FROM HIGH (2026-12-05, the default flow now; pass FROM_HIGH as the low):
 #   blender -b --factory-startup --python prepare_pair.py -- <high.glb|fbx> FROM_HIGH <out_dir> <name> [--faces 5000]
+#           [--uv-method charts|smart] [--no-thin]
 # Two separate Tripo generations never make a real high/low pair (compass1: rays 20x further than a decimated low,
 # 4.5% of the low facing the other way), so the low is made FROM the high instead: decimate to the face budget,
 # Smart UV Project, then bake the high's Tripo base colour onto the low's new UVs with Cycles. The low then sits on the
 # high by construction (no alignment needed) and the colour lines up with the baked relief.
+# Geometry of that low (lowpoly_geo.py, same day): wire-like parts (chains, rods) get their own share of the triangle
+# budget (--no-thin = one plain collapse as before), sliver triangles are turned, and the UVs are a few large charts
+# with a stretch limit instead of Smart UV Project's thousand crumbs (--uv-method smart = the old layout).
+# pair.json "geometry" holds the numbers (islands, UV area used, stretch, slivers, wire triangles).
+#
+# EDITED LOW (manual fix loop, 2026-12-05): <high> <edit/<name>_low_edit.fbx> <out_dir> <name> --edited-low [--tex N]
+# The user's own edit of the low the pipeline made (tripo/edit_low.py export). Its UVs are kept; the base colour is
+# baked from the high onto them (its old texture belongs to the old UVs). It already sits in the high's space, so it is
+# left where it is unless it is clearly off (low->high median above EDIT_ALIGN_PCT, e.g. moved as a whole): then it is
+# fitted like a separate low, with "as is" as one of the candidates. --no-align keeps it in place in every case.
 import json, math, os, sys
 import bpy, bmesh
 import numpy as np
@@ -24,8 +35,16 @@ args = sys.argv[sys.argv.index("--") + 1:]
 high_src, low_src, out, name = args[:4]
 from_high = low_src == "FROM_HIGH"
 do_align = "--no-align" not in args and not from_high
+edited = "--edited-low" in args and not from_high
+EDIT_ALIGN_PCT = 0.5        # median low->high, % of the high's diagonal; a low made from the high sits far below it
 face_target = int(args[args.index("--faces") + 1]) if "--faces" in args else 5000
 tex_size = int(args[args.index("--tex") + 1]) if "--tex" in args else 2048
+uv_method = args[args.index("--uv-method") + 1] if "--uv-method" in args else "charts"
+if uv_method not in ("charts", "smart"):
+    raise SystemExit("PAIR ERROR --uv-method must be charts or smart")
+thin_parts = "--no-thin" not in args
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import lowpoly_geo as geo  # noqa: E402
 os.makedirs(out, exist_ok=True)
 bpy.ops.wm.read_factory_settings(use_empty=True)
 
@@ -138,7 +157,7 @@ def high_has_texture(obj):
 
 
 def make_low(high):
-    """Low-poly copy of the high: weld, decimate to the face budget (triangles), smooth by angle, Smart UV Project."""
+    """Low-poly copy of the high: weld, decimate to the face budget (triangles), smooth by angle, UV unwrap."""
     low = high.copy()
     low.data = high.data.copy()
     low.name = low.data.name = "%s_low" % name
@@ -149,25 +168,29 @@ def make_low(high):
     bm.to_mesh(low.data); bm.free()
     while low.data.uv_layers:
         low.data.uv_layers.remove(low.data.uv_layers[0])
+    info = geo.decimate_low(low, face_target, diag, thin=thin_parts, say=say)
+    info.update(geo.fix_slivers(low, diag))
+    say("decimated to %d tris (target %d), slivers %d -> %d" % (
+        faces_and_tris(low)[1], face_target, info["slivers_before"], info["slivers"]))
     only(low)
-    for attempt in range(3):                       # collapse can land a little above the target: correct once or twice
-        tris = faces_and_tris(low)[1]
-        if tris <= face_target:
-            break
-        m = low.modifiers.new("dec", "DECIMATE")
-        m.decimate_type = "COLLAPSE"; m.ratio = face_target / tris * 0.98; m.use_collapse_triangulate = True
-        bpy.ops.object.modifier_apply(modifier=m.name)
-    say("decimated to %d tris (target %d)" % (faces_and_tris(low)[1], face_target))
     try:
         bpy.ops.object.shade_smooth_by_angle(angle=math.radians(60))
     except Exception:                               # noqa: BLE001  older Blender
         bpy.ops.object.shade_smooth()
-    low.data.uv_layers.new(name="UVMap")
-    bpy.ops.object.mode_set(mode="EDIT")
-    bpy.ops.mesh.select_all(action="SELECT")
-    bpy.ops.uv.smart_project(angle_limit=math.radians(66), island_margin=0.004, area_weight=0.0, correct_aspect=True)
-    bpy.ops.object.mode_set(mode="OBJECT")
-    return low
+    info["uv_method"] = uv_method
+    if uv_method == "charts":
+        try:
+            geo.uv_charts(low, say=say)
+        except Exception as e:                      # noqa: BLE001  a run must not die on the UVs: the old way still works
+            say("WARNING uv charts failed (%s): Smart UV Project used" % e)
+            if bpy.context.object and bpy.context.object.mode != "OBJECT":
+                bpy.ops.object.mode_set(mode="OBJECT")
+            info["uv_method"] = "smart (charts failed)"
+    if info["uv_method"] != "charts":
+        geo.uv_smart(low)
+    info["uv"] = geo.uv_report(low.data, diag)
+    say("uv", json.dumps(info["uv"]))
+    return low, info
 
 
 def bake_basecolor(high, low, path):
@@ -202,18 +225,22 @@ lo_h, hi_h = hv.min(0), hv.max(0)
 diag = float(np.linalg.norm(hi_h - lo_h))
 say("high verts", len(hv), "bbox", np.round(hi_h - lo_h, 4).tolist(), "diag", round(diag, 4))
 basecolor = ""
+report = {"diag": diag}
 if from_high:
     textured = high_has_texture(high)
     if not textured:
         say("WARNING the high has no texture: the base colour will be flat grey")
-    low = make_low(high)
+    low, geometry = make_low(high)
+    report["geometry"] = geometry
     basecolor = os.path.join(out, name + "_basecolor.png")
     bake_basecolor(high, low, basecolor)
 else:
     low = import_model(low_src, "low")
 
 # ---- base colour from the low's material (glb: packed image; fbx: embedded or next to the file)
-for slot in ([] if from_high else low.material_slots):
+if edited and not (low.data.polygons and low.data.uv_layers):
+    raise SystemExit("PAIR ERROR the edited low has %s" % ("no faces" if not low.data.polygons else "no UVs"))
+for slot in ([] if from_high or edited else low.material_slots):
     m = slot.material
     if not (m and m.node_tree):
         continue
@@ -228,13 +255,12 @@ for slot in ([] if from_high else low.material_slots):
             break
     if basecolor:
         break
-if not basecolor:
+if not basecolor and not edited:                  # the edited low gets its colour baked after the alignment
     say("WARNING no base colour texture found on the low model")
 
 # ---- alignment
 high_tree = bvh(high)
 lv = verts(low)
-report = {"diag": diag}
 
 
 def measure(lv_now, tag):
@@ -247,7 +273,7 @@ def measure(lv_now, tag):
     for k, d in (("low_to_high", d_lh), ("high_to_low", d_hl)):
         d = d[np.isfinite(d)] / diag * 100.0
         r[k] = {"mean_pct": round(float(d.mean()), 3), "p95_pct": round(float(np.percentile(d, 95)), 3),
-                "max_pct": round(float(d.max()), 3)}
+                "max_pct": round(float(d.max()), 3), "p50_pct": round(float(np.median(d)), 3)}
     say(tag, json.dumps(r))
     return r
 
@@ -275,6 +301,15 @@ def score(r):
 
 
 report["before"] = measure(lv, "before")
+if edited:
+    # Exported from the low this script made, so it already sits on the high: a fit would undo the user's placement
+    # and ICP pulls a deliberately changed part back. Fitted only when it is clearly off (moved / scaled as a whole).
+    # The median says which: a local edit, however large, leaves most of the low on the high (median stays ~0.05%);
+    # a moved low has every vertex off.
+    lth = report["before"]["low_to_high"]["p50_pct"]
+    do_align = do_align and lth > EDIT_ALIGN_PCT
+    report["edited_low"] = {"low_to_high_p50_pct": lth, "limit_pct": EDIT_ALIGN_PCT, "aligned": do_align}
+    say("edited low: low->high median %.3f%% (limit %.1f%%): %s" % (lth, EDIT_ALIGN_PCT, "fitting it" if do_align else "kept in place"))
 if do_align:
     # Bounding-box fit, two ways (Tripo normalises each model on its own, and Smart Mesh often makes a flat object
     # thicker than HD does: compass1, 2026-12-05, low 0.25 vs high 0.11 deep):
@@ -286,8 +321,8 @@ if do_align:
     size_low, size_high = np.maximum(l1 - l0, 1e-9), hi_h - lo_h
     fits = {"uniform": (lv - c_low) * float(size_high.max() / size_low.max()) + c_high,
             "per_axis": (lv - c_low) * (size_high / size_low) + c_high}
-    best = None
-    tried = {}
+    best = ("as_is", report["before"], lv, 0) if edited else None      # an edited low may already be best where it is
+    tried = {"as_is": report["before"]} if edited else {}
     for name_fit, start in fits.items():
         moved, iters = icp(start)
         for tag, cand in ((name_fit, start), (name_fit + "+icp", moved)):
@@ -304,6 +339,14 @@ if do_align:
 else:
     report["after"] = report["before"]
 
+if edited:
+    # the old texture belongs to the old UVs: bake the high's colour onto the user's UVs (after any fit)
+    low.data.materials.clear()
+    for p in low.data.polygons:
+        p.material_index = 0
+    basecolor = os.path.join(out, name + "_basecolor.png")
+    bake_basecolor(high, low, basecolor)
+
 # ---- export
 def export_fbx(obj, path):
     for o in bpy.data.objects:
@@ -315,7 +358,7 @@ def export_fbx(obj, path):
 
 low_fbx = os.path.join(out, name + "_low.fbx")
 high_fbx = os.path.join(out, name + "_high.fbx")
-for p in low.data.polygons:
+for p in ([] if edited else low.data.polygons):     # the user's own flat / smooth shading stays
     p.use_smooth = True
 export_fbx(low, low_fbx)
 export_fbx(high, high_fbx)
@@ -324,7 +367,7 @@ hf, ht = faces_and_tris(high)
 report.update({"low_fbx": low_fbx, "high_fbx": high_fbx, "basecolor": basecolor,
                "low_faces": lf, "low_tris": lt, "high_faces": hf, "high_tris": ht,
                "low_has_uv": bool(low.data.uv_layers), "low_from_high": from_high,
-               "high_textured": high_has_texture(high) if from_high else None})
+               "high_textured": high_has_texture(high) if from_high or edited else None})
 with open(os.path.join(out, "pair.json"), "w", encoding="utf-8") as f:
     json.dump(report, f, indent=1)
 say("DONE low %d faces / %d tris, high %d tris" % (lf, lt, ht))

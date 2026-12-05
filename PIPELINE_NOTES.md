@@ -18,6 +18,116 @@ nc: "bunu 100 kere yapacağız". Every run adds what was learned here. Short, da
 
 ## Rules learned
 
+- 2026-12-05 (Metin) MANUAL FIX LOOP (edit by hand, free). 3D tab row "Edit by hand" (finished objects only):
+  Open in Blender / Open in Painter, "Use edit" when the edit file was saved after it was made or last used, and
+  "Your mesh" / "Hand-painted" with a reset link. POST /api/jobs/<id>/edit {tool: blender|painter, action:
+  open|apply|revert}; worker kinds edit_prep / edit_mesh / edit_paint; job.edit = {mesh, paint, blend_made/_used,
+  spp_made/_used}; public(j).edit = what the UI shows. Files in <run>/edit/, made once, never written over by the app;
+  a newer automatic result (re-run, new model) moves them to edit/old/ (kept).
+  BLENDER: tripo/edit_low.py make = <name>_low.fbx + its albedo (packed) -> <name>_low_edit.blend, Blender UI opens it
+  (detached, blender-launcher.exe). Use edit: edit_low.py export = every visible mesh, modifiers applied, one UV map per
+  mesh -> <name>_low_edit.fbx (refused with a clear note, object untouched, when there is no mesh, no face or no UVs),
+  then run_prop --high-file <same HD> --low-file <it> --edited-low: prepare_pair keeps the user's UVs and shading,
+  bakes the base colour from the high onto them, Painter bake + Designer as usual. Alignment: kept in place unless the
+  MEDIAN low->high distance is above 0.5% of the diagonal; then fitted like a separate low with "as is" as one
+  candidate. MEASURED on a scales1 copy: unedited round trip lands exactly on the high (p95 0.173/0.194% = the
+  original pair) and its colour bake equals the original basecolor (RMSE 0.0002); a local edit (top 20% of the
+  vertices +0.02) median 0.079%, p95 0.66% -> kept; a big local edit (+0.10) median 0.083% but p95 6.5% (a p95 rule
+  would have dragged it with ICP) -> kept; the whole object moved 0.06 -> median 2.5% -> fitted back to 0.15 (score).
+  Full Use edit run 74-76 s. A Painter copy holds the old low, so a Blender apply moves it to edit/old/.
+  PAINTER: the bake project (substance/<name>.spp) holds only the Tripo colour on the Designer path, so a copy that
+  merely duplicates it would make the user paint from a different look and export metal 0. Open in Painter therefore
+  makes <name>_paint.spp once with a hidden Painter (run_prop --painter-prep: stage open_project + designer_layer =
+  one fill with the Designer basecolor/metallic/roughness, saved in edit/painter_prep, renamed into place; ~27 s), then
+  opens it in the Painter UI (PROP_JOB not passed: hook idle, checked in the hook trace; Painter's log shows the
+  project loaded). Use edit (Painter must be closed: refused up front with a clear note): run_prop --painter-project
+  = hidden Painter opens the user's file in edit/painter_run (not substance/, so AO/curvature stay for a later
+  Material change), runs only export_unity; the three maps become the final maps (albedo gets an opaque alpha unless
+  painted), Designer skipped, then render / sheet / GLB (~36 s). The user's file is only opened: every save goes to
+  the job folder (save false for the final hook save). open_project is an ASYNC stage in prop_fakebake.py, so an
+  installed old prop_job_hook.py works unchanged (the repo hook also validates project / layer_maps now).
+  MEASURED: the unpainted copy exported through Painter renders like the Designer result (front render RMSE 0.006;
+  albedo differs only in the empty UV space, Painter's infinite padding); a stand-in "paint" (a metallic 1 / rough
+  0.35 fill added by a hidden Painter job) reaches the maps exactly (metallic mean 0.86 -> 1.00, smoothness 0.54 ->
+  0.651). Back to Designer = Material run (--material-only): maps bit-identical to before. A Material change while
+  maps are hand-painted replaces them: the Material tab says so with "Back to Designer"; job.edit.paint is cleared.
+  NOT TESTED: real hand painting / hand modelling (I cannot use the UIs; the edits were scripted stand-ins); the
+  buttons in the real app window (UI code only syntax-checked, server glue run directly against a scratch copy with
+  the real worker, Blender and Painter); the exe build; multi-object .blend with different UV names in a real file
+  (export renames each mesh's render UV map to UVMap); an edit made while a run is queued (follow-up path).
+  Seen on the way (not changed): when the hook refuses a job (e.g. a relative mesh path), Painter sits idle until
+  run_hidden's timeout.
+
+- 2026-12-05 (Metin) APP 0.15.0: QUEUE, PRISM REVIEW, UPDATE CHECK, AND THE BATCH BEFORE IT.
+  (1) Several images at once: more than one image on New object (or dropped on a library folder) makes one object per
+  image with `hold` (status `waiting`, a `start` confirmation card in its chat). Nothing is spent until that card is
+  approved, one object at a time; decline = cancelled, never started. A waiting object cannot be started any other
+  way (resume / rerun / chat actions / other cards are refused). Names come from the file names (made unique).
+  (2) Review in Prism: publish_prism.py `--review approved|changes|none --version vNNNN [--note]` writes review,
+  review_note, review_by, review_date into that version's versioninfo (everything else kept, same pattern as Prism's
+  own setComment); prism_tree.py reads them; the Prism tab has the three buttons per version, the library has the
+  filters To review / Changes wanted / Approved and a mark on the version badge. Tested: dry run on the real project
+  (reads the version, builds the record). NOT tested: a real write into the team's project (left for the first real use).
+  (3) Update check: the GitHub repo is private, so the app cannot read releases there without a token. Instead
+  `make_release.ps1 -PublishTo <folder> [-Notes ..]` copies the zip and writes latest.json; the app looks at settings
+  `update_source` (folder or https link to latest.json), else `<Prism project>/00_Pipeline\MenaProp`, once an hour in
+  the background, shows "vX is out" and opens that place. It never downloads or runs anything. Nothing was published.
+  (4) Send to Prism has "LODs and collider" (make_unity_fbx.py --lods). summary.json `material.auto` now holds the
+  automatic material values.
+  (5) Whole line, free, on a copy of scales1 (HD already downloaded, `--lods`): 2 min 45 s, Painter 15 checks passed,
+  78 UV islands, 4924 tris, render looks like the earlier run, LOD FBX written (4924 / 2462 / 1230 + 3 hulls).
+  (6) Earlier the same day: cost record per paid job and month total (no prices: counts), before / after front render,
+  compare two objects, Import into Unity button (app/unity_agent.py, only prism_import allowed; not run for real, the
+  editor was closed), one server per state folder (instance.lock), UI split into index.html / app.css / app.js /
+  viewer.js, tests/test_app.py. Fixed: NaN material values, empty folder after a refused new object, dropped
+  connection on wrong-typed request bodies, list params in chat actions, Higgsfield sign-out on a temporary error.
+- 2026-12-05 (Metin) LOW-POLY GEOMETRY: UV CHARTS, WIRE PARTS, LODS + COLLIDER (free, Blender only). New defaults of
+  prepare_pair.py FROM_HIGH (code in tripo/lowpoly_geo.py; numbers in pair.json "geometry"), measured on scales1 /
+  compass1 at 5000 triangles:
+  (1) UVs = "charts" instead of Smart UV Project: the mesh starts as one chart, a chart that stretches / flips / folds
+  is cut in two where its normals differ most, then small charts join a neighbour when the result stays inside the
+  limit (anisotropy p95 1.6, texel density spread p95 0.5 stops per chart); three pack settings are tried, the fullest
+  kept. Islands 1416 -> 81 / 1304 -> 103, texture used 16% -> 45% / 21% -> 30%, seam length 66 -> 22 / 71 -> 34
+  diagonals, stretch about the same (anisotropy p95 1.49 -> 1.58 / 1.43 -> 1.62). Costs about a minute.
+  `--uv-method smart` (run_prop too) = the old layout. Tried and dropped: other Smart UV angles (45: 2253 islands,
+  89: 1183 with stretch), seams at sharp edges + unwrap (closed pieces come out flipped / smeared), merging
+  Smart UV islands by flatness (chains everything together, the guard splits it all back).
+  (2) Wire-like parts (thin in two directions: thickness by inward ray under 2% of the diagonal AND little surface in a
+  ball around it, so bowls and thin walls do not count) are collapsed as their own region with their own share of
+  the budget (2x what 8-triangle tube segments need, at most 25%): scales1 chains 424 -> about 900-1200 triangles,
+  their distance to the high halves (mean 0.082 -> 0.041%, p95 0.215 -> 0.104%), the rest loses little (low->high
+  mean 0.068 -> 0.074%). A prop without such parts (compass1: 0%) takes the plain collapse, same distances as before.
+  `--no-thin` switches it off. The chain LINKS still cannot exist at 5000 (Tripo's HD chain is fused strands already);
+  the strands are rounder and continuous, not clean. Vertex-group WEIGHTS in the Decimate modifier were dropped: they
+  add weight x edge length to the cost, so the effect depends on mesh density; weight 0 = locked is what works.
+  Decimating in two steps (1M -> 60k/200k -> 5k) is worse than in one (mean 0.068 -> 0.08%); planar dissolve frees 2-4%.
+  (3) Sliver triangles: the long edge is turned where the two faces are nearly coplanar (compass1 144 -> 113, shape
+  unchanged). No degenerate faces, open edges or spikes were found in lows made from the high.
+  (4) tripo/make_lods.py: <name>_LOD0/_LOD1 (50%)/_LOD2 (25%) with LOD0's UVs and material + <name>_collider (convex
+  hull <= 64 triangles, grown to contain the mesh; a prop that fills under 30% of its hull gets up to 4 hulls
+  _collider_01..: scales1 3, compass1 1). Texture drift on the surface: LOD1 mean 0.25-0.36% of the diagonal, LOD2
+  0.75%. make_unity_fbx.py takes `--lods` (or MENAPROP_LODS=1); run_prop.py `--lods` writes <name>_unity_lods.fbx.
+  The app's publish (app/server.py) does NOT pass the flag yet, and Unity needs a postprocessor to turn *_collider*
+  meshes into MeshColliders (only the LODGroup is built-in). NOT run: Painter bake and Unity import with the new low.
+- 2026-12-05 (Metin) MATERIAL: TINT, COLOURED NON-METAL, AUTOMATIC VALUES PER PROP (free, no credits). Graph
+  (designer/build_prop_material.py, rebuilt .sbs/.sbsar) got: (1) nonmetal_tint + nonmetal_tint_amount: non-metal parts
+  = luminance x tint (run_prop passes nonmetal_tint_norm = luminance of the tint, so brightness is kept); amount 0 =
+  unchanged. A cold white dial no longer needs a paid retexture: compass1 cream [0.96,0.88,0.70] at 1.0 with
+  nonmetal_low/high 0.60/0.72 gives the pearl dial; the silver case does not change. (2) non-metal mask = max(bright,
+  coloured): coloured = chroma (max-min of RGB) after the prop's median colour is balanced to grey (hidden sat_balance),
+  thresholds nonmetal_sat_low/high 0.03/0.05. MEASURED: the generator's silver is never neutral and plain saturation
+  cannot separate anything (scales1 metal chroma up to 0.035, its pearls 0.05; compass1 warm METAL 0.04..0.08), so
+  run_prop.auto_material balances the colour and raises the threshold to 2.2 x the prop's upper-quartile chroma when
+  the metal itself is colourful (compass1 -> 0.084: maps stay bit-identical to before; scales1 keeps 0.03: pearl
+  metallic 0.71 -> 0.00). (3) auto_material also reads the concept (<run>/input, white background ignored): oxide_color
+  = the concept's shadow tone, and one "lightness" moves oxide_amount 0.85->0.45, silver_bright 0.95->1.0, rough_metal
+  0.30->0.45 until the predicted lit brightness reaches the concept's (prediction fitted on 14 Blender previews; ~4
+  extra sbsrender calls at 256 px, +3 s). The user's own values always win; no concept = old defaults. MEASURED: with
+  the old defaults BOTH props render far darker than their concept (compass1 0.39 vs 0.63, scales1 0.34 vs 0.54) and
+  even the lightest allowed values do not reach it (scales1 0.45), so today every silver prop gets lightness 1.0: the
+  rest of the gap is the mirror-like metal in a dark studio HDRI, not the oxide. rough_metal is the strongest lever.
+  The graph has a 4th output "nonmetal" (the mask) for checking a prop; run_prop renders only the three maps.
+  What was chosen is in substance/material/<name>_auto.json and in designer_material()'s return value.
 - 2026-12-05 (Metin) APP 0.14.0 FOUR VIEWS FIRST (Tripo). New object > Settings > "Four views first", and the chat's
   regenerate action with "multiview": true. tripo_agent.multiview_prompt: upload the concept ->
   tripo_generate_multiview_images (front / left / back / right, 1024 px, about 25 s) -> each view is downloaded to
