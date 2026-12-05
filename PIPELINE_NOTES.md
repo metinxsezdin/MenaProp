@@ -18,6 +18,11 @@ nc: "bunu 100 kere yapacağız". Every run adds what was learned here. Short, da
 
 ## Rules learned
 
+- 2026-12-05 A teammate runs Windows Enterprise LTSC: no winget. The installer now falls back to direct downloads: it reads
+  the official installer URL + SHA-256 from Microsoft's winget-pkgs manifests on GitHub, downloads from the vendor, checks
+  the hash, installs silently (inno / burn / msi / portable). Verified here in test mode only (plans for all 5 programs,
+  one real download + hash check); NOT yet run on an LTSC machine.
+
 - 2026-12-05 (nc) New users install with the AUTOMATIC INSTALLER: setup/MenaProp-Kur.cmd (winget installs, clone, Tripo MCP,
   setup, desktop shortcut). The panel offers it as MenaProp-Kur.zip. After editing the .cmd run
   `python panel/embed_installer.py` from Tools/props to re-embed it in panel/index.html, then republish the artifact.

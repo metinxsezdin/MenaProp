@@ -25,21 +25,96 @@ function Have-Painter {
     }
     return $false
 }
+# ---- installing without winget (Windows LTSC and other systems that have no winget) ----
+# The official installer address and its SHA-256 are read from Microsoft's public winget package list on GitHub,
+# the file is downloaded from the vendor, its hash is checked, then it is installed silently.
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+$ProgressPreference = 'SilentlyContinue'
+function Get-Plan($id) {
+    $path = 'manifests/' + $id.Substring(0, 1).ToLower() + '/' + ($id -replace '\.', '/')
+    $dirs = Invoke-RestMethod -UseBasicParsing -Uri ('https://api.github.com/repos/microsoft/winget-pkgs/contents/' + $path) -Headers @{ 'User-Agent' = 'menaprop-setup' }
+    $ver = $dirs | Where-Object { $_.type -eq 'dir' -and $_.name -match '^[0-9]' } | ForEach-Object { $_.name } |
+        Sort-Object { try { [version]$_ } catch { [version]'0.0' } } | Select-Object -Last 1
+    $wc = New-Object Net.WebClient; $wc.Headers['User-Agent'] = 'menaprop-setup'
+    $yaml = $wc.DownloadString('https://raw.githubusercontent.com/microsoft/winget-pkgs/master/' + $path + '/' + $ver + '/' + $id + '.installer.yaml')
+    $root = @{}; $blocks = @(); $cur = $null; $inSw = $false
+    foreach ($line in ($yaml -split "`n")) {
+        $l = $line.TrimEnd("`r")
+        if ($l -match '^- Architecture:\s*(\S+)') { $cur = @{ Architecture = $Matches[1] }; $blocks += $cur; $inSw = $false; continue }
+        if ($cur -and $l -match '^\S') { $cur = $null; $inSw = $false }
+        if ($cur) {
+            if ($l -match '^\s+InstallerSwitches:') { $inSw = $true }
+            elseif ($inSw -and $l -match '^\s{4,}(\w+):\s*(.*)$') { $cur['Sw' + $Matches[1]] = $Matches[2] }
+            elseif ($l -match '^\s{2}(\w+):\s*(.*)$') { $inSw = $false; $cur[$Matches[1]] = $Matches[2] }
+        }
+        else {
+            if ($l -match '^InstallerSwitches:') { $inSw = $true }
+            elseif ($inSw -and $l -match '^\s+(\w+):\s*(.*)$') { $root['Sw' + $Matches[1]] = $Matches[2] }
+            elseif ($l -match '^(\w+):\s*(.*)$') { $inSw = $false; $root[$Matches[1]] = $Matches[2] }
+        }
+    }
+    $x64 = @($blocks | Where-Object { $_.Architecture -eq 'x64' })
+    $b = @($x64 | Where-Object { $_.Scope -eq 'user' }) + $x64 | Select-Object -First 1      # per-user first: no admin question
+    if (-not $b) { throw ('no 64-bit installer listed for ' + $id) }
+    $get = { param($k) if ($b[$k]) { $b[$k] } else { $root[$k] } }
+    [pscustomobject]@{ Id = $id; Version = $ver; Type = (& $get 'InstallerType'); Scope = (& $get 'Scope'); Url = $b.InstallerUrl
+        Sha = $b.InstallerSha256; Silent = (& $get 'SwSilent'); Custom = (& $get 'SwCustom') }
+}
+function Get-Verified($plan) {
+    if ($plan.Url -notmatch '^https://') { throw 'installer address is not https' }
+    $file = Join-Path $env:TEMP ('menaprop_' + [IO.Path]::GetFileName(([Uri]$plan.Url).AbsolutePath))
+    $wc = New-Object Net.WebClient; $wc.Headers['User-Agent'] = 'menaprop-setup'
+    $wc.DownloadFile($plan.Url, $file)
+    $hash = (Get-FileHash $file -Algorithm SHA256).Hash
+    if (-not $plan.Sha -or $hash -ne $plan.Sha.ToUpper()) { Remove-Item $file -Force; throw 'downloaded file failed the SHA-256 check' }
+    $file
+}
+function Install-Direct($name, $id) {
+    $plan = Get-Plan $id
+    Write-Host ('  ' + $name + ' ' + $plan.Version + ' indiriliyor: ' + ([Uri]$plan.Url).Host + ' (buyuk dosyalar birkac dakika surebilir)')
+    $file = Get-Verified $plan
+    Write-Host '  dosya dogrulandi (SHA-256), kuruluyor...'
+    $admin = $plan.Scope -ne 'user'
+    switch -Regex ($plan.Type) {
+        '^portable$' {
+            $bin = Join-Path $env:USERPROFILE '.local\bin'; New-Item -ItemType Directory -Force $bin | Out-Null
+            Copy-Item $file (Join-Path $bin ([IO.Path]::GetFileName(([Uri]$plan.Url).AbsolutePath))) -Force
+            $u = [Environment]::GetEnvironmentVariable('Path', 'User')
+            if ($u -notlike ('*' + $bin + '*')) { [Environment]::SetEnvironmentVariable('Path', ($bin + ';' + $u), 'User') }
+            return
+        }
+        '^(wix|msi)$' { $exe = 'msiexec.exe'; $a = '/i "' + $file + '" /qn /norestart'; $admin = $true }
+        '^inno$' { $exe = $file; $a = $(if ($plan.Silent) { $plan.Silent } else { '/SP- /VERYSILENT /SUPPRESSMSGBOXES /NORESTART' }) }
+        '^burn$' { $exe = $file; $a = '/quiet /norestart' }
+        '^nullsoft$' { $exe = $file; $a = '/S' }
+        default { $exe = $file; $a = [string]$plan.Silent }
+    }
+    if ($plan.Custom) { $a = ($a + ' ' + $plan.Custom).Trim() }
+    if ($admin) { Start-Process -FilePath $exe -ArgumentList $a -Verb RunAs -Wait } else { Start-Process -FilePath $exe -ArgumentList $a -Wait }
+}
 function Install($name, $id, [scriptblock]$check) {
+    if ($test) {
+        try { $p = Get-Plan $id; Write-Host ('  PLAN ' + $name + ' ' + $p.Version + ' | ' + $p.Type + '/' + $p.Scope + ' | ' + $p.Url + ' | sha ' + $p.Sha.Substring(0, 8) + ' | ' + $p.Silent + ' ' + $p.Custom) }
+        catch { Write-Host ('  PLAN ' + $name + ' FAILED: ' + $_) -ForegroundColor Red }
+        if ($env:MENAPROP_KUR_TEST_DL -eq $name) { $f = Get-Verified $p; Write-Host ('  test download verified: ' + (Get-Item $f).Length + ' bytes'); Remove-Item $f -Force }
+    }
     if (& $check) { Note $name $true 'zaten kurulu'; return }
-    Say ($name + ' kuruluyor (pencere acilirsa "Evet" de)...')
+    Say ($name + ' kuruluyor ("Bu uygulamanin degisiklik yapmasina izin veriyor musunuz" diye sorarsa "Evet" de)...')
     if ($test) { Note $name $false 'test modu: kurulmadi'; return }
-    winget install --id $id -e --silent --accept-source-agreements --accept-package-agreements
-    Refresh-Path
-    if (& $check) { Note $name $true 'kuruldu' } else { Note $name $false 'kurulamadi: elle kur' }
+    $done = $false
+    if (Have winget) {
+        winget install --id $id -e --silent --accept-source-agreements --accept-package-agreements
+        Refresh-Path; $done = [bool](& $check)
+    }
+    if (-not $done) {
+        try { Install-Direct $name $id } catch { Write-Host ('  kurulamadi: ' + $_) -ForegroundColor Red }
+        Refresh-Path
+    }
+    if (& $check) { Note $name $true 'kuruldu' } else { Note $name $false 'kurulamadi: elle kur, sonra bu dosyayi tekrar calistir' }
 }
 
 Say 'MenaProp kurulumu basliyor. Bu pencereyi kapatma.' 'Green'
-if (-not (Have winget)) {
-    Say 'winget bulunamadi.' 'Red'
-    Write-Host 'Microsoft Store''u ac, "App Installer" (Uygulama Yukleyicisi) ara, kur. Sonra bu dosyaya tekrar cift tikla.'
-    return
-}
+if (-not (Have winget)) { Write-Host 'Bu Windows''ta winget yok (LTSC gibi): programlar resmi adreslerinden dogrudan indirilecek.' }
 
 Install 'Git' 'Git.Git' { Have git }
 Install 'Python' 'Python.Python.3.12' { Have-Python }
