@@ -43,8 +43,12 @@ Run folder: `<runs>/<name>_tripo/`.
 4. Write `<run folder>/substance/job.json`: mesh, basecolor, out_dir, name,
    stages [setup, shape, normal, bake, material_oxidized_silver, export_unity], shots [], size_log2 (10 or 11),
    work_size_log2 11, quit true. Depth: set PropJob height_depth from settings.depthCm (job key `height_depth`; add support if missing).
-5. Start with the PowerShell tool: `substance/run_job.ps1 -Job <job.json>`. Wait for done.json (cap the wait, then check).
-   A Painter left open by an earlier job with no unsaved work: close it. Never close a Painter the user opened.
+5. Start with the PowerShell tool: `substance/run_job.ps1 -Job <job.json>` (add `-TimeoutMin N` for big props, default 15).
+   It BLOCKS until the job is finished and Painter is closed. Painter runs on a hidden desktop (never on the user's
+   screen) inside a Windows Job Object: when the run ends for any reason, Painter and its child processes are killed.
+   Exit code 0 = done.json ok and every read-back check passed; otherwise read done.json (`error`, `checks_failed`),
+   checks.json, job_log.txt and, after a timeout, hung_<time>.png. `-Visible` shows Painter for debugging.
+   If a Painter is already open, the job refuses to start: never close a Painter the user opened.
 6. `sh tripo/blender.sh --background --factory-startup --python tripo/preview_pbr.py -- ...` for the render (always call
    Blender through blender.sh: it uses the Blender installed on this machine); build a maps sheet with ImageMagick.
 Idempotency keys: `<name>-<file>-<stage>-NN`; a new key only for a new intent.

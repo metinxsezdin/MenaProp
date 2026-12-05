@@ -84,6 +84,69 @@ def _say(msg):
     log.info('[prop_fakebake] ' + msg)
 
 
+# Painter keeps event callbacks as WEAK references: a callback that only lives in a local variable can be
+# collected before it fires. Every callback we connect is also kept here.
+_KEEP = []
+
+
+def _connect(evt_type, fn):
+    _KEEP.append(fn)
+    event.DISPATCHER.connect(evt_type, fn)
+
+
+# ---------------------------------------------------------------- read-back checks
+# After every change the result is read back from Painter (or from disk) instead of being assumed.
+# Each check goes to <out_dir>/checks.json; the first failed check stops the job with a clear message.
+def _check(job, name, ok, detail=''):
+    import json as _json
+    rec = {'check': name, 'ok': bool(ok), 'detail': str(detail)[:300]}
+    job.files.setdefault('checks', []).append(rec)
+    try:
+        with open(os.path.join(job.out_dir, 'checks.json'), 'w', encoding='utf-8') as f:
+            _json.dump(job.files['checks'], f, ensure_ascii=False, indent=1)
+    except OSError:
+        pass
+    _say('check %-28s %s %s' % (name, 'OK  ' if ok else 'FAIL', detail))
+    if not ok:
+        raise RuntimeError('check failed: %s (%s)' % (name, detail))
+
+
+def _png_info(path):
+    """(width, height, has_alpha) from a PNG header, or None. No image library needed."""
+    import struct
+    try:
+        with open(path, 'rb') as f:
+            head = f.read(33)
+    except OSError:
+        return None
+    if head[:8] != b'\x89PNG\r\n\x1a\n' or head[12:16] != b'IHDR':
+        return None
+    w, h = struct.unpack('>II', head[16:24])
+    return w, h, head[25] in (4, 6)          # colour types 4 and 6 carry alpha
+
+
+def _check_files(job, files, size, label, need_alpha=()):
+    _check(job, label + ': files written', len(files) > 0, '%d file(s)' % len(files))
+    for f in files:
+        info = _png_info(f)
+        _check(job, label + ': ' + os.path.basename(f), info is not None and info[0] == size and info[1] == size,
+               'expected %dx%d png, got %s' % (size, size, info))
+        if any(tag in os.path.basename(f) for tag in need_alpha):
+            _check(job, label + ': alpha in ' + os.path.basename(f), info[2], 'smoothness / opacity lives in alpha')
+
+
+def _uniform(node, channel):
+    try:
+        src = node.get_source(channel)
+        c = src.get_color()
+        # Painter hands the colour back in the channel's working space (linear); we set it as sRGB, so compare in sRGB.
+        from substance_painter.colormanagement import GenericColorSpace
+        vals = c.convert(GenericColorSpace.sRGB) if getattr(c, 'color_space', None) is not None else c.value_raw
+        return tuple(round(v, 3) for v in vals[:3])
+    except Exception as e:  # noqa: BLE001
+        return 'unreadable: %s' % e
+
+
 def _version_check():
     try:
         import substance_painter.application as app
@@ -143,6 +206,10 @@ def setup_layers(job: PropJob):
     fill.active_channels = {ts.ChannelType.BaseColor}
     fill.set_source(ts.ChannelType.BaseColor, tex)
     ls.insert_anchor_point_effect(ls.InsertPosition.inside_node(fill, ls.NodeStack.Content), ANCHOR_NAME)
+    src = fill.get_source(ts.ChannelType.BaseColor)
+    _check(job, 'base colour is the Tripo bitmap', type(src).__name__ == 'SourceBitmap', type(src).__name__)
+    _check(job, 'anchor exists', any(isinstance(e, ls.AnchorPointEffectNode) and e.get_name() == ANCHOR_NAME
+                                      for e in fill.content_effects()), ANCHOR_NAME)
     _say('setup done: %s' % tset.name())
 
 
@@ -183,6 +250,10 @@ def shape(job: PropJob):
     # Strength knob = Height_Depth__cm_ (filter default 16 over a 300 cm surface was far too strong, nc 2026-12-05).
     # 'intensity' is ignored while switch_world_unit = 1.
     hn.get_source().set_parameters({'Height_Depth__cm_': job.height_depth})
+    got = hn.get_source().get_parameters().get('Height_Depth__cm_')
+    _check(job, 'normal depth set', got is not None and abs(float(got) - job.height_depth) < 1e-3, 'Height_Depth__cm_=%s' % got)
+    _check(job, 'height comes from base colour', type(h.get_source(ts.ChannelType.Height)).__name__ == 'SourceReference',
+           type(h.get_source(ts.ChannelType.Height)).__name__)
     _say('shape done; tune levels/blur, paint the mask if needed, then normal_pass()')
 
 
@@ -222,6 +293,9 @@ def normal_pass(job: PropJob):
     tset, _ = _stack()
     nid = resource.import_project_resource(job.normal_png, resource.Usage.TEXTURE).identifier()
     tset.set_mesh_map_resource(ts.MeshMapUsage.Normal, nid)
+    _check_files(job, files, 2 ** job.work_size_log2, 'fake normal')
+    _check(job, 'normal mesh map assigned', tset.get_mesh_map_resource(ts.MeshMapUsage.Normal) is not None,
+           tset.get_mesh_map_resource(ts.MeshMapUsage.Normal))
     _say('fake normal set as the Normal mesh map')
 
 
@@ -309,11 +383,15 @@ def bake(job: PropJob, on_done=None):
 
     def _ended(evt):
         event.DISPATCHER.disconnect(event.BakingProcessEnded, _ended)
-        _say('bake ended: %s' % getattr(evt, 'status', evt))
+        status = str(getattr(evt, 'status', evt))
+        _say('bake ended: %s' % status)
+        _check(job, 'bake finished', 'Success' in status, status)
+        missing = [u.name for u in usages if tset.get_mesh_map_resource(u) is None]
+        _check(job, 'baked maps present', not missing, 'missing: %s' % missing if missing else '%d maps' % len(usages))
         if on_done:
             on_done()
 
-    event.DISPATCHER.connect(event.BakingProcessEnded, _ended)
+    _connect(event.BakingProcessEnded, _ended)
     baking.bake_async(tset)
 
 
@@ -362,6 +440,11 @@ def material_oxidized_silver(job: PropJob):
         if opacity < 1.0:
             for c in chans:
                 f.set_opacity(opacity, c)
+        got = _uniform(f, ts.ChannelType.BaseColor)
+        _check(job, 'material %s colour' % name, isinstance(got, tuple) and all(abs(a - b) < 0.02 for a, b in zip(got, col)),
+               'set %s, read %s' % (col, got))
+        if mask:
+            _check(job, 'material %s mask' % name, f.has_mask() and len(f.mask_effects()) > 0, '%d mask effect(s)' % len(f.mask_effects()))
         _say('material layer %s (mask %s)' % (name, mask))
 
 
@@ -379,7 +462,12 @@ def export_unity(job: PropJob):
             _ch('B', 'virtualMap', NORMAL_VIRTUAL, 'B')]),
     ]
     job.files['unity'] = _export(job, maps, job.size_log2, 'unity')
-    project.save_as(os.path.join(job.out_dir, job.name + '.spp'))
+    _check_files(job, job.files['unity'], 2 ** job.size_log2, 'unity export', need_alpha=('MetallicSmoothness',))
+    names = sorted(os.path.basename(f) for f in job.files['unity'])
+    _check(job, 'unity export: all three maps', all(any(t in n for n in names) for t in ('AlbedoTransparency', 'MetallicSmoothness', '_Normal')), names)
+    spp = os.path.join(job.out_dir, job.name + '.spp')
+    project.save_as(spp)
+    _check(job, 'project saved', os.path.isfile(spp) and os.path.getsize(spp) > 0, spp)
     return job.files['unity']
 
 
@@ -398,5 +486,5 @@ def run_all(job: PropJob):
         normal_pass(job)
         bake(job, on_done=_after_bake)
 
-    event.DISPATCHER.connect(event.ProjectEditionEntered, _go)
+    _connect(event.ProjectEditionEntered, _go)
     setup(job)

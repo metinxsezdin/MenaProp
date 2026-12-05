@@ -55,7 +55,15 @@ def _later(ms, fn):
 
 def _finish(ok, err=''):
     with open(os.path.join(JOB['out_dir'], 'done.json'), 'w', encoding='utf-8') as f:
-        json.dump({'ok': ok, 'error': err, 'painter': app.version()}, f, indent=1)
+        checks = []
+        try:
+            with open(os.path.join(JOB['out_dir'], 'checks.json'), encoding='utf-8') as cf:
+                checks = json.load(cf)
+        except (OSError, ValueError):
+            pass
+        failed = [c['check'] for c in checks if not c.get('ok')]
+        json.dump({'ok': ok and not failed, 'error': err, 'painter': app.version(),
+                   'checks_passed': sum(1 for c in checks if c.get('ok')), 'checks_failed': failed}, f, indent=1)
     if JOB.get('quit', True):
         _later(1500, app.close)
 
@@ -217,6 +225,7 @@ def _run_stages():
             def _entered(_e):
                 event.DISPATCHER.disconnect(event.ProjectEditionEntered, _entered)
                 _later(500, _guard(lambda: (pf.setup_layers(pj), _log('stage setup ok'), _wait_idle(nxt))))
+            _timers.append(_entered)          # Painter holds event callbacks weakly: keep it alive
             event.DISPATCHER.connect(event.ProjectEditionEntered, _entered)
             ui.get_main_window().showMaximized()
             pf.setup(pj)

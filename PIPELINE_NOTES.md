@@ -18,6 +18,16 @@ nc: "bunu 100 kere yapacağız". Every run adds what was learned here. Short, da
 
 ## Rules learned
 
+- 2026-12-05 Painter now runs HIDDEN and is always closed: substance/run_hidden.py (called by run_job.ps1) starts it on
+  its own Windows desktop inside a Job Object with KILL_ON_JOB_CLOSE. Tested: normal job (closed itself, 0 processes
+  left), forced 15 s timeout (killed, hung_<time>.png saved, done.json says timeout), runner killed hard mid-job
+  (Windows closed Painter + QtWebEngineProcess within 3 s). Screen capture during the run showed no Painter window.
+  NOT verified: that PrintWindow captures the 3D viewport content (the timeout shot was taken while Painter was loading).
+- 2026-12-05 Read-back checks after every Painter step (prop_fakebake._check -> checks.json, summary in done.json):
+  base colour source, anchor, normal depth, height source, fake-normal file size, normal mesh map, bake status + 6 maps,
+  material colours (compared in sRGB: Painter returns linear) and masks, Unity files (size, alpha in MetallicSmoothness),
+  saved .spp. First run: 23/23 passed. Event callbacks are kept alive (Painter holds them weakly).
+
 - 2026-12-05 A teammate runs Windows Enterprise LTSC: no winget. The installer now falls back to direct downloads: it reads
   the official installer URL + SHA-256 from Microsoft's winget-pkgs manifests on GitHub, downloads from the vendor, checks
   the hash, installs silently (inno / burn / msi / portable). Verified here in test mode only (plans for all 5 programs,
@@ -112,12 +122,30 @@ nc: "bunu 100 kere yapacağız". Every run adds what was learned here. Short, da
 
 ## Later (noted, not scheduled)
 
+- 2026-12-05 (nc, optional, future): Substance Designer offline tools (sbsrender) to render maps from an SBSAR without
+  opening Painter, if the oxidized silver is kept as an SBSAR. Seen in the teammate's 3d-skills-mcp repo (designer-offline).
+
 - 2026-12-05 (nc): the Tripo MCP may become our own custom one later. We also want an option to generate models AND
   images LOCALLY (no cloud). Keep the Tripo steps behind one place in the runbook so the backend can be swapped.
 - 2026-12-05 (nc): look at https://github.com/metinxsezdin/3d-skills-mcp (teammate's repo) for anything useful;
   a separate agent reviews it, findings go here.
-  5 Dec: review blocked. The repo is not readable without sign-in (anonymous clone asks for a login, public API returns 404):
-  private, or the name is different. Needs access for nc's GitHub account or a zip from the teammate.
+  5 Dec, reviewed read-only by a background agent (clone with nc's sign-in; nothing installed or run). Findings, as read from the files:
+  - It is a set of three MCP adapters (Python, forks of the public dcc-mcp adapters, alpha): Substance 3D PAINTER, Substance 3D DESIGNER, SpeedTree.
+    No Tripo, no local model/image generation, no Blender/Maya/Unity, no retopology or UV code.
+  - Painter MCP covers our Painter step except the normal-from-base-colour trick: project, bake_mesh_maps (waits on Painter's bake event),
+    fill/paint layers, smart material, masks incl. smart masks, generators, export preset + export, camera, and a tool that runs a Python file
+    inside Painter (that one could carry our fake-bake code). No filter / levels / anchor tools.
+  - Worth copying without installing anything: packages/painter/docs/live-painter-findings.md (API pitfalls: setting active_channels resets
+    a layer's sources; event callbacks are weak references; get_active_stack can raise on a hidden desktop), read-back-after-every-change,
+    export verification (files exist, PNG size matches), and tools/hidden_painter.py (Painter on a hidden desktop + viewport screenshots:
+    fixes our open "shots" problem and keeps windows off the screen).
+  - Designer offline tools can render an SBSAR to maps with no Painter (needs the Substance command-line tools).
+  - Risks / unknowns: the real server is the external package dcc-mcp-core (bind address, auth, telemetry not visible in this repo);
+    execute_materialized_script is not a sandbox; its installer writes a loader into Painter's python/startup (same folder as our hook, so
+    every Painter start would also start the MCP server); findings were made on Painter 12.2 / Windows 11, we run 11.0.2 / Windows 10.
+  - Suggested order: 1) adopt the findings + patterns in our hook, 2) try hidden_painter.py around our unattended run,
+    3) trial the Painter MCP on a throwaway profile only after reading dcc-mcp-core and with nc's OK.
+  Local clone for reference: scratchpad review_3d_skills/repo (temporary).
 
 - 2026-12-05 (nc, "ileriye not, simdilik ignore"): export textures at 4K from Substance and downscale afterwards;
   later the downscale should be one click in the panel artifact.
