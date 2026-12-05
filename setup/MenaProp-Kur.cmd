@@ -209,13 +209,12 @@ foreach ($r in $report) {
 }
 $bad = @($report | Where-Object { -not $_.Ok })
 if ($bad.Count -eq 0 -and -not $test) {
-    Say 'Her sey hazir. Panel ve Claude aciliyor.' 'Green'
+    Say 'Her sey hazir. Claude aciliyor.' 'Green'
     Start-Process (Join-Path $dest 'MenaProp.cmd') -WorkingDirectory $dest
-    Start-Process cmd -ArgumentList '/k', ('cd /d "' + $dest + '" && claude')
     Write-Host ''
-    Write-Host 'Bundan sonra: masaustundeki MenaProp kisayoluna cift tikla.'
-    Write-Host 'Kullanim: gorseli panele surukle, "Siraya ekle"ye bas, Claude penceresine  paneli isle  yaz.'
-    Write-Host 'Claude ilk acilista giris ister: ekrandaki adimlari izle.'
+    Write-Host 'Claude ilk acilista giris ister: ekrandaki adimlari izle. Panelin linkini sorarsa yapistir.'
+    Write-Host 'Bundan sonra: masaustundeki MenaProp kisayoluyla Claude''u ac, acik birak.'
+    Write-Host 'Kullanim: panelde gorseli birak, "Siraya ekle"ye bas. Claude isi kendisi alir.'
 }
 elseif ($bad.Count -gt 0) {
     Say 'Eksikler var. Kirmizi satirlari duzelt, sonra bu dosyaya tekrar cift tikla.' 'Yellow'

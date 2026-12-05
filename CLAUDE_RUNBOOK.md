@@ -7,29 +7,36 @@ Rules that always hold: 5000 faces is the total for a prop (never raise face_lim
 relief comes from the normal map; show the model picture after every run; keep failed attempts; close Painter after a job.
 Never write keys, tokens, signed URLs or e-mail addresses into files, job records or commit messages.
 
-## Two queues, kept the same
+## Where jobs come from
 
-- LOCAL: `%LOCALAPPDATA%/PropPipeline/jobs/<id>.json` (one file per job; edit the JSON directly, write atomically),
-  heartbeat `%LOCALAPPDATA%/PropPipeline/worker.json` {state, lastSeen (ms), note}. Folders: `config.json` there (inbox, runs).
-  Picture fields (`thumb`, `results.sheet/preview/maps`) hold absolute file paths inside the inbox or runs folder.
-- ARTIFACT (only if config.json has `artifact_slug`; skip it otherwise): db collection `jobs`, docs `meta/worker`, `meta/config`. Picture fields hold asset ids (`upload_asset`).
-Every job must end up in both: when a job is picked up from one queue, create its twin in the other (same name, file,
-settings, createdAt; add `twin: <other id>`), and write status / step / results / log to both at the end.
+The only queue is the Prop Panel artifact on claude.ai (its database: collection `jobs`, docs `meta/worker`, `meta/config`).
+There is no local panel. The panel's link is in %LOCALAPPDATA%/PropPipeline/config.json as `artifact_url` (slug: the
+`artifact_slug` field, or read it with `get_artifact` from the link). If it is missing, ask the user once for the panel
+link and store both fields there. Never write the link into the repository.
+
+You are started (or woken) in three ways; all mean "process the queue":
+- the user added a job in the panel: the panel sends a comment to Claude, which arrives in this session;
+- the session starts (MenaProp shortcut);
+- a `/loop` tick while the session waits.
 
 ## Loop
 
-1. Read queued jobs from both: list the local jobs folder; `db_query` collection `jobs` where status == "queued".
-2. Mark the worker "working" in both places. For the job: status "working", step.
-3. Do the job (below). After each stage update `step`; append short lines to `log` (keep under 30).
-4. Results: local = file paths; artifact = `upload_asset` (from disk) and the returned ids.
-5. Finish: status "done" or "failed" (+ `error`), `stats.tris`, `credits`, `outDir`, in both. Worker back to idle in both.
-6. Also send the model sheet and render to the user with SendUserFile, and add a row to the owner's local run notes if this machine has them.
-Never read image assets back with read_asset (base64 floods the context): the full-size file is in the inbox folder.
-db_write needs ifVersion for existing documents; send one db_write at a time.
+1. `db_whoami` for your own user id. `db_query` collection `jobs` where status == "queued", oldest first. Take only jobs
+   whose `owner` is your user id (or that have no owner, if the user agrees): every person runs jobs on their own
+   computer with their own Tripo account and credits.
+2. `db_write` merge `meta/worker` {state: "working", lastSeen: <ms>, note}. For the job: status "working", step.
+3. Input picture: `read_asset` with the job's `image` id (full size; `thumb` is only a preview). The client saves a copy
+   under the session scratchpad `artifact-files/<slug>/<id>.<ext>`; copy that file into the run folder. Read it once.
+4. Do the job (below). After each stage update `step`; append short lines to `log` (keep under 30).
+5. Results: `upload_asset` the model sheet, render and maps from disk; write their ids into `results` {sheet, preview, maps}.
+6. Finish: status "done" or "failed" (+ `error`), `stats.tris`, `credits`, `outDir`. `meta/worker` back to idle.
+   If the job came in as a comment to Claude, reply in that thread in one line (done / failed and why).
+7. Also send the model sheet and render to the user with SendUserFile.
+db_write needs ifVersion for existing documents; send one db_write at a time. Never read the same image asset twice.
 
 ## Job kind "prompt"
 
-Open `<inbox>/<file>` (the concept render), look at it, and write the filled prompt from
+Open the input picture (step 3 above), look at it, and write the filled prompt from
 `prompts/flatten_sheet_prompt.md` (current version) into the job's `prompt` field. Add a part list only if the object
 needs one. No credits, no Tripo.
 

@@ -18,6 +18,29 @@ nc: "bunu 100 kere yapacağız". Every run adds what was learned here. Short, da
 
 ## Rules learned
 
+- 2026-12-05 (nc) NO LOCAL PANEL, NO "paneli isle". The panel is only the claude.ai artifact. "Sıraya ekle" uploads the full
+  image (asset `image`) + preview (`thumb`), stores the job with `owner` = the user's id, and wakes Claude with
+  comments.sendToClaude. Each job runs on the computer of the person who added it (their own Claude only takes jobs
+  whose owner is them; Tripo credits are theirs). MenaProp.cmd opens Claude Code as the worker with `/loop 3m` as a
+  fallback. read_asset saves the image into the session scratchpad (artifact-files/<slug>/<id>.<ext>), so the worker
+  gets the full file without any shared folder. Untested: the comment wake (platform says only the sender's own
+  watching session is woken) and `/loop` given as the initial claude prompt.
+
+- 2026-12-05 TRIPO MCP BILLING (official MCP Guide, read from nc's PDF capture): MCP spends the Studio subscription credits from
+  the same pool as the web app, same per-task cost. FREE TRIALS AND FREE RETRIES DO NOT APPLY THROUGH MCP; a retry is a new job
+  at full price. Every step is its own job and charge (model + texture = 2 charges), so go step by step and check each result.
+  MCP results do NOT appear in the Studio web asset library: download right away (links expire). Authorization lapses after
+  30 days of no use (re-login: claude mcp login tripo). Not in MCP: segmentation by part name (granularity only), standard
+  remesh (smart low-poly is available), Agentic Canvas workflows. Our account: individual Max plan.
+- 2026-12-05 Tripo MAX plan (nc's screenshot of the plan page): 25,000 credits/month shared by Studio and MCP; 100 concurrent
+  tasks (Basic 1, Pro 10) -> 4 candidate models can run in parallel through MCP; web-only perks that do NOT carry to MCP:
+  unlimited free retries, batch of up to 30 models, unlimited AI image generation (Nano Banana, GPT Image, Midjourney: use it
+  for the parts sheet), 8K textures unlimited; private models + commercial use; Team plan has NO MCP. Price shown: EUR 33/month
+  billed yearly. Rough capacity: full run ~45 cr -> ~550 props/month; 4 candidates + 1 texture ~150 cr -> ~165 props/month.
+  To test once Max is active (no credits): can MCP list/get models that were generated in the web app?
+  Also: model storage Free 10 / paid unlimited (our current account looks Free: ~6 models made on 5 Dec); exports Free 15 per
+  month and H2.5 only, Max unlimited + batch export (we download model_url directly, so the export quota does not hit us today).
+
 - 2026-12-05 Painter now runs HIDDEN and is always closed: substance/run_hidden.py (called by run_job.ps1) starts it on
   its own Windows desktop inside a Job Object with KILL_ON_JOB_CLOSE. Tested: normal job (closed itself, 0 processes
   left), forced 15 s timeout (killed, hung_<time>.png saved, done.json says timeout), runner killed hard mid-job
@@ -149,6 +172,7 @@ nc: "bunu 100 kere yapacağız". Every run adds what was learned here. Short, da
 
 - 2026-12-05 (nc, "ileriye not, simdilik ignore"): export textures at 4K from Substance and downscale afterwards;
   later the downscale should be one click in the panel artifact.
+| 2026-12-05 | panel dry run (`trial_lantern`, prompt job) | fresh clone of the GitHub repo, local panel, image dropped + job queued through the panel API, worker steps done by following CLAUDE_RUNBOOK.md literally | worked: job queued -> working -> done, prompt shown in the panel with a copy button. Not tested: a full run queued from the panel, a fresh Claude Code session as the worker, the artifact queue | 0 |
 
 ## Open problems
 

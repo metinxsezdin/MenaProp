@@ -14,19 +14,20 @@ The same file is in this repository as `setup/MenaProp-Kur.cmd`.
 
 ## Start
 
-Double-click `MenaProp.cmd`. The first start runs a short setup on this machine (finds Substance Painter and Blender,
-installs the Painter job hook, creates the inbox and runs folders); after that it only opens the local panel at
-`http://127.0.0.1:8765`. Keep the window open while you use the panel.
+Double-click `MenaProp.cmd` (the desktop shortcut after installing). It opens Claude Code in this folder as the MenaProp
+worker; keep that window open. The first start runs a short setup (finds Substance Painter and Blender, installs the
+Painter job hook).
 
-The panel has two versions made from the same page (`panel/index.html`): the local one (this computer; a dropped image
-is saved into the inbox by itself) and the claude.ai artifact (phone, any device), whose link the owner shares.
+The control panel is the Prop Panel artifact on claude.ai (the owner shares its link). It works from a phone or a
+computer. Each job runs on the computer of the person who added it: the panel records who added it, and every person's
+own Claude takes only their own jobs, with their own Tripo account and credits.
 
 ## How it runs
 
-The panel is a job queue. Drop an image, choose "Flatten prompt'u yaz" or "Full proses", add it, then tell your
-Claude Code session to process the panel ("paneli isle"). Claude follows `CLAUDE_RUNBOOK.md` and writes status, the
-model picture and the render back to the panel. Tripo steps use your own Tripo account and credits (Tripo Studio MCP
-connected in Claude Code).
+Drop an image in the panel, choose "Flatten prompt'u yaz" or "Full proses", press "Sıraya ekle". The panel uploads the
+image, adds the job and sends a comment to Claude, which wakes your Claude window; Claude also checks the queue every
+few minutes. Claude follows `CLAUDE_RUNBOOK.md` and writes status, the model picture and the render back to the panel.
+Nobody has to type anything into Claude.
 
 ## Needs
 
@@ -37,10 +38,10 @@ and stores them in `%LOCALAPPDATA%\PropPipeline\config.json`; run `install.ps1` 
 
 | Path | What |
 |---|---|
-| `MenaProp.cmd` | launcher: one-time setup, then the local panel |
+| `MenaProp.cmd` | opens Claude Code as the MenaProp worker (one-time setup on first start) |
 | `setup/MenaProp-Kur.cmd` | automatic installer for a new computer (also offered by the panel) |
 | `install.ps1` | per-machine setup |
-| `panel/` | the control panel page and its local server (127.0.0.1 only, token protected) |
+| `panel/` | source of the Prop Panel artifact page, and the script that embeds the installer in it |
 | `prompts/flatten_sheet_prompt.md` | Higgsfield prompt for the flat parts sheet |
 | `tripo/` | download + prepare a Tripo model, Blender helpers |
 | `substance/` | unattended Painter runner (hidden desktop, always closed afterwards, read-back checks) and the fake-bake stages |
