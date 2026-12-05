@@ -18,6 +18,11 @@ nc: "bunu 100 kere yapacağız". Every run adds what was learned here. Short, da
 
 ## Rules learned
 
+- 2026-12-05 (nc) New users install with the AUTOMATIC INSTALLER: setup/MenaProp-Kur.cmd (winget installs, clone, Tripo MCP,
+  setup, desktop shortcut). The panel offers it as MenaProp-Kur.zip. After editing the .cmd run
+  `python panel/embed_installer.py` from Tools/props to re-embed it in panel/index.html, then republish the artifact.
+  All user-facing instructions must be written so that the least technical person on the team can follow them.
+
 - 2026-12-05 (nc) ACCESS MODEL, simplified: the key-file lock was more than needed ("o kadar manyak onlem lazim degildi").
   Access = having the claude.ai artifact link (nc shares it). GitHub repo stays PRIVATE and is NOT deleted or force-pushed;
   people who use it install it themselves. The plain packaged version stays on the Drive folder.

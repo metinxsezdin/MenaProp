@@ -4,6 +4,14 @@ Concept image in, game-ready prop textures out: flat parts sheet (Higgsfield) ->
 Substance 3D Painter (normal from base colour, baked maps, oxidized silver) -> Unity URP textures.
 First working version, tested on one lantern.
 
+## Install on a new computer
+
+Open the control panel artifact (the owner shares its link) and press "Kurucuyu indir". The downloaded
+`MenaProp-Kur.cmd` installs what is missing with winget (Git, Python, ImageMagick, Blender, Claude Code), downloads
+this repository into `Documents\MenaProp`, connects Tripo, runs the one-time setup, puts a shortcut on the desktop and
+opens the panel. It is safe to run again. Substance 3D Painter must be installed by hand (Adobe account).
+The same file is in this repository as `setup/MenaProp-Kur.cmd`.
+
 ## Start
 
 Double-click `MenaProp.cmd`. The first start runs a short setup on this machine (finds Substance Painter and Blender,
@@ -30,6 +38,7 @@ and stores them in `%LOCALAPPDATA%\PropPipeline\config.json`; run `install.ps1` 
 | Path | What |
 |---|---|
 | `MenaProp.cmd` | launcher: one-time setup, then the local panel |
+| `setup/MenaProp-Kur.cmd` | automatic installer for a new computer (also offered by the panel) |
 | `install.ps1` | per-machine setup |
 | `panel/` | the control panel page and its local server (127.0.0.1 only, token protected) |
 | `prompts/flatten_sheet_prompt.md` | Higgsfield prompt for the flat parts sheet |

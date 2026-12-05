@@ -124,9 +124,11 @@ ol#setup>li{margin:12px 0}ol#setup ul{margin:6px 0;padding-left:18px}
     <p class="note" style="margin-top:8px">Tripo adımları kredi harcar (bir full proses için referans değer yaklaşık 45).</p>
   </section>
   <section class="card">
-    <h2>Kurulum: ilk kez kuranlar için, adım adım</h2>
-    <ol class="how" id="setup"></ol>
-    <p class="note" style="margin-top:8px">Kurulum bir kere yapılır, yaklaşık 20 dakika sürer. Sonraki günlerde sadece 6, 7 ve 8. adımlar.</p>
+    <h2>Kurulum: yeni bilgisayar</h2>
+    <ol class="how" id="auto"></ol>
+    <details style="margin-top:12px"><summary>Kurucu çalışmazsa: elle kurulum, adım adım</summary>
+      <ol class="how" id="setup" style="margin-top:8px"></ol>
+    </details>
   </section>
 </div>
 <div class="box" id="box" role="dialog" aria-label="Büyük görsel"><img id="boxImg" alt=""></div>
@@ -298,6 +300,41 @@ function renderJobs(){
 $('box').addEventListener('click', () => $('box').classList.remove('on'));
 document.addEventListener('keydown', e => { if (e.key === 'Escape') $('box').classList.remove('on'); });
 
+// ---------- automatic installer (built from setup/MenaProp-Kur.cmd; do not edit here)
+const INSTALLER = "@echo off\ntitle MenaProp Kurulum\nrem MenaProp automatic installer. Double-click it. It installs what is missing (Git, Python, ImageMagick, Blender,\nrem Claude Code) with winget, downloads MenaProp into Documents\\MenaProp, connects Tripo, runs the one-time setup,\nrem puts a shortcut on the desktop and opens the panel. Safe to run again: it skips what is already there.\npowershell -NoProfile -ExecutionPolicy Bypass -Command \"$f='%~f0'; $s=[IO.File]::ReadAllText($f,[Text.Encoding]::UTF8); iex $s.Substring($s.LastIndexOf('#PS-START'))\"\necho.\npause\nexit /b\n#PS-START\n$ErrorActionPreference = 'Continue'\n$repo = 'https://github.com/velocinaci/MenaProp'\n$test = $env:MENAPROP_KUR_TEST -eq '1'          # test mode: no logins, no windows, temp folder\n$report = @()\n\nfunction Say($t, $c = 'Cyan') { Write-Host ''; Write-Host ('== ' + $t) -ForegroundColor $c }\nfunction Note($name, $ok, $msg) { $script:report += [pscustomobject]@{ Name = $name; Ok = $ok; Msg = $msg } }\nfunction Refresh-Path { $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User') }\nfunction Have($c) { [bool](Get-Command $c -ErrorAction SilentlyContinue) }\nfunction Have-Python { $p = Get-Command python -ErrorAction SilentlyContinue; [bool]($p -and $p.Source -notlike '*WindowsApps*') }\nfunction Have-Blender { [bool](Get-ChildItem (Join-Path $env:ProgramFiles 'Blender Foundation') -Filter blender.exe -Recurse -Depth 1 -ErrorAction SilentlyContinue) -or (Have blender) }\nfunction Have-Painter {\n    foreach ($r in @((Join-Path $env:ProgramFiles 'Adobe'), (Join-Path $env:ProgramFiles 'Allegorithmic'))) {\n        if (Get-ChildItem $r -Directory -Filter '*Substance 3D Painter*' -ErrorAction SilentlyContinue) { return $true }\n    }\n    return $false\n}\nfunction Install($name, $id, [scriptblock]$check) {\n    if (& $check) { Note $name $true 'zaten kurulu'; return }\n    Say ($name + ' kuruluyor (pencere acilirsa \"Evet\" de)...')\n    if ($test) { Note $name $false 'test modu: kurulmadi'; return }\n    winget install --id $id -e --silent --accept-source-agreements --accept-package-agreements\n    Refresh-Path\n    if (& $check) { Note $name $true 'kuruldu' } else { Note $name $false 'kurulamadi: elle kur' }\n}\n\nSay 'MenaProp kurulumu basliyor. Bu pencereyi kapatma.' 'Green'\nif (-not (Have winget)) {\n    Say 'winget bulunamadi.' 'Red'\n    Write-Host 'Microsoft Store''u ac, \"App Installer\" (Uygulama Yukleyicisi) ara, kur. Sonra bu dosyaya tekrar cift tikla.'\n    return\n}\n\nInstall 'Git' 'Git.Git' { Have git }\nInstall 'Python' 'Python.Python.3.12' { Have-Python }\nif (-not (Have-Python)) {       # installed but not on PATH yet: add it for this user\n    $py = Get-ChildItem (Join-Path $env:LOCALAPPDATA 'Programs\\Python') -Filter python.exe -Recurse -Depth 1 -ErrorAction SilentlyContinue | Select-Object -First 1\n    if ($py) {\n        $dir = $py.DirectoryName\n        $u = [Environment]::GetEnvironmentVariable('Path', 'User')\n        if ($u -notlike ('*' + $dir + '*')) { [Environment]::SetEnvironmentVariable('Path', ($dir + ';' + $u), 'User') }\n        Refresh-Path\n        $report = @($report | Where-Object { $_.Name -ne 'Python' }); Note 'Python' (Have-Python) 'kuruldu, PATH ayarlandi'\n    }\n}\nInstall 'ImageMagick' 'ImageMagick.ImageMagick' { Have magick }\nInstall 'Blender' 'BlenderFoundation.Blender' { Have-Blender }\nInstall 'Claude Code' 'Anthropic.ClaudeCode' { Have claude }\n\nif (Have-Painter) { Note 'Substance 3D Painter' $true 'kurulu' }\nelse { Note 'Substance 3D Painter' $false 'KURULU DEGIL: Adobe Creative Cloud''dan kur, bir kere ac-kapat, sonra bu dosyayi tekrar calistir' }\n\n# ---- the package\n$dest = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'MenaProp'\nif ($test) { $dest = Join-Path $env:TEMP 'MenaProp_kur_test' }\nif (Have git) {\n    if (Test-Path (Join-Path $dest '.git')) { Say 'MenaProp guncelleniyor...'; git -C $dest pull --ff-only }\n    else { Say 'MenaProp indiriliyor (GitHub giris penceresi acilirsa giris yap)...'; git clone $repo $dest }\n}\nif (Test-Path (Join-Path $dest 'MenaProp.cmd')) { Note 'MenaProp paketi' $true $dest }\nelse {\n    Note 'MenaProp paketi' $false 'indirilemedi'\n    Say 'Paket indirilemedi.' 'Red'\n    Write-Host 'En sik sebep: GitHub davetini kabul etmedin. E-postandaki \"Accept invitation\" dugmesine bas, sonra bu dosyayi tekrar calistir.'\n}\n\n# ---- Tripo for Claude Code\nif ((Have claude) -and -not $test) {\n    Say 'Tripo, Claude Code''a baglaniyor...'\n    $list = (claude mcp list 2>&1 | Out-String)\n    if ($list -notmatch 'tripo') { claude mcp add --transport http --scope user tripo https://msapi.tripo3d.ai/mcp }\n    Write-Host 'Simdi tarayici acilacak: KENDI Tripo hesabinla giris yap, sonra bu pencereye don.' -ForegroundColor Yellow\n    claude mcp login tripo\n    Note 'Tripo baglantisi' $true 'eklendi (giris yapmadiysan: claude mcp login tripo)'\n}\n\n# ---- one-time machine setup, shortcut, start\nif (Test-Path (Join-Path $dest 'install.ps1')) {\n    Say 'Bilgisayar ayari yapiliyor (Painter ve Blender bulunuyor)...'\n    & (Join-Path $dest 'install.ps1')\n    if (-not $test) {\n        $lnk = Join-Path ([Environment]::GetFolderPath('Desktop')) 'MenaProp.lnk'\n        $sh = New-Object -ComObject WScript.Shell\n        $s = $sh.CreateShortcut($lnk); $s.TargetPath = (Join-Path $dest 'MenaProp.cmd'); $s.WorkingDirectory = $dest; $s.Save()\n        Note 'Masaustu kisayolu' $true 'MenaProp'\n    }\n}\n\nSay 'OZET' 'Green'\nforeach ($r in $report) {\n    if ($r.Ok) { Write-Host ('  [TAMAM] ' + $r.Name + ': ' + $r.Msg) -ForegroundColor Green }\n    else { Write-Host ('  [EKSIK] ' + $r.Name + ': ' + $r.Msg) -ForegroundColor Red }\n}\n$bad = @($report | Where-Object { -not $_.Ok })\nif ($bad.Count -eq 0 -and -not $test) {\n    Say 'Her sey hazir. Panel ve Claude aciliyor.' 'Green'\n    Start-Process (Join-Path $dest 'MenaProp.cmd') -WorkingDirectory $dest\n    Start-Process cmd -ArgumentList '/k', ('cd /d \"' + $dest + '\" && claude')\n    Write-Host ''\n    Write-Host 'Bundan sonra: masaustundeki MenaProp kisayoluna cift tikla.'\n    Write-Host 'Kullanim: gorseli panele surukle, \"Siraya ekle\"ye bas, Claude penceresine  paneli isle  yaz.'\n    Write-Host 'Claude ilk acilista giris ister: ekrandaki adimlari izle.'\n}\nelseif ($bad.Count -gt 0) {\n    Say 'Eksikler var. Kirmizi satirlari duzelt, sonra bu dosyaya tekrar cift tikla.' 'Yellow'\n}\n";
+function crc32(u8){ let crc = ~0; for (let i = 0; i < u8.length; i++){ let c = (crc ^ u8[i]) & 0xff; for (let k = 0; k < 8; k++) c = c & 1 ? (c >>> 1) ^ 0xEDB88320 : c >>> 1; crc = (crc >>> 8) ^ c; } return (~crc) >>> 0; }
+function zipOne(name, data){
+  const n = new TextEncoder().encode(name), crc = crc32(data);
+  const lh = new DataView(new ArrayBuffer(30)); lh.setUint32(0, 0x04034b50, true); lh.setUint16(4, 20, true); lh.setUint16(6, 0x0800, true); lh.setUint16(12, 0x21, true); lh.setUint32(14, crc, true); lh.setUint32(18, data.length, true); lh.setUint32(22, data.length, true); lh.setUint16(26, n.length, true);
+  const cd = new DataView(new ArrayBuffer(46)); cd.setUint32(0, 0x02014b50, true); cd.setUint16(4, 20, true); cd.setUint16(6, 20, true); cd.setUint16(8, 0x0800, true); cd.setUint16(14, 0x21, true); cd.setUint32(16, crc, true); cd.setUint32(20, data.length, true); cd.setUint32(24, data.length, true); cd.setUint16(28, n.length, true);
+  const end = new DataView(new ArrayBuffer(22)); end.setUint32(0, 0x06054b50, true); end.setUint16(8, 1, true); end.setUint16(10, 1, true); end.setUint32(12, 46 + n.length, true); end.setUint32(16, 30 + n.length + data.length, true);
+  return new Blob([lh.buffer, n, data, cd.buffer, n, end.buffer]);
+}
+let dlCap = null;
+async function saveInstaller(note){
+  const blob = zipOne("MenaProp-Kur.cmd", new TextEncoder().encode(INSTALLER.replace(/\r?\n/g, "\r\n")));
+  try {
+    if (dlCap){ await dlCap.save({filename: "MenaProp-Kur.zip", data: blob}); note.textContent = "İndirildi. İndirilenler klasörüne bak."; return; }
+    if (LOCAL){ const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "MenaProp-Kur.zip"; document.body.append(a); a.click(); a.remove(); note.textContent = "İndirildi. İndirilenler klasörüne bak."; return; }
+    note.textContent = "Bu görünümde indirme yapılamıyor. Aşağıdaki elle kurulumu kullan.";
+  } catch (e) { note.textContent = e && e.code === "declined" ? "İndirme iptal edildi." : "İndirilemedi (" + (e && e.code ? e.code : "hata") + "). Aşağıdaki elle kurulumu kullan."; }
+}
+function autoCard(){
+  const root = $("auto"); root.replaceChildren();
+  const add = (...nodes) => { const e = el("li"); nodes.forEach(n => e.append(typeof n === "string" ? document.createTextNode(n) : n)); root.append(e); return e; };
+  const b = t => el("b", "", t);
+  const link = (t, u) => { const a = el("a", "", t); a.href = u; a.rel = "noopener noreferrer"; return a; };
+  add(b("GitHub davetini kabul et."), " E-postana \"invited you to collaborate\" diye bir mesaj geldi. Aç, yeşil \"Accept invitation\" düğmesine bas.");
+  add(b("Substance 3D Painter'ı kur."), " Bunu otomatik kuramıyoruz: ", link("Adobe'den", "https://www.adobe.com/products/substance3d/apps/painter.html"), " kendi hesabınla kur, bir kere aç ve kapat.");
+  const li = add(b("Kurucuyu indir."), " ");
+  const btn = el("button", "go", "Kurucuyu indir"); const note = el("span", "note", ""); const row = el("div", "row"); row.style.marginTop = "6px"; row.append(btn, note); li.append(row);
+  btn.addEventListener("click", () => saveInstaller(note));
+  add(b("Çalıştır."), " İnen MenaProp-Kur.zip dosyasını aç. İçindeki MenaProp-Kur dosyasını masaüstüne sürükle ve çift tıkla. Windows \"Bu dosyayı çalıştırmak istiyor musunuz?\" diye sorarsa \"Çalıştır\" de.");
+  add(b("Bekle ve sorulanlara \"Evet\" de."), " Siyah bir pencere açılır ve gerisini kendisi yapar: eksik programları kurar, MenaProp'u indirir, Tripo'yu bağlar. Arada GitHub ve Tripo giriş pencereleri açılır; giriş yap. Yaklaşık 10 dakika sürer.",
+      el("div", "kv", "Sonunda göreceğin şey: yeşil [TAMAM] satırları, sonra kendiliğinden açılan panel ve Claude penceresi, masaüstünde MenaProp kısayolu. Kırmızı [EKSIK] satırı varsa yanında ne yapacağın yazar; onu yap, dosyaya tekrar çift tıkla."));
+  add(b("Kullan."), " Görseli panele sürükle, \"Sıraya ekle\"ye bas. Sonra Claude penceresine ", b("paneli işle"), " yaz, Enter'a bas. Sonraki günlerde sadece masaüstündeki MenaProp kısayoluna çift tıkla.");
+}
+
 // ---------- setup card
 let setupRepo = null;
 function setupCard(repo){
@@ -381,6 +418,8 @@ function modeTexts(){
 }
 async function init(){
   setupCard('');
+  autoCard();
+  try { if (window.claude && window.claude.use) window.claude.use('downloads').then(d => { dlCap = d; }); } catch (e) {}
   try { store = LOCAL ? localStore() : await artifactStore(); } catch (e) { store = null; }
   modeTexts();
   if (!store){ setStatus('Veri bağlantısı kurulamadı. İşler görünmez, yeni iş eklenemez.', true); loaded = true; renderJobs(); refreshAdd(); return; }
