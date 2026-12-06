@@ -27,7 +27,7 @@ Built-in rules: the low-poly face limit is 500 to 50000 (5000 by default); the r
 | Blender | low-poly, colour bake, renders, Unity FBX | found automatically |
 | Substance 3D Painter | the bakes | found automatically; start it once by hand after installing |
 | Substance 3D Designer (incl. `sbsrender`) | the material | expected in `C:\Program Files\Adobe\Adobe Substance 3D Designer\`; elsewhere: set `PROP_SBSRENDER` to `sbsrender.exe`. Without it the app falls back to a Painter material with a warning, and the Material tab cannot rebuild |
-| ImageMagick | map packing, picture sheets | `magick` must work in a command prompt |
+| ImageMagick | map packing, picture sheets | **Install** on the setup screen gets it (below); found on PATH or in `C:\Program Files\ImageMagick-*` |
 | Claude Code, signed in with a claude.ai subscription | runs the Tripo step and every chat | the app removes API keys from its environment, so the chats always use the subscription, never the API |
 | Git for Windows | Claude Code on Windows uses its Bash | |
 | Prism 2.1.4.3 | the library and publishing | found in `C:\Program Files\Prism Pipeline\v*` (the old `C:\Program Files\Prism2` is only a fallback) |
@@ -58,7 +58,12 @@ Nothing is uploaded by the script.
 The first start shows one screen: the six pipeline stages as modules and the tools on a shelf. A tool that is found
 on the computer is patched to its stage with a cable. For one that is not, drag its plug into the socket or press
 its button: **Sign in** (Claude), **Connect** (Tripo, Higgsfield, Unity), **Locate…** / **Get** (Blender, Painter,
-Designer, ImageMagick). When every required socket is lit: "Create your first object". "Skip for now" opens the app
+Designer), **Install** (ImageMagick). Install downloads the newest `ImageMagick-<v>-Q16-HDRI-x64-dll.exe` from
+ImageMagick's GitHub release, checks it against the SHA-256 GitHub lists and that Windows sees a valid ImageMagick
+Studio LLC signature, and runs it silently; Windows asks once for permission (it installs for the whole computer). The
+header shows how far it is or why it stopped; "No" on Windows' question, a failed check or no internet leaves Get (the
+download page). winget is not used (Windows LTSC and some company PCs lack it). The app puts ImageMagick's folder on
+its own PATH, so no restart is needed. When every required socket is lit: "Create your first object". "Skip for now" opens the app
 anyway; the "Open setup" chip in the bell menu brings the screen back while something is missing.
 
 Required: Blender, Substance 3D Painter (start it once after installing), Substance 3D Designer, ImageMagick, Claude

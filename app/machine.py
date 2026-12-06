@@ -181,6 +181,169 @@ def find_git():
     return ''
 
 
+def find_magick():
+    """ImageMagick's magick.exe: on PATH, or in its install folder (Program Files/ImageMagick-<version>), which a program
+    started before ImageMagick was installed does not have on its PATH yet."""
+    p = shutil.which('magick')
+    if p:
+        return p
+    dirs = _installed('ImageMagick') + glob.glob(os.path.join(PF, 'ImageMagick*'))
+    return _newest(os.path.join(d, 'magick.exe') for d in dirs)
+
+
+def magick_on_path():
+    """Put ImageMagick's folder on this app's PATH when Windows has not (every `magick` the app and its runs start
+    then finds it). Returns magick.exe or ''."""
+    p = find_magick()
+    if p and not shutil.which('magick'):
+        os.environ['PATH'] = os.path.dirname(p) + os.pathsep + os.environ.get('PATH', '')
+    return p
+
+
+# ------------------------------------------------------------------ installing ImageMagick (free) from its own release
+# "Install" on the setup screen: the newest Windows installer from ImageMagick's GitHub release (ImageMagick-<v>-Q16-HDRI-
+# x64-dll.exe, what imagemagick.org recommends), checked against the SHA-256 GitHub gives for it, then run without
+# questions; Windows asks once for permission (it installs for the whole computer). winget is not used: Windows LTSC
+# and some company PCs do not have it.
+MAGICK_API = 'https://api.github.com/repos/ImageMagick/ImageMagick/releases/latest'
+MAGICK_DL = 'https://github.com/ImageMagick/ImageMagick/releases/download/'
+MAGICK_ASSET = r'ImageMagick-[0-9.]+-[0-9]+-Q16-HDRI-x64-dll\.exe'
+INSTALLS = {}                     # 'magick' -> {'state': running / failed / done, 'detail': ...}
+INSTALL_LOCK = threading.Lock()
+
+
+def _http(url, timeout=60):
+    import urllib.request
+    return urllib.request.urlopen(urllib.request.Request(url, headers={'User-Agent': 'MenaProp-setup',
+                                                                       'Accept': 'application/vnd.github+json'}), timeout=timeout)
+
+
+def magick_release():
+    """{name, url, sha256, size, version} of the newest ImageMagick Windows installer. Raises ValueError."""
+    import re
+    try:
+        with _http(MAGICK_API, 30) as r:
+            d = json.load(r)
+    except (OSError, ValueError) as e:
+        raise ValueError('GitHub could not be reached (%s).' % e)
+    for a in d.get('assets') or []:
+        name, url, dg = str(a.get('name') or ''), str(a.get('browser_download_url') or ''), str(a.get('digest') or '')
+        if re.fullmatch(MAGICK_ASSET, name):
+            if not url.startswith(MAGICK_DL) or not re.fullmatch(r'sha256:[0-9a-f]{64}', dg):
+                raise ValueError('The ImageMagick installer has no checksum on GitHub; use Get instead.')
+            return {'name': name, 'url': url, 'sha256': dg[7:], 'size': int(a.get('size') or 0),
+                    'version': str(d.get('tag_name') or '')}
+    raise ValueError('The newest ImageMagick release has no Windows installer; use Get instead.')
+
+
+def _download(rel, dst, progress):
+    """Download rel['url'] to dst, checking its SHA-256. Raises ValueError."""
+    import hashlib
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    part, h, got = dst + '.part', hashlib.sha256(), 0
+    try:
+        with _http(rel['url'], 120) as r, open(part, 'wb') as f:
+            for chunk in iter(lambda: r.read(1 << 20), b''):
+                f.write(chunk)
+                h.update(chunk)
+                got += len(chunk)
+                if rel['size']:
+                    progress('Downloading ImageMagick %s… %d%%' % (rel['version'], got * 100 // rel['size']))
+    except OSError as e:
+        raise ValueError('The download stopped (%s).' % e)
+    if h.hexdigest() != rel['sha256']:
+        os.remove(part)
+        raise ValueError('The downloaded installer is not the one GitHub lists (checksum differs); nothing was run.')
+    os.replace(part, dst)
+
+
+def _signed_by_imagemagick(exe):
+    """True when Windows says the file's signature is valid and it is ImageMagick Studio's."""
+    try:
+        p = subprocess.run(['powershell', '-NoProfile', '-NonInteractive', '-Command',
+                            '$s = Get-AuthenticodeSignature -LiteralPath $env:MP_SIGNED; "$($s.Status)|$($s.SignerCertificate.Subject)"'],
+                           capture_output=True, text=True, timeout=60, creationflags=NOWIN, stdin=subprocess.DEVNULL,
+                           env=dict(os.environ, MP_SIGNED=exe))
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    status, _, subject = p.stdout.strip().partition('|')
+    return status == 'Valid' and 'O=ImageMagick Studio LLC' in subject
+
+
+def _run_elevated(exe, args, timeout_ms=900000, verb='runas'):
+    """Run exe with administrator rights (Windows asks the user) and wait. Returns its exit code; None when the user said
+    no to Windows' question."""
+    from ctypes import wintypes
+
+    class SEI(ctypes.Structure):
+        _fields_ = [('cbSize', wintypes.DWORD), ('fMask', ctypes.c_ulong), ('hwnd', wintypes.HWND),
+                    ('lpVerb', wintypes.LPCWSTR), ('lpFile', wintypes.LPCWSTR), ('lpParameters', wintypes.LPCWSTR),
+                    ('lpDirectory', wintypes.LPCWSTR), ('nShow', ctypes.c_int), ('hInstApp', wintypes.HINSTANCE),
+                    ('lpIDList', ctypes.c_void_p), ('lpClass', wintypes.LPCWSTR), ('hkeyClass', wintypes.HKEY),
+                    ('dwHotKey', wintypes.DWORD), ('hIconOrMonitor', wintypes.HANDLE), ('hProcess', wintypes.HANDLE)]
+    shell32, k32 = ctypes.WinDLL('shell32', use_last_error=True), ctypes.WinDLL('kernel32', use_last_error=True)
+    shell32.ShellExecuteExW.argtypes, shell32.ShellExecuteExW.restype = [ctypes.POINTER(SEI)], wintypes.BOOL
+    k32.WaitForSingleObject.argtypes, k32.WaitForSingleObject.restype = [wintypes.HANDLE, wintypes.DWORD], wintypes.DWORD
+    k32.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+    k32.CloseHandle.argtypes = [wintypes.HANDLE]
+    ctypes.windll.ole32.CoInitializeEx(None, 2)              # ShellExecuteEx wants COM on its thread (apartment)
+    sei = SEI(cbSize=ctypes.sizeof(SEI), fMask=0x40 | 0x100, lpVerb=verb, lpFile=exe, lpParameters=args,
+              nShow=0)                                       # SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC, hidden
+    if not shell32.ShellExecuteExW(ctypes.byref(sei)):
+        if ctypes.get_last_error() == 1223:                 # ERROR_CANCELLED: "No" on Windows' question
+            return None
+        raise ValueError('The installer could not be started (Windows error %d).' % ctypes.get_last_error())
+    try:
+        if k32.WaitForSingleObject(sei.hProcess, timeout_ms) != 0:
+            raise ValueError('The installer did not finish in %d minutes.' % (timeout_ms // 60000))
+        code = wintypes.DWORD()
+        k32.GetExitCodeProcess(sei.hProcess, ctypes.byref(code))
+        return code.value
+    finally:
+        k32.CloseHandle(sei.hProcess)
+
+
+def install_magick():
+    """Start installing ImageMagick in the background (the setup screen shows how it goes, from INSTALLS['magick'])."""
+    with INSTALL_LOCK:
+        if (INSTALLS.get('magick') or {}).get('state') == 'running':
+            return
+        INSTALLS['magick'] = {'state': 'running', 'detail': 'Looking for the newest ImageMagick…'}
+
+    def say(text, state='running'):
+        INSTALLS['magick'] = {'state': state, 'detail': text}
+
+    def work():
+        exe = ''
+        try:
+            rel = magick_release()
+            exe = os.path.join(BASE, 'downloads', rel['name'])
+            _download(rel, exe, say)
+            if not _signed_by_imagemagick(exe):
+                return say('The downloaded installer is not signed by ImageMagick; nothing was run. Use Get instead.', 'failed')
+            say('Installing ImageMagick %s… Windows asks once for permission.' % rel['version'])
+            code = _run_elevated(exe, '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-')
+            if code is None:
+                return say('Windows was not allowed to install it. Press Install again and answer Yes.', 'failed')
+            if code != 0:
+                return say('The ImageMagick installer stopped (code %d). Try again, or use Get.' % code, 'failed')
+            if not magick_on_path():
+                return say('ImageMagick was installed, but magick.exe was not found. Check again, or use Get.', 'failed')
+            say('Installed', 'done')
+        except ValueError as e:
+            say(str(e), 'failed')
+        except Exception as e:  # noqa: BLE001 - the screen must not stay on "Installing" forever
+            say('The install failed: %s' % e, 'failed')
+        finally:
+            for p in (exe, exe + '.part'):
+                if p and os.path.isfile(p):
+                    try:
+                        os.remove(p)
+                    except OSError:
+                        pass
+    threading.Thread(target=work, daemon=True).start()
+
+
 def find_claude():
     for name in ('claude', 'claude.exe', 'claude.cmd'):
         p = shutil.which(name)
@@ -372,10 +535,18 @@ def checklist(root, hunyuan_ready, unity, higgsfield, skipped):
     req.append(_row('designer', 'Substance 3D Designer', 'ready' if ok(s) else 'missing',
                     'Found' if ok(s) else 'Paid Adobe app. Install it, then check again.',
                     [] if ok(s) else get('designer', 'Get Designer'), 'Builds the material'))
-    m = shutil.which('magick')
-    req.append(_row('magick', 'ImageMagick', 'ready' if m else 'missing',
-                    'Found' if m else 'Free. Install it, then check again.',
-                    [] if m else [_act('link:magick', 'Get', True)], 'Packs the texture maps'))
+    m, inst = magick_on_path(), INSTALLS.get('magick') or {}
+    why = 'Packs the texture maps'
+    if m:
+        req.append(_row('magick', 'ImageMagick', 'ready', 'Found', [], why))
+    elif inst.get('state') == 'running':
+        req.append(_row('magick', 'ImageMagick', 'installing', inst.get('detail') or 'Installing…', [], why))
+    else:
+        req.append(_row('magick', 'ImageMagick', 'missing',
+                        inst.get('detail') if inst.get('state') == 'failed' else
+                        'Free. Install downloads it from ImageMagick\'s GitHub and installs it (Windows asks once).',
+                        [_act('install:magick', 'Install', True), _act('link:magick', 'Get')], why))
+        req[-1]['error'] = inst.get('state') == 'failed'
     c = SLOW['claude']
     if c is None:
         req.append(_row('claude', 'Claude sign-in', 'checking', 'Checking…', [], 'Runs the chat and the model step'))

@@ -78,6 +78,8 @@ function toolState(t, R) {
   if (pending[t.id] && Date.now() - pending[t.id] > 180000) delete pending[t.id];
   let name = t.name;
   if (t.id === 'tripo' && ok && !/Tripo/.test(r.detail)) name = 'Hunyuan 3D';
+  if (r.state === 'installing')                   // ImageMagick being downloaded and installed (its detail says how far)
+    return {ok, name, status: 'Installing…', acts: [], detail: r.detail, wait: true};
   const status = ok ? 'Patched' : r.state === 'checking' ? 'Checking…' : pending[t.id] ? 'Patching…'
     : t.opt ? 'Later' : (NOT[t.id] || (/^Found/.test(r.detail) ? 'Start it once' : 'Not found'));
   const acts = r.actions.filter(a => !a.id.startsWith('later:') && a.id !== 'recheck');
@@ -103,6 +105,8 @@ function draw() {
     note = 'Next: plug in your own concept'; cls = 'ok'; on = !busy;
   }
   if (SETUP) ({h, sub, note, cls, btn, icon, on} = window.MP_SETUP.header());
+  const im = R.magick;                            // ImageMagick's install: how far it is, or why it stopped
+  if (!SETUP && im && (im.state === 'installing' || im.error)) { note = im.detail; cls = im.error ? 'bad' : ''; }
   if (err) { note = err; cls = 'bad'; }
   $('h').textContent = h; $('sub').textContent = sub; $('sub').title = sub;
   $('note').textContent = note; $('note').className = 'note ' + cls; $('note').title = note;

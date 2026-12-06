@@ -604,5 +604,124 @@ class InstallerTests(unittest.TestCase):
                 installed.install(self.payload({'MenaProp.exe': 'two'}), tgt=self.tgt)
 
 
+class MagickInstallTests(unittest.TestCase):
+    """"Install" for ImageMagick: the right file from its GitHub release, checked by SHA-256, run once; no network here,
+    nothing is really downloaded or installed."""
+    SHA = 'ab' * 32
+    ASSETS = [{'name': 'ImageMagick-7.1.2-36-Q16-x64-dll.exe', 'digest': 'sha256:' + 'cd' * 32,
+               'browser_download_url': machine.MAGICK_DL + '7.1.2-36/ImageMagick-7.1.2-36-Q16-x64-dll.exe', 'size': 5},
+              {'name': 'ImageMagick-7.1.2-36-portable-Q16-HDRI-x64.7z', 'digest': 'sha256:' + 'ef' * 32,
+               'browser_download_url': machine.MAGICK_DL + '7.1.2-36/x.7z', 'size': 5},
+              {'name': 'ImageMagick-7.1.2-36-Q16-HDRI-x64-dll.exe', 'digest': 'sha256:' + SHA,
+               'browser_download_url': machine.MAGICK_DL + '7.1.2-36/ImageMagick-7.1.2-36-Q16-HDRI-x64-dll.exe', 'size': 4}]
+
+    def setUp(self):
+        machine.INSTALLS.clear()
+        self.dl = tempfile.mkdtemp(prefix='menaprop_im_')
+
+    def http(self, body):
+        import io
+        return mock.patch.object(machine, '_http', lambda url, timeout=60: io.BytesIO(body))
+
+    def release(self, assets):
+        with self.http(json.dumps({'tag_name': '7.1.2-36', 'assets': assets}).encode()):
+            return machine.magick_release()
+
+    def test_the_hdri_dll_installer_is_picked(self):
+        r = self.release(self.ASSETS)
+        self.assertEqual((r['name'], r['sha256'], r['version']), ('ImageMagick-7.1.2-36-Q16-HDRI-x64-dll.exe', self.SHA, '7.1.2-36'))
+
+    def test_no_checksum_or_another_host_is_refused(self):
+        a = dict(self.ASSETS[2], digest='')
+        with self.assertRaises(ValueError):
+            self.release([a])
+        a = dict(self.ASSETS[2], browser_download_url='https://example.com/ImageMagick-7.1.2-36-Q16-HDRI-x64-dll.exe')
+        with self.assertRaises(ValueError):
+            self.release([a])
+        with self.assertRaises(ValueError):
+            self.release(self.ASSETS[:2])
+
+    def test_a_download_that_differs_is_not_kept(self):
+        import hashlib
+        dst = os.path.join(self.dl, 'im.exe')
+        good = {'url': 'u', 'size': 4, 'version': 'v', 'sha256': hashlib.sha256(b'MZok').hexdigest()}
+        with self.http(b'MZok'):
+            machine._download(good, dst, lambda t: None)
+        self.assertTrue(os.path.isfile(dst))
+        with self.http(b'evil'), self.assertRaises(ValueError):
+            machine._download(good, os.path.join(self.dl, 'bad.exe'), lambda t: None)
+        self.assertEqual(sorted(os.listdir(self.dl)), ['im.exe'])
+
+    def run_install(self, code, found='C:/Program Files/ImageMagick-7.1.2-Q16-HDRI/magick.exe', signed=True):
+        class Now:                                     # the background thread runs right away
+            def __init__(self, target, daemon=None):
+                self.target = target
+
+            def start(self):
+                self.target()
+        ran = []
+
+        def fake_download(rel, dst, progress):
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            open(dst, 'wb').close()
+        with mock.patch.object(machine, 'BASE', self.dl), mock.patch.object(machine.threading, 'Thread', Now), \
+                mock.patch.object(machine, 'magick_release', lambda: {'name': 'im.exe', 'version': '7.1.2-36'}), \
+                mock.patch.object(machine, '_download', fake_download), \
+                mock.patch.object(machine, '_signed_by_imagemagick', lambda exe: signed), \
+                mock.patch.object(machine, '_run_elevated', lambda exe, args: ran.append((exe, args)) or code), \
+                mock.patch.object(machine, 'magick_on_path', lambda: found):
+            machine.install_magick()
+        self.assertEqual(len(ran), 1 if signed else 0)
+        if not signed:
+            return machine.INSTALLS['magick']
+        self.assertIn('/VERYSILENT', ran[0][1])
+        self.assertFalse(os.path.isfile(os.path.join(self.dl, 'downloads', 'im.exe')))   # the installer is removed after
+        return machine.INSTALLS['magick']
+
+    def test_install_outcomes(self):
+        self.assertEqual(self.run_install(0)['state'], 'done')
+        r = self.run_install(None)                                            # "No" on Windows' question
+        self.assertEqual(r['state'], 'failed')
+        self.assertIn('answer Yes', r['detail'])
+        self.assertEqual(self.run_install(1)['state'], 'failed')
+        self.assertEqual(self.run_install(0, found='')['state'], 'failed')
+        r = self.run_install(0, signed=False)                                 # not ImageMagick's signature: not run
+        self.assertEqual(r['state'], 'failed')
+        self.assertIn('not signed', r['detail'])
+        self.assertFalse(os.path.isfile(os.path.join(self.dl, 'downloads', 'im.exe')))
+
+    def test_checklist_row(self):
+        with mock.patch.object(machine, 'refresh_slow', lambda *a, **k: None), \
+                mock.patch.object(machine, 'write_config', lambda root: machine.read_config()), \
+                mock.patch.object(machine, 'magick_on_path', lambda: ''):
+            row = lambda: {r['id']: r for r in server.setup_state()['required']}['magick']    # noqa: E731
+            self.assertEqual([a['id'] for a in row()['actions']], ['install:magick', 'link:magick'])
+            self.assertFalse(row()['error'])
+            machine.INSTALLS['magick'] = {'state': 'running', 'detail': 'Downloading ImageMagick 7.1.2-36… 40%'}
+            self.assertEqual((row()['state'], row()['detail'], row()['actions']), ('installing', 'Downloading ImageMagick 7.1.2-36… 40%', []))
+            machine.INSTALLS['magick'] = {'state': 'failed', 'detail': 'The download stopped.'}
+            self.assertEqual((row()['state'], row()['detail'], row()['error']), ('missing', 'The download stopped.', True))
+        with mock.patch.object(machine, 'magick_on_path', lambda: 'C:/x/magick.exe'), \
+                mock.patch.object(machine, 'refresh_slow', lambda *a, **k: None), \
+                mock.patch.object(machine, 'write_config', lambda root: machine.read_config()):
+            self.assertEqual({r['id']: r for r in server.setup_state()['required']}['magick']['state'], 'ready')
+
+    def test_found_in_its_install_folder(self):
+        d = os.path.join(self.dl, 'ImageMagick-7.1.2-Q16-HDRI')
+        os.makedirs(d)
+        open(os.path.join(d, 'magick.exe'), 'w').close()
+        with mock.patch.object(machine.shutil, 'which', lambda n: None), mock.patch.object(machine, 'PF', self.dl), \
+                mock.patch.object(machine, '_installed', lambda m: []), mock.patch.dict(os.environ, {'PATH': 'C:/nothing'}):
+            self.assertEqual(os.path.normcase(machine.magick_on_path()), os.path.normcase(os.path.join(d, 'magick.exe')))
+            self.assertTrue(os.environ['PATH'].startswith(d + os.pathsep))
+
+    def test_the_setup_screen_starts_it(self):
+        with mock.patch.object(machine, 'install_magick') as go, \
+                mock.patch.object(machine, 'refresh_slow', lambda *a, **k: None), \
+                mock.patch.object(machine, 'write_config', lambda root: machine.read_config()):
+            server.setup_act({'id': 'install:magick'}, 0)
+        go.assert_called_once_with()
+
+
 if __name__ == '__main__':
     unittest.main()

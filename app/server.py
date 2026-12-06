@@ -3381,6 +3381,8 @@ def setup_act(d, port):
         return setup_state(recheck=True)
     elif a.startswith('later:') and a[6:] in ('prism', 'unity', 'higgsfield', 'zbrush'):
         settings_set(setup_later=sorted(set(settings_get().get('setup_later') or []) | {a[6:]}))
+    elif a == 'install:magick':
+        machine.install_magick()
     elif a == 'claude-login':
         machine.claude_login()
     elif a == 'tripo-connect':
@@ -4229,6 +4231,7 @@ def start():
     """Start the server and the job worker in background threads. Returns (url, stop). Used by app/main.py (window)."""
     lock_state_folder()
     os.makedirs(APP_DIR, exist_ok=True)
+    machine.magick_on_path()          # ImageMagick installed but not on this app's PATH (installed later, PATH not set)
     load_jobs()
     costs_load()
     master_load()
