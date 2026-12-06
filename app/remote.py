@@ -207,7 +207,7 @@ PAIR_PAGE = """<!doctype html><html lang="en"><meta charset="utf-8"><meta name="
 <meta name="theme-color" content="#ececec"><link rel="apple-touch-icon" href="/logos/menaprop.png"><style>
 @font-face{font-family:Manrope;src:url(/fonts/Manrope.ttf) format("truetype");font-weight:200 800}
 html,body{height:100%;margin:0}body{display:grid;place-items:center;font:15px/1.5 Manrope,system-ui,sans-serif;color:#1f1d1b;
-background:#ececec}
+background:radial-gradient(60% 55% at 0% 0%,#f6e1d6 0,transparent 70%),radial-gradient(60% 55% at 100% 100%,#f6e3da 0,transparent 70%),#efc6b2}
 .c{width:min(420px,90vw);padding:32px 28px;border-radius:24px;background:#fafaf9;text-align:center;box-shadow:0 24px 60px rgba(122,58,26,.15)}
 img{width:56px;height:56px}h1{margin:12px 0 4px;font-size:22px;font-weight:600}p{margin:0 0 16px;color:#7a7a7a}
 input{width:100%;box-sizing:border-box;height:52px;margin:6px 0;padding:0 14px;border:1px solid #e4e4e4;border-radius:14px;font:inherit;font-size:18px;text-align:center}
