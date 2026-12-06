@@ -735,6 +735,13 @@ class DesignerPreview(AppTest):
         server.material_preview(j, {'params': {}})
         self.assertEqual(self.calls[1][3]['oxide_amount'], 0.5)                    # the saved value over the automatic one
 
+    def test_the_designer_file_is_found_from_the_package_folder(self):
+        # MenaProp.exe imports a bundled run_prop whose own folder has no designer/: the server must hand it the package
+        # folder (PROP_ROOT) first, or the preview says "sbsrender is not on this computer" (0.19.1 - 0.20.0)
+        self.assertEqual(os.environ.get('PROP_ROOT'), server.ROOT)
+        self.assertEqual(os.path.normcase(server.run_prop.SBSAR), os.path.normcase(os.path.join(server.ROOT, 'designer', 'prop_material.sbsar')))
+        self.assertTrue(os.path.isfile(server.run_prop.SBSAR))
+
     def test_refused_where_it_cannot_work(self):
         j = self.make()
         for bad in ({'nope': 1}, {'oxide_amount': 'x'}, {'oxide_color': [1, 2]}):

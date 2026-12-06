@@ -38,7 +38,10 @@ def find_root():
 
 
 ROOT = find_root()
-RES = os.path.join(getattr(sys, '_MEIPASS', ''), 'app') if FROZEN else HERE   # index.html + vendor/
+# run_prop (imported below) finds designer/prop_material.sbsar and its other files from PROP_ROOT; inside MenaProp.exe
+# its own __file__ is in the bundle, where they are not (the Designer preview said "sbsrender is not on this computer").
+os.environ['PROP_ROOT'] = ROOT
+RES =os.path.join(getattr(sys, '_MEIPASS', ''), 'app') if FROZEN else HERE   # index.html + vendor/
 sys.path.insert(0, HERE)
 sys.path.insert(1, ROOT)
 import tripo_agent  # noqa: E402
