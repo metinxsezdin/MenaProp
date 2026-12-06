@@ -236,6 +236,18 @@ object's paid jobs. Uses the app's Higgsfield connection, which may make only th
 Tried on 2026-12-06 with the lotus ship (sea, sky, reflections and sparks gone, about 35 seconds). Results vary
 between runs (one put a light grey background and completed the hull under the water line), which is why you pick.
 
+**Flatten: parts sheet** (`prompts/flatten_prompt.txt`): a third look in the clean image bar that redraws the object as
+a flat modular parts sheet on pure white (each main piece once, front-on or unrolled), which Tripo models more cleanly.
+Its prompt needs a piece list at the end: **Find the pieces (Claude, free)** sends the image to Claude read-only
+(`POST /api/clean {action: 'pieces'}`, no credits, about a minute) and writes the `Pieces of this object (exactly N): ...`
+line under the base prompt, which stays editable; making a flatten sheet without that line asks first. A material
+selector switches the prompt's material paragraph between **Oxidized silver** (default) and **Clay grey** (the matte
+light grey primer and lighting of `prompts/clay_render_prompt.txt`, keeping the pure white background). Steps can be
+chained (for example image → clay render → flatten): after **Use the clean image**, **Another step on this image…**
+opens the bar again on the current result while keeping the very first original image as the concept. In **Higgsfield
+prompt…**, **Clay render prompt** and **Flatten prompt** load those prompts into the box, and for flatten **Find the
+pieces** runs the piece finder on the object's source image and appends the line.
+
 **Cut out (BEN2, free)** comes first in that list and is the default; it is there also without Higgsfield. BEN2
 (Background Erase Network 2, Prama LLC, MIT licence; `app/ben2.py`) finds the prop on this computer and cuts it out:
 the pixels of the prop stay as they are (nothing is redrawn), it is cropped, centred on a square white canvas with a
