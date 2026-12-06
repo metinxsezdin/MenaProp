@@ -586,6 +586,101 @@ class ApplyActions(AppTest):
         self.assertTrue(self.notes(j))
 
 
+class ArchiveAndDelete(AppTest):
+    """Archive: the app's list + Prism's omit list. Delete: Prism + Unity into the project's _deleted, the working
+    folder to the Recycle Bin, the object out of the app here and on the other computers."""
+
+    def setUp(self):
+        super().setUp()
+        self.proj = make_project('ProjAD')
+        self.root = os.path.dirname(os.path.dirname(self.proj))
+        shutil.rmtree(os.path.join(self.root, '03_Production'), ignore_errors=True)
+        shutil.rmtree(os.path.join(self.root, '00_Pipeline', 'Configs'), ignore_errors=True)
+        shutil.rmtree(os.path.join(self.root, '00_Pipeline', 'MenaProp'), ignore_errors=True)
+        self.asset = os.path.join(self.root, '03_Production', 'Assets', 'Props', 'obj')
+        os.makedirs(os.path.join(self.asset, 'Export', 'obj_model', 'v0001'))
+        server.settings_set(prism_project=self.proj)
+        server.PRISM_LIB.update(project=None, tree={'assets': [{'path': 'Props/obj'}, {'path': 'Props/lamp'}], 'folders': ['Props']})
+        server.ARCH_CACHE.update(t=0, path=None, list=[])
+        self.lib = mock.patch.object(server, 'prism_library', lambda **k: None)
+        self.lib.start()
+        self.addCleanup(self.lib.stop)
+        self.addCleanup(server.SHARE.update, on=False, dir='')
+
+    def omits(self):
+        with open(os.path.join(self.root, '00_Pipeline', 'Configs', 'omits.json'), encoding='utf-8') as f:
+            return json.load(f)['asset']
+
+    def test_archive_writes_prisms_omit_list(self):
+        j = make_job()
+        r = server.archive_set({'asset_paths': ['Props/obj'], 'on': True})
+        self.assertEqual((r['archived'], r['prism']), (['Props/obj'], True))
+        self.assertEqual(self.omits(), ['Props\\obj'])
+        self.assertIn('Archived', j['log'][-1])
+        self.assertEqual(server.archive_set({'asset_paths': ['Props/obj'], 'on': False})['archived'], [])
+        self.assertEqual(self.omits(), [])
+        for bad in ([], None, ['../x'], ['a b']):
+            with self.assertRaises(ValueError, msg=bad):
+                server.archive_set({'asset_paths': bad, 'on': True})
+
+    def test_archive_without_a_prism_project_stays_in_the_app(self):
+        server.settings_set(prism_project=None)
+        r = server.archive_set({'asset_paths': ['Props/obj'], 'on': True})
+        self.assertEqual((r['archived'], r['prism']), (['Props/obj'], False))
+        self.assertEqual(server.settings_get()['archived'], ['Props/obj'])
+        self.assertFalse(os.path.exists(os.path.join(self.root, '00_Pipeline', 'Configs', 'omits.json')))
+
+    def test_a_moved_asset_stays_archived(self):
+        make_job()
+        server.archive_set({'asset_paths': ['Props/obj'], 'on': True})
+        server.asset_move({'asset_path': 'Props/obj', 'folder': 'Props/Nav'})
+        self.assertEqual(self.omits(), ['Props\\Nav\\obj'])
+
+    def test_delete_everywhere(self):
+        j = make_job()
+        server.archive_set({'asset_paths': ['Props/obj'], 'on': True})
+        dry = server.asset_delete({'asset_path': 'Props/obj', 'dry': True})
+        self.assertEqual((dry['prism'], dry['unity'], dry['objects'], dry['local']), (True, False, ['obj'], 1))
+        self.assertTrue(os.path.isdir(self.asset) and server.job(j['id']))                     # a dry run changes nothing
+        with mock.patch.object(server.trash, 'recycle') as rb:
+            r = server.asset_delete({'asset_path': 'Props/obj'})
+        rb.assert_called_once_with(j['out_dir'])
+        self.assertEqual(r['done'], ['Prism asset', 'app', 'Recycle Bin'])
+        self.assertFalse(os.path.exists(self.asset))
+        self.assertTrue(r['trash'].startswith(os.path.join(self.root, '00_Pipeline', 'MenaProp', '_deleted')))
+        self.assertTrue(os.path.isdir(os.path.join(r['trash'], 'prism', 'Props', 'obj', 'Export')))
+        self.assertIsNone(server.job(j['id']))
+        self.assertEqual([a['path'] for a in server.PRISM_LIB['tree']['assets']], ['Props/lamp'])
+        self.assertEqual(self.omits(), [])                                                      # not left in Prism's list
+        with self.assertRaises(ValueError):
+            server.asset_delete({'asset_path': 'Props/obj'})                                    # nothing left there
+
+    def test_a_recycle_bin_failure_is_reported_not_hidden(self):
+        make_job()
+        with mock.patch.object(server.trash, 'recycle', side_effect=OSError('no')):
+            r = server.asset_delete({'asset_path': 'Props/obj'})
+        self.assertNotIn('Recycle Bin', r['done'])
+        self.assertIn('still there', r['warnings'][0])
+
+    def test_busy_objects_are_not_deleted(self):
+        make_job(status='pipeline')
+        with self.assertRaises(ValueError):
+            server.asset_delete({'asset_path': 'Props/obj'})
+        self.assertTrue(os.path.isdir(self.asset))
+
+    def test_the_other_computers_drop_a_deleted_object(self):
+        sroot = os.path.join(self.root, '00_Pipeline', 'MenaProp', 'objects')
+        os.makedirs(sroot)
+        server.SHARE.update(on=True, dir=sroot)
+        j = make_job()
+        server.share_tomb_add([j['id']])
+        self.assertEqual(server.share_tombs(sroot), {j['id']})
+        with mock.patch.object(server.shared, 'available', lambda s: ''), mock.patch.object(server.shared, 'root', lambda s: sroot):
+            server.share_sync()
+        self.assertIsNone(server.job(j['id']))
+        self.assertTrue(os.path.isdir(j['out_dir']))                                            # its files are not touched
+
+
 class Schedule(AppTest):
     def test_idle_job_is_queued(self):
         j = make_job()

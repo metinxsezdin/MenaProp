@@ -1058,6 +1058,12 @@ input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-
 .card.confirm.mat .btns{flex-wrap:wrap}
 .card.confirm.mat .h small{margin-left:8px;font-weight:600;color:var(--muted)}
 
+/* ---------- archive and delete */
+.item.arch>img,.item.arch>.ph,.tile.arch>img{opacity:.5;filter:grayscale(.6)}
+.item.arch .n{color:var(--muted)}
+.archtag{display:inline-block;margin-left:6px;padding:1px 7px;border-radius:9px;background:#efece8;color:var(--muted);font-size:10.5px;font-weight:600;vertical-align:2px}
+.btn.danger{color:var(--bad)}.btn.danger:hover{border-color:var(--bad);background:var(--bad-bg)}
+
 /* ---------- full 3D viewer (design: MenaProp — Fullscreen 3D Viewer): the model over the whole window, glass controls */
 .fview{position:fixed;inset:0;z-index:60;overflow:hidden;background:#eadbd2;color:var(--ink);font-family:"Manrope","Segoe UI",sans-serif;animation:fadein .2s ease backwards}
 .fview[hidden]{display:none}

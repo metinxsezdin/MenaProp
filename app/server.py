@@ -52,6 +52,9 @@ import credits  # noqa: E402
 import moves  # noqa: E402
 import notes  # noqa: E402
 import material_agent  # noqa: E402
+import archive  # noqa: E402
+import deletes  # noqa: E402
+import trash  # noqa: E402
 from run_prop import MATERIAL_PARAMS, material_values, painter_open, PAINTER_OPEN, TRIPO_HOSTS  # noqa: E402
 
 APP_DIR = os.path.join(os.environ.get('LOCALAPPDATA', os.path.expanduser('~')), 'PropPipeline', 'app')
@@ -1163,9 +1166,154 @@ def asset_move(d):
                 tree.setdefault('folders', []).append(parent)
             PRISM_LIB['rev'] += 1
         UNITY_CACHE.update(t=0, data=None)
+        if old in archived():                       # an archived asset stays archived at its new place
+            try:
+                archive_set({'asset_paths': [old], 'on': False})
+                archive_set({'asset_paths': [p['new']], 'on': True})
+            except ValueError as e:
+                r.setdefault('warnings', []).append(str(e))
         if base:
             prism_library(force=True)
         return r
+    finally:
+        MOVE_LOCK.release()
+
+
+# ---- Archive and delete (app/archive.py, app/deletes.py, app/trash.py)
+# Archive: hidden in the app's library and omitted in Prism (Prism's own omit list); Restore brings it back.
+# Delete: the Prism asset, the Unity copy and its import records move into the project's _deleted folder (Prism has
+# no delete of its own; this way nothing of the team's work is erased), the object's working folder goes to the
+# Recycle Bin, the object leaves the app here and, through the shared drive, on the other computers too.
+ARCH_CACHE = {'t': 0, 'path': None, 'list': []}
+
+
+def prism_pipeline_dir():
+    proj = PRISM_LIB['project'] or settings_get().get('prism_project')
+    return os.path.dirname(proj) if proj and os.path.isfile(proj) else None
+
+
+def archived(force=False):
+    pd = prism_pipeline_dir()
+    if not pd:
+        return [moves.norm(x) for x in settings_get().get('archived') or []]
+    f = archive.omits_file(pd)
+    if force or ARCH_CACHE['path'] != f or time.time() - ARCH_CACHE['t'] > 10:   # Prism may change it too
+        ARCH_CACHE.update(t=time.time(), path=f, list=archive.load(f))
+    return list(ARCH_CACHE['list'])
+
+
+def archive_set(d):
+    paths = d.get('asset_paths')
+    if not isinstance(paths, list) or not paths or len(paths) > 200:
+        raise ValueError('Give the asset paths to archive.')
+    paths = [moves.norm(x) for x in paths]
+    for x in paths:
+        if not moves.PATH_RE.fullmatch(x):
+            raise ValueError('That is not an asset path: %s' % x[:80])
+    on, pd = bool(d.get('on')), prism_pipeline_dir()
+    if pd:
+        f = archive.omits_file(pd)
+        try:
+            lst = archive.change(f, paths, on)
+        except OSError as e:
+            raise ValueError("Prism's omit list could not be written: %s" % str(e)[:200])
+        ARCH_CACHE.update(t=time.time(), path=f, list=lst)
+    else:
+        cur = [moves.norm(x) for x in settings_get().get('archived') or []]
+        settings_set(archived=sorted(set(cur) | set(paths)) if on else [x for x in cur if x not in set(paths)])
+    for j in list(JOBS):
+        if moves.norm(prism_defaults(j)['asset_path']) in paths:
+            log(j, ('Archived: hidden in the app%s' % (' and omitted in Prism' if pd else '')) if on else 'Taken out of the archive')
+    return {'archived': archived(), 'prism': bool(pd)}
+
+
+def trash_root():
+    pd = prism_pipeline_dir()
+    return os.path.join(pd, 'MenaProp', '_deleted') if pd else os.path.join(config()['runs'], '_deleted')
+
+
+def share_tombs(sroot):
+    """Objects deleted on any computer (ids), from <shared folder>/deleted.json."""
+    try:
+        with open(os.path.join(sroot, 'deleted.json'), encoding='utf-8') as f:
+            d = json.load(f)
+        return set(x for x in d.get('ids') or [] if isinstance(x, str))
+    except (OSError, ValueError, AttributeError):
+        return set()
+
+
+def share_tomb_add(ids):
+    sroot = SHARE['dir'] if SHARE['on'] else ''
+    if not sroot or not ids:
+        return
+    ids = sorted(share_tombs(sroot) | set(ids))
+    tmp = os.path.join(sroot, 'deleted.json.%s.tmp' % uuid.uuid4().hex[:6])
+    with open(tmp, 'w', encoding='utf-8') as f:
+        json.dump({'ids': ids}, f, indent=1)
+    os.replace(tmp, os.path.join(sroot, 'deleted.json'))
+
+
+def asset_delete(d):
+    """POST /api/asset/delete {asset_path, dry}: what a delete touches (dry) or the delete itself."""
+    path = moves.norm(d.get('asset_path'))
+    if not moves.PATH_RE.fullmatch(path):
+        raise ValueError('That is not an asset path.')
+    mine = [j for j in JOBS if moves.norm(prism_defaults(j)['asset_path']) == path]
+    for j in mine:
+        if j['status'] in ('queued', 'tripo', 'pipeline') or j['id'] in CHAT_BUSY or j['id'] in UNITY_BUSY or j['id'] in EXPORT_BUSY:
+            raise ValueError('%s is busy right now; delete it when it is done (or cancel it first).' % j['name'])
+    proj = PRISM_LIB['project'] or settings_get().get('prism_project')
+    base = prism_assets_dir(proj) if proj and os.path.isfile(proj) else None
+    if proj and not base and any(a.get('path') == path for a in ((PRISM_LIB['tree'] or {}).get('assets') or [])):
+        raise ValueError('The Prism project is not reachable or uses another folder layout; nothing was deleted.')
+    unity = settings_get().get('unity_project') or ''
+    runs = os.path.abspath(config()['runs'])
+    local = [j['out_dir'] for j in mine if j.get('out_dir') and os.path.isdir(j['out_dir'])]
+    p = deletes.plan(base, unity, path, trash_root(), [share_dir(j) for j in mine])
+    if not (p['prism'] or p['unity'] or p['records'] or mine):
+        raise ValueError('There is nothing at %s to delete.' % path)
+    out = {'asset_path': path, 'name': path.rsplit('/', 1)[-1], 'prism': bool(p['prism']), 'unity': bool(p['unity']),
+           'records': len(p['records']), 'objects': [j['name'] for j in mine], 'local': len(local), 'shared': len(p['shared']),
+           'trash': p['trash']}
+    if d.get('dry'):
+        return out
+    if not MOVE_LOCK.acquire(blocking=False):
+        raise ValueError('Another move or delete is running.')
+    try:
+        r = deletes.run(p, {'by': shared.me(), 't': now_ms(), 'objects': [{'id': j['id'], 'name': j['name'], 'out_dir': j.get('out_dir')} for j in mine]})
+        with LOCK:
+            for j in mine:
+                if j in JOBS:
+                    JOBS.remove(j)
+        save_jobs()
+        done, warn = r['done'] + (['app'] if mine else []), []
+        try:
+            share_tomb_add([j['id'] for j in mine if SHARE['on']])
+        except OSError as e:
+            warn.append('The other computers were not told (shared drive: %s); they can use "Remove from list".' % str(e)[:120])
+        for f in local:                             # the working files: to the Recycle Bin (only our own runs folder)
+            try:
+                if os.path.commonpath([os.path.abspath(f), runs]) != runs:
+                    raise OSError('it is outside the app\'s runs folder')
+                trash.recycle(f)
+                if 'Recycle Bin' not in done:
+                    done.append('Recycle Bin')
+            except (OSError, ValueError) as e:
+                warn.append('The working folder %s is still there (%s); delete it by hand if you want.' % (f, str(e)[:160]))
+        if path in archived():
+            try:
+                archive_set({'asset_paths': [path], 'on': False})
+            except ValueError:
+                pass
+        with LOCK:                                  # the left panel drops it at once
+            tree = PRISM_LIB['tree'] or {}
+            tree['assets'] = [a for a in tree.get('assets') or [] if a.get('path') != path]
+            PRISM_LIB['rev'] += 1
+        UNITY_CACHE.update(t=0, data=None)
+        if base:
+            prism_library(force=True)
+        out.update(done=done, warnings=warn, trash=r['trash'])
+        return out
     finally:
         MOVE_LOCK.release()
 
@@ -2589,8 +2737,17 @@ def share_sync():
     os.makedirs(sroot, exist_ok=True)
     hidden = set(s.get('share_hidden') or [])
     remote = shared.listing(sroot)
+    tomb = share_tombs(sroot)                          # deleted on some computer: gone here too
     changed = False
+    with LOCK:
+        gone = [j for j in JOBS if j['id'] in tomb and j['status'] not in ('queued', 'tripo', 'pipeline')]
+        for j in gone:
+            JOBS.remove(j)
+    if gone:
+        save_jobs()
     for jid, sdir in remote.items():                   # ---- what changed on the drive
+        if jid in tomb:
+            continue
         try:
             mt = os.path.getmtime(os.path.join(sdir, 'object.json'))
         except OSError:
@@ -2921,6 +3078,7 @@ class Handler(BaseHTTPRequestHandler):
                                     'higgsfield_direct': higgsfield_mcp.connected(),
                                     'credits': credits.public(tripo_base(), list(COSTS)), 'prices': credits.PRICES,
                                     'app_notes': app_notes(), 'app_notes_shared': bool(SHARE['on'] and SHARE['dir']),
+                                    'archived': archived(),
                                     'prism_lib': {k: PRISM_LIB[k] for k in ('project', 'loading', 'error', 'rev', 't')},
                                     'unity': unity_status(), 'update': update_check(),
                                     'prism_available': bool(prism_python()), 'share': share_public(), 'export_folder': settings_get().get('export_folder') or ''})
@@ -3044,6 +3202,13 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError(str(e))
             if u.path == '/api/credits':
                 return self._send(200, credits_act(d))
+            if u.path == '/api/archive':              # archive / restore: the app's library and Prism's omit list
+                return self._send(200, archive_set(d))
+            if u.path == '/api/asset/delete':         # delete everywhere (Prism + Unity to the project's _deleted)
+                try:
+                    return self._send(200, asset_delete(d))
+                except moves.MoveError as e:
+                    raise ValueError(str(e))
             if u.path == '/api/prism/review':
                 return self._send(200, prism_review(d))
             if u.path == '/api/prism-projects':

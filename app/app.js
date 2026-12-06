@@ -48,6 +48,7 @@ const store = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) || d;
 const closedFolders = new Set(store('mp.closed', [])), pins = new Set(store('mp.pins', []));
 let recent = store('mp.recent', []), lFilter = 'all', lGrid = localStorage.getItem('mp.grid') === '1';
 const msel = new Set();                      // objects picked with Ctrl+click
+let ARCH = new Set();                        // archived asset paths (Prism's omit list)
 const jobAsset = j => (j.prism_defaults && j.prism_defaults.asset_path) || 'Props/' + j.name;
 const prismAsset = path => ((PLIB.tree || {}).assets || []).find(a => a.path === path);
 async function loadLibrary(force, project) {
@@ -93,20 +94,21 @@ function entries() {
       unity: uni ? uni.version : '', unityOld: !!(uni && prod && prod.latest && uni.version !== prod.latest && uni.version !== 'master'),
       img: j ? ((j.files || {}).input ? fileUrl(j, j.files.input) : (j.files || {}).preview ? fileUrl(j, j.files.preview) : null)
              : (e.a && e.a.preview ? `/prism/preview?p=${encodeURIComponent(e.path)}&t=${TOKEN}&v=${PLIB.rev}` : null),
-      sub: j ? statusText(j) : prods.length ? prods.length + (prods.length > 1 ? ' products' : ' product') : 'No exports yet',
+      archived: ARCH.has(e.path),
+      sub: (ARCH.has(e.path) ? 'Archived · ' : '') + (j ? statusText(j) : prods.length ? prods.length + (prods.length > 1 ? ' products' : ' product') : 'No exports yet'),
       dot: j ? dotClass(j) : ''});
   });
 }
 const FILTERS = [['all', 'All', () => true], ['approval', 'Approval', e => e.approval], ['unpublished', 'Unpublished', e => e.unpublished],
                  ['open', 'To review', e => e.review === 'open'], ['changes', 'Changes wanted', e => e.review === 'changes'],
-                 ['approved', 'Approved', e => e.review === 'approved'], ['drift', 'Changed', e => e.drift], ['final', 'Finals', e => e.final], ['error', 'Error', e => e.error], ['recent', 'Today', e => e.recent]];
+                 ['approved', 'Approved', e => e.review === 'approved'], ['drift', 'Changed', e => e.drift], ['final', 'Finals', e => e.final], ['error', 'Error', e => e.error], ['recent', 'Today', e => e.recent], ['archived', 'Archived', e => e.archived]];
 function badge(e) {
   const v = e.latest ? e.latest + (e.drift ? ' ↑' : '') : (e.jobs.length && PLIB.tree ? 'new' : '');
   const rv = REVIEW[e.review] ? ' ' + e.review : '';
   return v ? `<span class="ver ${e.drift ? 'drift' : ''} ${e.latest ? '' : 'new'}${rv}" title="${e.drift ? 'Changed here after it was sent to Prism' : e.latest ? 'Latest version in Prism' + (rv ? ' · ' + REVIEW[e.review] : '') : 'Not in Prism yet'}">${e.review === 'approved' ? '✓ ' : e.review === 'changes' ? '↺ ' : ''}${esc(v)}</span>` : '';
 }
 function rowHtml(e, showPath, inRecent) {
-  const on = e.sel === sel ? 'on' : '', ms = e.jobs.some(j => msel.has(j.id)) ? 'msel' : '', pin = `<span class="pin ${pins.has(e.path) ? 'on' : ''}" data-pin="${esc(e.path)}" title="Pin">★</span>`
+  const on = (e.sel === sel ? 'on' : '') + (e.archived ? ' arch' : ''), ms = e.jobs.some(j => msel.has(j.id)) ? 'msel' : '', pin = `<span class="pin ${pins.has(e.path) ? 'on' : ''}" data-pin="${esc(e.path)}" title="Pin">★</span>`
     + (inRecent ? `<span class="unrec" data-unrec="${esc(e.path)}" title="Remove from Recent">×</span>` : '');
   if (lGrid) return `<div class="tile ${on} ${ms}" draggable="true" data-sel="${esc(e.sel)}" data-path="${esc(e.path)}" title="${esc(e.path)}">${e.img ? `<img src="${e.img}" alt="" loading="lazy">` : '<span class="ph"></span>'}${pin}${badge(e)}
     <div class="cap"><span>${esc(e.name)}</span>${e.dot ? `<i class="dot ${e.dot}"></i>` : ''}</div></div>`;
@@ -120,13 +122,14 @@ function renderList() {
   $('masterSub').textContent = MASTER.thinking ? 'Claude ' + MASTER.thinking + '…' : 'Main chat';
   $('masterDot').hidden = !MASTER.busy; $('masterDot').className = 'dot run';
   $('pLibRefresh').classList.toggle('spin', !!PLIB.loading); $('lGrid').classList.toggle('on', lGrid);
-  const all = entries(), q = $('lQ').value.trim().toLowerCase();
-  const fk = FILTERS.map(([k, label, fn]) => { const n = k === 'all' ? 0 : all.filter(fn).length; return k === 'all' || n || lFilter === k ? `<button data-f="${k}" class="${lFilter === k ? 'on' : ''}">${label}${n ? `<b>${n}</b>` : ''}</button>` : ''; }).join('');
+  const every = entries(), all = every.filter(e => !e.archived), q = $('lQ').value.trim().toLowerCase();   // archived: only under Archived and in a search
+  const fk = FILTERS.map(([k, label, fn]) => { const n = k === 'all' ? 0 : (k === 'archived' ? every : all).filter(fn).length; return k === 'all' || n || lFilter === k ? `<button data-f="${k}" class="${lFilter === k ? 'on' : ''}">${label}${n ? `<b>${n}</b>` : ''}</button>` : ''; }).join('');
   if (keys.filt !== fk) { $('lFilt').innerHTML = fk; keys.filt = fk; }
   const pass = FILTERS.find(f => f[0] === lFilter)[2];
   let h = PLIB.loading && !PLIB.tree ? '<div class="empty" style="padding:14px 8px">Reading the Prism project…</div>' : PLIB.error && !PLIB.tree ? `<div class="empty" style="padding:14px 8px">${esc(PLIB.error)}</div>` : '';
   if (q || lFilter !== 'all') {              // a flat result list
-    const hits = all.filter(e => pass(e) && (!q || e.path.toLowerCase().includes(q) || e.jobs.some(j => j.name.toLowerCase().includes(q)))).sort((x, y) => x.name.localeCompare(y.name));
+    const pool = lFilter === 'archived' || (q && lFilter === 'all') ? every : all;
+    const hits = pool.filter(e => pass(e) && (!q || e.path.toLowerCase().includes(q) || e.jobs.some(j => j.name.toLowerCase().includes(q)))).sort((x, y) => x.name.localeCompare(y.name));
     h += hits.length ? wrap(hits.map(e => rowHtml(e, true)).join('')) : '<div class="empty" style="padding:20px 8px">Nothing matches</div>';
   } else {
     const by = new Map(all.map(e => [e.path, e]));
@@ -149,7 +152,9 @@ function renderList() {
   if (keys.list !== h) { $('list').innerHTML = h; keys.list = h; }
   // several objects picked: one bar to act on all of them
   const picked = JOBS.filter(j => msel.has(j.id));
-  const mb = picked.length ? `<b>${picked.length} selected</b>${picked.length === 2 ? '<button class="btn" data-m="compare">Compare</button>' : ''}<button class="btn" data-m="ask">Ask all…</button><button class="btn" data-m="prism">Send to Prism</button><button class="btn" data-m="clear">Clear</button>` : '';
+  const allArch = picked.length && picked.every(j => ARCH.has(jobAsset(j)));
+  const mb = picked.length ? `<b>${picked.length} selected</b>${picked.length === 2 ? '<button class="btn" data-m="compare">Compare</button>' : ''}<button class="btn" data-m="ask">Ask all…</button><button class="btn" data-m="prism">Send to Prism</button>`
+    + `<button class="btn" data-m="${allArch ? 'unarchive' : 'archive'}" title="${allArch ? 'Back in the list and in Prism' : 'Hidden here and in Prism (Prism\'s Omit); nothing is deleted'}">${allArch ? 'Restore' : 'Archive'}</button><button class="btn danger" data-m="delete" title="Delete everywhere: Prism, Unity and the app (each one asks for its name)">Delete…</button><button class="btn" data-m="clear">Clear</button>` : '';
   if (keys.mbar !== mb) { $('mbar').innerHTML = mb; $('mbar').hidden = !mb; keys.mbar = mb; }
 }
 const relist = () => { keys.list = null; renderList(); };
@@ -205,6 +210,47 @@ async function moveAsset(path, folder, undoOf) {
     keys.list = null; await refresh(); loadLibrary(false);
   } catch (err) { toast(`<span class="bad">${esc(err.message)}</span>`, 12000); }
 }
+// ---------------- archive (hidden here and omitted in Prism) and delete everywhere (Prism + Unity + the app)
+function archSet(list) {
+  const a = new Set(list || []);
+  if ([...a].sort().join('|') === [...ARCH].sort().join('|')) return;
+  ARCH = a; keys.list = null; keys.filt = null; keys.head = null;
+}
+async function archivePaths(paths, on, undoOf) {
+  const name = paths.length === 1 ? paths[0].split('/').pop() : paths.length + ' props';
+  try {
+    const r = await api('/api/archive', {asset_paths: paths, on});
+    archSet(r.archived);
+    const t = toast(`<span>${on ? 'Archived' : 'Back from the archive'}: <b>${esc(name)}</b>${r.prism ? (on ? ' · hidden in Prism too' : ' · back in Prism') : ''}</span>${undoOf ? '' : '<button class="link" data-undo>Undo</button>'}`);
+    const b = t.querySelector('[data-undo]'); if (b) b.onclick = () => archivePaths(paths, !on, true);
+    msel.clear(); keys = {}; render();
+  } catch (err) { toast(`<span class="bad">${esc(err.message)}</span>`, 12000); }
+}
+async function deleteAsset(path) {
+  let p;
+  try { p = await api('/api/asset/delete', {asset_path: path, dry: true}); } catch (err) { alert(err.message); return false; }
+  const lines = [p.prism ? '• Prism: the asset with all its products and versions' : '', p.unity ? '• Unity: Assets/Prism/' + p.asset_path + (p.records ? ` and its import record${p.records > 1 ? 's' : ''}` : '') : p.records ? '• Unity: its import records' : '',
+    p.objects.length ? `• MenaProp: the object${p.objects.length > 1 ? 's' : ''} ${p.objects.join(', ')} and ${p.local > 1 ? 'their' : 'its'} chat${p.local ? '; the working folder goes to the Recycle Bin' : ''}` : '',
+    p.shared ? '• The other computers: it leaves their list too' : ''].filter(Boolean);
+  const v = await uiPrompt(`Delete "${p.name}" everywhere?\n\n${lines.join('\n')}\n\nPrism and Unity files are not erased: they are moved into the project's trash folder (00_Pipeline/MenaProp/_deleted), from where they can be put back.${p.unity ? ' Unity scenes that use this prop will show it as missing.' : ''}\n\nType the name ${p.name} to delete it.`, '', p.name, 'Delete');
+  if (v === null) return false;
+  if (v.trim() !== p.name) { alert('The name did not match; nothing was deleted.'); return false; }
+  toast(`<span>Deleting <b>${esc(p.name)}</b>…</span>`, 60000);
+  try {
+    const r = await api('/api/asset/delete', {asset_path: path});
+    pins.delete(path); localStorage.setItem('mp.pins', JSON.stringify([...pins]));
+    recent = recent.filter(k => k !== path); localStorage.setItem('mp.recent', JSON.stringify(recent));
+    if (sel === 'asset:' + path || JOBS.some(j => j.id === sel && jobAsset(j) === path)) select(null);
+    toast(`<span>Deleted <b>${esc(p.name)}</b> · ${esc(r.done.join(', '))}</span>`, 9000);
+    if ((r.warnings || []).length) alert(r.warnings.join('\n\n'));
+    keys = {}; await refresh(); loadLibrary(false);
+    return true;
+  } catch (err) { toast(`<span class="bad">${esc(err.message)}</span>`, 15000); return false; }
+}
+document.addEventListener('click', e => {             // the asset page's buttons (Prism assets without an object here)
+  const a = e.target.closest('[data-arch]'); if (a) { archivePaths([a.dataset.arch], a.dataset.on === '1'); return; }
+  const d = e.target.closest('[data-delasset]'); if (d) deleteAsset(d.dataset.delasset);
+});
 $('list').addEventListener('dragstart', e => {
   const row = e.target.closest('[data-path]');
   if (!row) return;
@@ -241,6 +287,11 @@ $('mbar').addEventListener('click', async e => {
   if (b.dataset.m === 'compare' && picked.length === 2) { select('cmp:' + picked.map(j => j.id).join(',')); return; }
   if (b.dataset.m === 'ask') {               // the master chat passes it on to each object's agent
     select('master'); $('ta').value = `For ${picked.map(j => j.name).join(', ')}: `; autosize(); $('ta').focus(); return;
+  }
+  if (b.dataset.m === 'archive' || b.dataset.m === 'unarchive') { archivePaths([...new Set(picked.map(jobAsset))], b.dataset.m === 'archive'); return; }
+  if (b.dataset.m === 'delete') {                    // one at a time: each one is confirmed with its name
+    for (const path of [...new Set(picked.map(jobAsset))]) { if (!await deleteAsset(path)) break; }
+    msel.clear(); relist(); return;
   }
   if (b.dataset.m === 'prism') {
     const ready = picked.filter(j => (j.files || {}).maps && j.prism_defaults && j.prism_defaults.project);
@@ -308,7 +359,9 @@ function renderAsset() {
       + (a.preview ? `<img class="hero" src="/prism/preview?p=${encodeURIComponent(a.path)}&t=${TOKEN}&v=${PLIB.rev}" data-zoom alt="">` : '')
       + (a.description ? `<p>${esc(a.description)}</p>` : '')
       + (a.products.length ? a.products.map(pr => productHtml(a.path, pr)).join('') : '<div class="note" style="text-align:left;padding:0">Nothing has been exported for this asset yet.</div>')
-      + `<div class="btns" style="margin-top:16px"><button class="btn pri" data-newfor="${esc(a.path)}">New object for this asset</button></div>` + unityLine();
+      + `<div class="btns" style="margin-top:16px"><button class="btn pri" data-newfor="${esc(a.path)}">New object for this asset</button>`
+      + (ARCH.has(a.path) ? `<button class="btn" data-arch="${esc(a.path)}" data-on="0">Take out of the archive</button>` : `<button class="btn" data-arch="${esc(a.path)}" data-on="1" title="Hidden here and in Prism (Prism's Omit); nothing is deleted">Archive</button>`)
+      + `<button class="btn danger" data-delasset="${esc(a.path)}" title="Prism and Unity; asks for its name first">Delete everywhere…</button></div>` + unityLine();
   if (keys.asset !== h) { $('assetBox').innerHTML = h; keys.asset = h; }
 }
 // two objects side by side (Ctrl+click two, then Compare in the selection bar)
@@ -695,9 +748,12 @@ function renderHead(j) {
   if (canRerun && (Object.keys(j.tripo || {}).length || j.hunyuan || j.mode === 'files')) items.push('<button data-act="rerun">Run again without credits</button>');
   if (j.status === 'failed' || j.status === 'canceled') items.push('<button data-act="resume">Continue where it stopped</button>');
   if (running(j) || j.status === 'queued') items.push('<button data-act="cancel">Cancel</button>');
-  if (!running(j)) items.push('<button class="danger" data-act="delete">Remove from list</button>');
+  const ap = jobAsset(j), arch = ARCH.has(ap);
+  items.push(`<button data-act="${arch ? 'unarchive' : 'archive'}" title="${arch ? 'Back in the list and in Prism' : 'Hidden here and in Prism (Prism’s Omit); nothing is deleted. The Archived filter shows it.'}">${arch ? 'Take out of the archive' : 'Archive'}</button>`);
+  if (!running(j)) items.push('<button data-act="delete" title="Only from this computer’s list: its files, Prism and Unity stay">Remove from list</button>');
+  if (!running(j)) items.push('<button class="danger" data-act="deleteall" title="Prism, Unity and the app; asks for its name first">Delete everywhere…</button>');
   return `${f.input ? `<img src="${fileUrl(j, f.input)}" alt="">` : ''}
-    <div><div class="n">${esc(j.name)}</div><div class="s">${esc(statusText(j))}${j.busy_on ? ` · in use on ${esc(j.busy_on.who)} (${esc(j.busy_on.what)})` : j.away ? ` · working files on ${esc(j.home)}${j.asked ? ' · asked to bring them here' : ''}` : j.asked ? ` · ${esc(j.asked)} asked for it` : ''}</div></div>
+    <div><div class="n">${esc(j.name)}${arch ? ' <span class="archtag" title="Hidden in the list and in Prism">Archived</span>' : ''}</div><div class="s">${esc(statusText(j))}${j.busy_on ? ` · in use on ${esc(j.busy_on.who)} (${esc(j.busy_on.what)})` : j.away ? ` · working files on ${esc(j.home)}${j.asked ? ' · asked to bring them here' : ''}` : j.asked ? ` · ${esc(j.asked)} asked for it` : ''}</div></div>
     <span class="sp"></span>
     ${f.glb ? '<button class="hbtn only-narrow" data-act="view3d">3D</button>' : ''}
     ${canRerun && f.maps ? `<button class="hbtn star${j.final ? ' on' : ''}" data-act="final" title="${j.final ? 'Final: approved. Click to take the mark off (its files stay).' : 'Mark as final: approved; its files are copied to the _final folder'}"><svg class="i" viewBox="0 0 24 24"><path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z"/></svg></button>` : ''}
@@ -935,9 +991,11 @@ const onAct = async e => {
   if (act === 'prismsend') { sendPrism(j, b); return; }
   if (act === 'prismreload') { loadPrismProjects(true); return; }
   if (act === 'view3d') { if (window.viewer) window.viewer.full(true); return; }
+  if (act === 'archive' || act === 'unarchive') { archivePaths([jobAsset(j)], act === 'archive'); return; }
+  if (act === 'deleteall') { deleteAsset(jobAsset(j)); return; }
   if (act === 'cancel' && !await uiConfirm('Cancel the job? Tripo tasks that already started may keep running on Tripo.')) return;
   if (act === 'resume' && !await uiConfirm('Continue the job where it stopped? Finished Tripo tasks are not charged again; unfinished ones may start again.')) return;
-  if (act === 'delete' && !await uiConfirm(`Remove "${j.name}" from the list? Its files stay in its folder.`)) return;
+  if (act === 'delete' && !await uiConfirm(`Remove "${j.name}" from this computer's list? Its files stay in its folder; Prism and Unity are not touched. (To delete it everywhere use "Delete everywhere…".)`, 'Remove')) return;
   b.disabled = true;
   try { await api(`/api/jobs/${j.id}/${act}`, {}); if (act === 'delete') select(null); stick = true; refresh(); }
   catch (err) { alert(err.message); b.disabled = false; }
@@ -1720,7 +1778,7 @@ async function refresh() {
   try {
     const st = await api('/api/state');
     $('ver').textContent = 'v' + st.version;
-    JOBS = st.jobs; loaded = true; MATP = st.material_params || {}; if (st.prices && JSON.stringify(st.prices) !== JSON.stringify(PRICES)) { PRICES = st.prices; setMode(mode); } renderSpend(st.costs_month || {}); renderCredits(st.credits); APP_NOTES = st.app_notes || []; APP_NOTES_SHARED = !!st.app_notes_shared; renderAppNotes(); MASTER = st.master || MASTER; if (st.unity) UNITY = st.unity; if (PRISM !== (st.prism_available !== false)) { PRISM = st.prism_available !== false; keys = {}; } EXPORT_FOLDER = st.export_folder || ''; shareDraw(st.share || {}); if (st.claude) CLAUDE = st.claude; hfDirect(!!st.higgsfield_direct); chips(st);
+    JOBS = st.jobs; loaded = true; MATP = st.material_params || {}; if (st.prices && JSON.stringify(st.prices) !== JSON.stringify(PRICES)) { PRICES = st.prices; setMode(mode); } renderSpend(st.costs_month || {}); renderCredits(st.credits); APP_NOTES = st.app_notes || []; archSet(st.archived); APP_NOTES_SHARED = !!st.app_notes_shared; renderAppNotes(); MASTER = st.master || MASTER; if (st.unity) UNITY = st.unity; if (PRISM !== (st.prism_available !== false)) { PRISM = st.prism_available !== false; keys = {}; } EXPORT_FOLDER = st.export_folder || ''; shareDraw(st.share || {}); if (st.claude) CLAUDE = st.claude; hfDirect(!!st.higgsfield_direct); chips(st);
     if (HUNYUAN !== !!st.hunyuan || HUNYUAN_MODEL !== st.hunyuan_model) { HUNYUAN = !!st.hunyuan; HUNYUAN_MODEL = st.hunyuan_model || ''; setMode(mode); }
     if (st.prism_lib && st.prism_lib.rev !== PLIB.rev) loadLibrary(false);
     if (sel !== 'new' && sel !== 'master' && !/^(asset|cmp):/.test(sel || '') && !current()) sel = JOBS.length ? 'master' : 'new';

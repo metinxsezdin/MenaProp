@@ -187,6 +187,35 @@ was moved and offers **Undo**. One move takes everything along, all or nothing (
 - Tried on 2026-12-06 on copies of the test Prism project and of the Unity project's compass1 files (move, Prism read
   back with all versions, undo). Not tried: with the Unity editor open on the real project, on the shared drive.
 
+## Archive and delete
+
+**Archive** (object menu "Archive", the selection bar, or an asset page): the prop leaves the library here and is
+omitted in Prism, through Prism's own omit list (`00_Pipeline/Configs/omits.json`, the same list Prism's right-click
+"Omit" / "Restore" writes). Nothing is moved or deleted and Unity is not touched. The **Archived** filter chip shows
+archived props (a search finds them too); "Take out of the archive" (or Undo in the notice) brings it back here and in
+Prism. An asset omitted in Prism shows as archived here. A moved archived asset stays archived. Without a Prism project
+the archive is kept in this computer's settings. (`app/archive.py`)
+
+**Delete everywhere…** (object menu, selection bar, asset page) asks for the prop's name and then removes it from
+Prism, Unity and the app. Prism has no delete for assets, so nothing of the team's work is erased (`app/deletes.py`):
+- the Prism asset folder (all products and versions), Unity's `Assets/Prism/<path>` with its `.meta` and its import
+  records, and the object's shared record go into one folder, `00_Pipeline/MenaProp/_deleted/<date>_<path>/`, with a
+  `deleted.json` that lists where each part came from (move them back to restore). All or nothing: when one step
+  fails, the done ones are undone.
+- the object's working folder goes to the Windows Recycle Bin (`app/trash.py`; only folders in the app's runs folder
+  on this computer's own disk; if Windows would erase it for good it asks first). If it cannot go, the notice says where
+  it still is.
+- the object leaves the app here, and the other computers drop it at their next sync (`deleted.json` in the shared
+  objects folder lists deleted objects).
+- Unity scenes that use the prop show it as missing; the Unity change still has to be committed to Git by the team.
+- Refused while the object is running, chatting, exporting or importing to Unity.
+
+"Remove from list" is still there: it only takes the object off this computer's list (files, Prism and Unity stay).
+
+Tried on 2026-12-06 in a test app on a copy of the Prism project: archive (written to the copy's omit list), Archived
+filter, Undo, and deleting a Prism-only asset into `_deleted`. The Recycle Bin call was tried on a temporary folder.
+Not tried: deleting with the Unity editor open, on the shared drive, or on the real project.
+
 ## Rigging
 
 No generator and no credits: Claude plans the bones by looking at pictures of the model, and two Blender scripts in
