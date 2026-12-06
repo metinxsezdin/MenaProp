@@ -6,6 +6,7 @@
 # State lives in %LOCALAPPDATA%/PropPipeline/app/jobs.json; outputs in <runs>/<name>_tripo/ as before.
 import base64
 import glob
+import hashlib
 import json
 import os
 import re
@@ -3673,11 +3674,122 @@ def hf_thumb(image_id):
 
 # ------------------------------------------------------------------ http
 # ------------------------------------------------------------------ update check
-# A new version is announced by a small latest.json ({"version", "file", "notes", "page"}) that setup/build_setup.ps1
-# writes next to the Setup exe (and into -PublishTo <folder>). Where to look: settings "update_source" (a folder, or an https link to
-# latest.json), else <Prism project>/00_Pipeline/MenaProp on the team's shared drive. The app only tells and opens
-# that place; it never downloads or runs anything by itself.
-UPDATE = {'t': 0, 'data': {'available': False}, 'busy': False}
+# A new version is announced by a small latest.json ({"version", "file", "sha256", "notes", "page"}) that
+# setup/build_setup.ps1 writes next to the Setup exe (and into -PublishTo <folder>). Where to look: settings
+# "update_source" (a folder, or an https link to latest.json), else <Prism project>/00_Pipeline/MenaProp on the
+# team's shared drive. For a folder source in the installed app, MenaProp copies the Setup exe locally, verifies
+# sha256 when given, starts Setup --auto-update <pid> detached and exits; Setup replaces the files and restarts it.
+UPDATE = {'t': 0, 'data': {'available': False}, 'busy': False,
+          'auto': None, 'postponed': False, 'result': None, 'timer': None, 'started': time.time()}
+UPDATE_LOCK = threading.Lock()
+UPDATE_AUTO_DELAY = 10
+UPDATE_AUTO_WINDOW = 180
+UPDATE_QUIT_DELAY = 1.5
+
+
+def _quit():
+    os._exit(0)
+
+
+def _update_busy():
+    """Reason the app cannot restart for an update right now, or '' when idle."""
+    with LOCK:
+        if any(j.get('status') in ('queued', 'tripo', 'pipeline') for j in JOBS):
+            return 'A job is running or queued. Wait for it to finish before updating.'
+    if CHAT_BUSY or MASTER.get('busy'):
+        return 'Claude is replying in a chat. Wait for the reply to finish before updating.'
+    if UNITY_BUSY or EXPORT_BUSY:
+        return 'An export is running. Wait for it to finish before updating.'
+    return ''
+
+
+def update_result_load():
+    """Read and remove the outcome written by MenaProp-Setup.exe --auto-update on the previous run."""
+    p = os.path.join(APP_DIR, 'update_result.json')
+    if not os.path.isfile(p):
+        return
+    try:
+        with open(p, encoding='utf-8') as f:
+            r = json.load(f)
+        if isinstance(r, dict):
+            UPDATE['result'] = {
+                'ok': bool(r.get('ok')),
+                'version': str(r.get('version') or '')[:20],
+                'error': str(r.get('error') or '')[:300],
+                't': int(r.get('t') or 0),
+            }
+    except (OSError, ValueError):
+        pass
+    try:
+        os.remove(p)
+    except OSError:
+        pass
+
+
+def update_public():
+    out = dict(UPDATE['data'] or {'available': False})
+    out['auto'] = dict(UPDATE['auto']) if UPDATE.get('auto') else None
+    out['result'] = dict(UPDATE['result']) if UPDATE.get('result') else None
+    return out
+
+
+def _auto_cancel():
+    t = UPDATE.get('timer')
+    if t:
+        t.cancel()
+    UPDATE['timer'] = None
+    UPDATE['auto'] = None
+
+
+def update_postpone():
+    with UPDATE_LOCK:
+        UPDATE['postponed'] = True
+        _auto_cancel()
+
+
+def update_auto_fire():
+    with UPDATE_LOCK:
+        auto = UPDATE.get('auto')
+        UPDATE['timer'] = None
+        if not auto or UPDATE.get('postponed'):
+            UPDATE['auto'] = None
+            return
+        if not settings_get().get('auto_update', True) or _update_busy():
+            UPDATE['auto'] = None
+            return
+        UPDATE['auto'] = None
+        UPDATE['postponed'] = True                  # only fire once per run (and stop retrying if install fails)
+    try:
+        update_install()
+    except Exception:  # noqa: BLE001  drive gone, bad hash, busy: stay open
+        pass
+
+
+def update_auto_maybe():
+    """Start the 10 s auto-update countdown shortly after launch when a newer folder release is ready and idle."""
+    with UPDATE_LOCK:
+        if UPDATE.get('auto'):
+            if _update_busy() or UPDATE.get('postponed') or not settings_get().get('auto_update', True):
+                _auto_cancel()
+            return
+        if not FROZEN or UPDATE.get('postponed') or not settings_get().get('auto_update', True):
+            return
+        if time.time() - UPDATE.get('started', 0) > UPDATE_AUTO_WINDOW:
+            return
+        d = UPDATE.get('data') or {}
+        src = str(d.get('source') or '')
+        if not d.get('available') or not d.get('file') or not src or re.match(r'[a-z]+://', src.lower()) or not os.path.isdir(src):
+            return
+        res = UPDATE.get('result')
+        if res and not res.get('ok') and res.get('version') == d.get('latest'):
+            return                                  # the last try to install this version failed: do not loop
+        if _update_busy():
+            return
+        UPDATE['auto'] = {'version': d['latest'], 'at': time.time() + UPDATE_AUTO_DELAY}
+        t = threading.Timer(UPDATE_AUTO_DELAY, update_auto_fire)
+        t.daemon = True
+        UPDATE['timer'] = t
+        t.start()
 
 
 def ver_key(v):
@@ -3709,12 +3821,15 @@ def update_read():
                 d = json.loads(f.read(65536))
         latest = str(d.get('version') or '')[:20]
         page = str(d.get('page') or '')
+        sha = str(d.get('sha256') or '').strip().lower()[:128]
         data.update(latest=latest, available=ver_key(latest) > ver_key(VERSION), notes=str(d.get('notes') or '')[:300],
-                    file=os.path.basename(str(d.get('file') or ''))[:120], page=page if page.lower().startswith('https://') else '')
+                    file=os.path.basename(str(d.get('file') or ''))[:120], sha256=sha,
+                    page=page if page.lower().startswith('https://') else '')
     except Exception as e:  # noqa: BLE001  no drive, no file, bad JSON: simply no update is shown
         data['error'] = str(e)[:200]
     finally:
         UPDATE.update(t=time.time(), data=data, busy=False)
+    update_auto_maybe()
     return data
 
 
@@ -3723,7 +3838,75 @@ def update_check(force=False):
     if not UPDATE['busy'] and (force or time.time() - UPDATE['t'] > 3600):
         UPDATE['busy'] = True
         threading.Thread(target=update_read, daemon=True).start()
-    return UPDATE['data']
+    update_auto_maybe()
+    return update_public()
+
+
+def update_prepare():
+    """Copy the new version's Setup exe from the shared folder into local downloads and verify its sha256."""
+    if not FROZEN:
+        raise ValueError('Updating works in the installed app.')
+    d = UPDATE['data'] or {}
+    if not d.get('available'):
+        raise ValueError('No newer version is available.')
+    src = str(d.get('source') or '')
+    if re.match(r'[a-z]+://', src.lower()):
+        raise ValueError('This update is on a web page; open the page to download it.')
+    why = _update_busy()
+    if why:
+        raise ValueError(why)
+    if not src or not os.path.isdir(src):
+        raise ValueError('The update folder is not reachable.')
+    fname = os.path.basename(str(d.get('file') or ''))
+    if not fname:
+        raise ValueError('latest.json does not name the installer file.')
+    src_file = os.path.join(src, fname)
+    if not os.path.isfile(src_file):
+        raise ValueError('The installer file is not in the update folder: %s' % fname)
+    dl_dir = os.path.join(os.path.dirname(APP_DIR), 'downloads')
+    os.makedirs(dl_dir, exist_ok=True)
+    dst = os.path.join(dl_dir, fname)
+    part = dst + '.part'
+    h = hashlib.sha256()
+    try:
+        with open(src_file, 'rb') as fin, open(part, 'wb') as fout:
+            while True:
+                chunk = fin.read(1024 * 1024)
+                if not chunk:
+                    break
+                fout.write(chunk)
+                h.update(chunk)
+        os.replace(part, dst)
+    except OSError as e:
+        try:
+            if os.path.exists(part):
+                os.remove(part)
+        except OSError:
+            pass
+        raise ValueError('Could not copy the new version: %s' % e)
+    want = str(d.get('sha256') or '').strip().lower()
+    if want and h.hexdigest().lower() != want:
+        try:
+            os.remove(dst)
+        except OSError:
+            pass
+        raise ValueError("The new version's file is not the one latest.json describes; nothing was run.")
+    return dst
+
+
+def update_install():
+    """Prepare the Setup exe, start it detached in --auto-update mode, and exit shortly after answering HTTP."""
+    with UPDATE_LOCK:
+        exe = update_prepare()
+        ver = (UPDATE['data'] or {}).get('latest') or ''
+        _auto_cancel()
+        flags = getattr(subprocess, 'DETACHED_PROCESS', 0) | getattr(subprocess, 'CREATE_NEW_PROCESS_GROUP', 0)
+        subprocess.Popen([exe, '--auto-update', str(os.getpid())], cwd=os.path.dirname(exe),
+                         creationflags=flags, close_fds=True)
+        t = threading.Timer(UPDATE_QUIT_DELAY, _quit)
+        t.daemon = True
+        t.start()
+        return {'ok': True, 'version': ver}
 
 
 def update_open():
@@ -4472,14 +4655,18 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, unity_status())
             if u.path == '/api/prism/library':
                 return self._send(200, prism_library(force=bool(d.get('force')), project=d.get('project') or None))
-            if u.path == '/api/update':               # open the place of the new version / look again / set the place
+            if u.path == '/api/update':               # install / postpone / open the place of the new version / look again / set
                 if d.get('action') == 'open':
                     update_open()
+                elif d.get('action') == 'install':
+                    return self._send(200, update_install())
+                elif d.get('action') == 'postpone':
+                    update_postpone()
                 elif 'source' in d:
                     update_set(d.get('source'))
                 else:
                     update_check(force=True)
-                return self._send(200, dict(UPDATE['data'], current=VERSION))
+                return self._send(200, dict(update_public(), current=VERSION))
             if u.path == '/api/clean':                # a clean prop image from a scene concept (Higgsfield, paid)
                 return self._send(200, clean_image(d))
             if u.path == '/api/notes':                # notes on the app itself
@@ -4818,6 +5005,8 @@ def start():
     master_load()
     hf_load()
     prism_lib_load()
+    update_result_load()
+    UPDATE['started'] = time.time()
     save_jobs()
     srv = None
     for port in PORTS:

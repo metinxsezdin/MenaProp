@@ -304,3 +304,61 @@ class PicturesInTheChat(Clean):
         self.assertEqual(card['state'], 'approved')
         server.apply_actions(j, [{'type': 'new_object', 'params': {'image': img, 'name': 'obj_b'}}])    # the name is taken
         self.assertIn('Could not apply (new_object)', self.notes(j)[-1])
+
+
+class GeminiHelper(unittest.TestCase):
+    """Claude decides; it may hand long mechanical work to Gemini (Antigravity's agy) with clear limits."""
+
+    def test_rules_only_when_agy_is_there(self):
+        import chat
+        self.assertEqual(chat.gemini_rules(''), '')
+        r = chat.gemini_rules(r'C:\Users\x\.gemini\bin\agy.exe')
+        self.assertIn('"C:/Users/x/.gemini/bin/agy.exe" -p', r)
+        self.assertIn('--sandbox', r)
+        self.assertIn('--model gemini-4-neon-medium', r)              # the fastest with the fewest tokens, measured
+        self.assertNotIn('--mode auto', r)                       # not available on every account
+        for must in ('You decide everything', 'NEVER hand it', 'credits', 'CHECK what it did'):
+            self.assertIn(must, r)
+
+    def test_fallback_when_gemini_is_used_up(self):
+        import chat
+        import machine
+        text = ('Gemini Models\tWeekly Limit Remaining\t64%\t2026-12-13T20:49:01Z\n'
+                'Gemini Models\tFive Hour Limit Remaining\t0%\t2026-12-07T01:49:01Z\n'
+                'Claude and GPT models\tWeekly Limit Remaining\t100%\t1970-01-01T00:00:00Z\n')
+        q = machine.agy_usage_parse(text)
+        self.assertEqual(q, {'gemini': 0.0, 'reset': '2026-12-07T01:49:01Z'})            # the lowest Gemini limit counts
+        r = chat.gemini_rules('C:/g/agy.exe', q)
+        self.assertIn('used up until 2026-12-07T01:49:01Z', r)
+        self.assertIn('do not call agy', r)
+        self.assertNotIn('-p "<the whole task>"', r)
+        ok = chat.gemini_rules('C:/g/agy.exe', machine.agy_usage_parse(text.replace('\t0%', '\t35%')))
+        self.assertIn('-p "<the whole task>"', ok)
+        self.assertIn('FALLBACK', ok)                                         # a limit reached during the turn
+        self.assertIsNone(machine.agy_usage_parse('not the usage table'))
+        self.assertIn('-p "<the whole task>"', chat.gemini_rules('C:/g/agy.exe', None))   # not known yet: offered
+
+    def test_the_chat_command_carries_the_rules(self):
+        import chat
+        seen = {}
+
+        class P:
+            stdout, stderr, returncode = iter([]), iter([]), 0
+
+            def __init__(self, cmd, **kw):
+                seen['cmd'] = cmd
+
+            def wait(self, *a):
+                return 0
+
+            def kill(self):
+                pass
+        with mock.patch.object(chat.machine, 'find_agy', lambda: 'C:/g/agy.exe'), mock.patch.object(chat.machine, 'agy_quota', lambda: None), \
+                mock.patch.object(chat.subprocess, 'Popen', P):
+            try:
+                chat._claude('claude', 'hi', 'SYSTEM', {}, '.', None, None, {}, 5)
+            except Exception:  # noqa: BLE001  the fake process gives no result; only the command matters
+                pass
+        system = seen['cmd'][seen['cmd'].index('--append-system-prompt') + 1]
+        self.assertIn('GEMINI HELPER', system)
+        self.assertIn('"C:/g/agy.exe" -p', system)

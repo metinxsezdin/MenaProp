@@ -911,5 +911,203 @@ class MagickInstallTests(unittest.TestCase):
         go.assert_called_once_with()
 
 
+class AutoUpdateTests(unittest.TestCase):
+    """Automatic update: prepare + sha256, update_install, setup_main.auto_update, auto timer, update_result.json."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix='menaprop_upd_')
+        self.jobs, server.JOBS = server.JOBS, []
+        server.CHAT_BUSY.clear()
+        server.UNITY_BUSY.clear()
+        server.EXPORT_BUSY.clear()
+        server.MASTER['busy'] = False
+        server._auto_cancel()
+        self.old_update = dict(server.UPDATE)
+        server.UPDATE.update(t=0, data={'available': False}, busy=False,
+                             auto=None, postponed=False, result=None, timer=None, started=time.time())
+        if os.path.isfile(server.SETTINGS):
+            os.remove(server.SETTINGS)
+        self.res_file = os.path.join(server.APP_DIR, 'update_result.json')
+        if os.path.isfile(self.res_file):
+            os.remove(self.res_file)
+        self.dl_dir = os.path.join(os.path.dirname(server.APP_DIR), 'downloads')
+
+    def tearDown(self):
+        server._auto_cancel()
+        server.UPDATE.clear()
+        server.UPDATE.update(self.old_update)
+        server.JOBS = self.jobs
+        server.CHAT_BUSY.clear()
+        if os.path.isfile(self.res_file):
+            os.remove(self.res_file)
+        if os.path.isfile(server.SETTINGS):
+            os.remove(server.SETTINGS)
+
+    def make_release(self, ver='9.9.9', content=b'MZfake-setup', sha=None, name='MenaProp-Setup-9.9.9.exe'):
+        import hashlib
+        src = os.path.join(self.tmp, 'rel_' + ver)
+        os.makedirs(src, exist_ok=True)
+        with open(os.path.join(src, name), 'wb') as f:
+            f.write(content)
+        if sha is None:
+            sha = hashlib.sha256(content).hexdigest()
+        with open(os.path.join(src, 'latest.json'), 'w', encoding='utf-8') as f:
+            json.dump({'version': ver, 'file': name, 'sha256': sha, 'notes': 'fix', 'page': ''}, f)
+        server.settings_set(update_source=src)
+        return src, name
+
+    def test_update_prepare_copies_and_verifies_sha256(self):
+        import hashlib
+        body = b'MZfake-setup-bytes'
+        self.make_release(content=body, sha=hashlib.sha256(body).hexdigest().upper())    # case-insensitive match
+        with mock.patch.object(server, 'VERSION', '1.0.0'):
+            server.update_read()
+        with mock.patch.object(server, 'FROZEN', True):
+            dst = server.update_prepare()
+        self.assertEqual(os.path.normcase(os.path.dirname(dst)), os.path.normcase(self.dl_dir))
+        self.assertTrue(os.path.isfile(dst))
+        self.assertFalse(os.path.exists(dst + '.part'))
+        with open(dst, 'rb') as f:
+            self.assertEqual(f.read(), body)
+
+    def test_update_prepare_wrong_sha256_deletes_copy_and_raises(self):
+        _, name = self.make_release(content=b'MZtampered', sha='0' * 64)
+        with mock.patch.object(server, 'VERSION', '1.0.0'):
+            server.update_read()
+        with mock.patch.object(server, 'FROZEN', True):
+            with self.assertRaises(ValueError) as ctx:
+                server.update_prepare()
+        self.assertIn('not the one latest.json describes', str(ctx.exception))
+        self.assertFalse(os.path.exists(os.path.join(self.dl_dir, name)))
+
+    def test_update_prepare_refusals(self):
+        self.make_release()
+        with mock.patch.object(server, 'VERSION', '1.0.0'):
+            server.update_read()
+        with mock.patch.object(server, 'FROZEN', False):
+            with self.assertRaises(ValueError) as ctx:
+                server.update_prepare()
+            self.assertIn('installed app', str(ctx.exception))
+        with mock.patch.object(server, 'FROZEN', True):
+            for st in ('queued', 'tripo', 'pipeline'):
+                server.JOBS = [{'id': 'j1', 'status': st}]
+                with self.assertRaises(ValueError, msg=st):
+                    server.update_prepare()
+            server.JOBS = []
+            server.CHAT_BUSY.add('j1')
+            with self.assertRaises(ValueError):
+                server.update_prepare()
+            server.CHAT_BUSY.clear()
+            server.UPDATE['data'] = {'available': True, 'latest': '9.9.9', 'source': 'https://example.invalid/latest.json', 'file': 'x.exe'}
+            with self.assertRaises(ValueError) as ctx:
+                server.update_prepare()
+            self.assertIn('page', str(ctx.exception).lower())
+
+    def test_update_install_runs_setup_detached_and_quits(self):
+        import threading
+        self.make_release()
+        with mock.patch.object(server, 'VERSION', '1.0.0'):
+            server.update_read()
+        quit_hit = threading.Event()
+        with mock.patch.object(server, 'FROZEN', True), \
+                mock.patch.object(server, 'UPDATE_QUIT_DELAY', 0.01), \
+                mock.patch.object(server, '_quit', quit_hit.set), \
+                mock.patch.object(server.subprocess, 'Popen') as po:
+            res = server.update_install()
+        self.assertEqual(res, {'ok': True, 'version': '9.9.9'})
+        po.assert_called_once()
+        cmd = po.call_args.args[0]
+        self.assertEqual(cmd[1:], ['--auto-update', str(os.getpid())])
+        self.assertTrue(os.path.isfile(cmd[0]))
+        self.assertTrue(po.call_args.kwargs.get('close_fds'))
+        want_flags = getattr(server.subprocess, 'DETACHED_PROCESS', 0) | getattr(server.subprocess, 'CREATE_NEW_PROCESS_GROUP', 0)
+        self.assertEqual(po.call_args.kwargs.get('creationflags'), want_flags)
+        self.assertTrue(quit_hit.wait(2), '_quit was not called by the exit timer')
+
+    def test_setup_main_auto_update_ok_and_failure(self):
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        setup_dir = os.path.join(root, 'setup')
+        if setup_dir not in sys.path:
+            sys.path.insert(0, setup_dir)
+        import setup_main
+        waited, started = [], []
+        fake_exe = os.path.join(self.tmp, 'MenaProp.exe')
+        with mock.patch.object(installed, 'in_use', lambda tgt=None: False):
+            ok = setup_main.auto_update(
+                4242, 'payload.zip',
+                install=lambda p: {'exe': fake_exe, 'target': self.tmp},
+                start=started.append,
+                wait=waited.append,
+            )
+        self.assertTrue(ok)
+        self.assertEqual(waited, [4242])
+        self.assertEqual(started, [fake_exe])
+        with open(self.res_file, encoding='utf-8') as f:
+            rec = json.load(f)
+        self.assertTrue(rec['ok'])
+        self.assertEqual(rec['version'], setup_main.version())
+        self.assertEqual(rec['error'], '')
+        self.assertIsInstance(rec['t'], int)
+
+        # server loads and deletes update_result.json on start, exposing it in update_check()
+        server.update_result_load()
+        self.assertFalse(os.path.exists(self.res_file))
+        st = server.update_check()
+        self.assertIn('auto', st)
+        self.assertEqual(st['result']['ok'], True)
+        self.assertEqual(st['result']['version'], setup_main.version())
+
+        # failing install writes ok=False with the error and STILL starts the existing exe
+        started.clear()
+        def boom(p):
+            raise RuntimeError('disk full')
+        with mock.patch.object(installed, 'in_use', lambda tgt=None: False):
+            ok2 = setup_main.auto_update(99, 'payload.zip', install=boom, start=started.append, wait=waited.append)
+        self.assertFalse(ok2)
+        self.assertEqual(started, [os.path.join(installed.target(), installed.NAME + '.exe')])
+        with open(self.res_file, encoding='utf-8') as f:
+            rec2 = json.load(f)
+        self.assertFalse(rec2['ok'])
+        self.assertIn('disk full', rec2['error'])
+
+    def test_auto_update_timer_postponed_and_idle(self):
+        import threading
+        self.make_release()
+        # postponed -> no install
+        called = []
+        with mock.patch.object(server, 'VERSION', '1.0.0'), \
+                mock.patch.object(server, 'FROZEN', True), \
+                mock.patch.object(server, 'UPDATE_AUTO_DELAY', 0.05), \
+                mock.patch.object(server, 'update_install', lambda: called.append(1)):
+            server.update_read()
+            self.assertIsNotNone(server.UPDATE['auto'])
+            self.assertEqual(server.UPDATE['auto']['version'], '9.9.9')
+            server.update_postpone()
+            self.assertIsNone(server.UPDATE['auto'])
+            time.sleep(0.12)
+        self.assertEqual(called, [])
+
+        # idle and auto_update on -> update_install is called when timer elapses
+        server.UPDATE.update(auto=None, postponed=False, result=None, started=time.time())
+        fired = threading.Event()
+        with mock.patch.object(server, 'VERSION', '1.0.0'), \
+                mock.patch.object(server, 'FROZEN', True), \
+                mock.patch.object(server, 'UPDATE_AUTO_DELAY', 0.05), \
+                mock.patch.object(server, 'update_install', lambda: (called.append(1), fired.set())):
+            server.update_read()
+            self.assertIsNotNone(server.update_check()['auto'])
+            self.assertTrue(fired.wait(2), 'auto-update timer did not call update_install')
+        self.assertEqual(len(called), 1)
+
+        # auto_update off -> no timer armed
+        server.settings_set(auto_update=False)
+        server.UPDATE.update(auto=None, postponed=False, result=None, started=time.time())
+        with mock.patch.object(server, 'VERSION', '1.0.0'), \
+                mock.patch.object(server, 'FROZEN', True), \
+                mock.patch.object(server, 'UPDATE_AUTO_DELAY', 0.05):
+            server.update_read()
+            self.assertIsNone(server.UPDATE['auto'])
+
+
 if __name__ == '__main__':
     unittest.main()

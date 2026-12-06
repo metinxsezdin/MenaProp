@@ -11,6 +11,7 @@ import subprocess
 import threading
 import time
 
+import machine
 import notes
 import parts
 import tripo_agent
@@ -393,13 +394,45 @@ def tool_detail(name, inp):
     return ''
 
 
+# measured 2026-12-06 on the same small coding task: Neon medium 22.8 s / 17.8k tokens, Neon low 21.5 s / 18.7k,
+# Carbon low 26.2 s / 17.5k, Carbon medium 55.6 s / 23.6k, Orchestrator Argon 49.0 s / 44.9k (all correct)
+AGY_MODEL = 'gemini-4-neon-medium'
+
+
+def gemini_rules(agy, quota=None):
+    """Claude decides; Gemini (Antigravity's CLI) may do the long, mechanical part of the work, to spare Claude's
+    tokens (2026-12-06). Only when agy is on this computer; when Gemini's quota is used up (machine.agy_quota), Claude
+    is told to do everything itself."""
+    if not agy:
+        return ''
+    if quota and quota.get('gemini') is not None and quota['gemini'] <= 0:
+        return ("\n\nGEMINI HELPER: its usage limit is used up%s. Do all the work yourself; do not call agy."
+                % (' until %s' % quota['reset'] if quota.get('reset') else ''))
+    return """
+
+GEMINI HELPER. You decide everything and you answer the user; Gemini only does work you hand it, to save your
+tokens. Hand it a piece of work when it is long and mechanical: writing or rewriting a long Blender / Python script from
+your exact specification, reading or summarising many files or logs, the same edit over many files in this object's
+folder. Do it yourself instead when it is short, when it needs judgement or this conversation, and NEVER hand it:
+anything paid or with credits (Tripo, Hunyuan, Higgsfield), Prism publishing, deleting, keys or tokens, or anything
+outside this object's folder. How: one Bash call from this object's folder:
+  "%s" -p "<the whole task>" --model %s --sandbox --print-timeout 600s --output-format text
+Gemini does not see this chat: write the task so it stands alone (the files, what to write, the rules above, how to
+check it). Then CHECK what it did yourself (read the files, run the script) before you use it; if it is wrong, fix it or
+do it yourself. Say in one line when Gemini did part of the work.
+FALLBACK: when the agy call fails, times out, or says a quota / usage / rate limit is reached (or "exhausted", "429"),
+do not try Gemini again in this turn: do the work yourself, and tell the user in one line that Gemini was not
+available.""" % (agy.replace('\\', '/'), AGY_MODEL)
+
+
 def _claude(exe, msg, system, schema, cwd, session, on_progress, opts, timeout_s):
     """Run one headless Claude Code turn with the full tool set (see FULL_TOOLS_RULES).
     opts: model, effort, mode, raw (no state/schema: slash commands), on_proc, on_tool. Returns (output dict, session id, meta)."""
     opts = opts or {}
     mode = opts.get('mode') if opts.get('mode') in MODES else 'bypassPermissions'
     cmd = [exe, '-p', msg, '--output-format', 'stream-json', '--verbose', '--permission-mode', mode,
-           '--disallowedTools', ','.join(PAID_TOOLS), '--append-system-prompt', system + FULL_TOOLS_RULES]
+           '--disallowedTools', ','.join(PAID_TOOLS),
+           '--append-system-prompt', system + FULL_TOOLS_RULES + gemini_rules(machine.find_agy(), machine.agy_quota())]
     if not opts.get('raw'):
         cmd += ['--json-schema', json.dumps(schema)]
     if session:

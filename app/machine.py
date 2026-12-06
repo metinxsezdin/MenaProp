@@ -578,6 +578,52 @@ def install_blender(root):
     _start_install('blender', 'Looking for Blender %s…' % BLENDER_SERIES, job)
 
 
+def find_agy():
+    """Antigravity's command line (agy.exe): the helper the chat's Claude may hand long, mechanical work to."""
+    p = shutil.which('agy')
+    if p:
+        return p
+    p = os.path.join(os.environ.get('USERPROFILE', ''), '.gemini', 'bin', 'agy.exe')
+    return p if os.path.isfile(p) else ''
+
+
+AGY_USAGE = {'t': 0, 'data': None, 'busy': False}
+
+
+def agy_quota(agy=None, max_age=600):
+    """Gemini's quota in Antigravity ('agy usage'): {'gemini': lowest % left of the 5-hour and weekly limits, 'reset':
+    when the empty one comes back}, or None before the first answer. Read in the background, at most every 10 minutes,
+    so a chat turn never waits for it."""
+    agy = agy or find_agy()
+    if agy and not AGY_USAGE['busy'] and time.time() - AGY_USAGE['t'] > max_age:
+        AGY_USAGE['busy'] = True
+
+        def work():
+            try:
+                p = subprocess.run([agy, 'usage'], capture_output=True, text=True, encoding='utf-8', errors='replace',
+                                   timeout=60, creationflags=NOWIN, stdin=subprocess.DEVNULL)
+                AGY_USAGE['data'] = agy_usage_parse(p.stdout)
+            except (OSError, subprocess.SubprocessError):
+                pass
+            finally:
+                AGY_USAGE.update(t=time.time(), busy=False)
+        threading.Thread(target=work, daemon=True).start()
+    return AGY_USAGE['data']
+
+
+def agy_usage_parse(text):
+    """'Gemini Models<TAB>Five Hour Limit Remaining<TAB>37%<TAB>2026-12-07T01:49:01Z' lines -> {'gemini', 'reset'}."""
+    import re
+    left, reset = None, ''
+    for line in (text or '').splitlines():
+        parts = [x.strip() for x in line.split('\t')]
+        if len(parts) >= 3 and parts[0].lower().startswith('gemini'):
+            m = re.match(r'(\d+(?:\.\d+)?)\s*%', parts[2])
+            if m and (left is None or float(m.group(1)) < left):
+                left, reset = float(m.group(1)), parts[3] if len(parts) > 3 else ''
+    return {'gemini': left, 'reset': reset} if left is not None else None
+
+
 def find_claude():
     for name in ('claude', 'claude.exe', 'claude.cmd'):
         p = shutil.which(name)

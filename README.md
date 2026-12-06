@@ -51,7 +51,17 @@ app\main.py` opens it in its own window (needs `pywebview`).
 (`appuild_exe.ps1`, into a build folder of its own), stages the program exactly as it is installed, and writes
 `dist\MenaProp-Setup-<version>.exe` with its SHA256 and `dist\latest.json`. `-PublishTo <folder>` also copies both
 there (the app's update check reads `latest.json` from the folder or https link in settings `update_source`).
-Nothing is uploaded by the script.
+Nothing is uploaded by the script. `latest.json` = `{version, file, sha256, notes, page}`.
+
+**Automatic update** (0.25.2; built by Antigravity from a written task, reviewed and tested end to end): in the
+installed app, a newer version in the update folder is installed by the app itself. Within its first 3 minutes after
+starting, when nothing runs (no job, chat reply or export), it counts down "Updating to vX in 10 s… Not now"; otherwise
+the "vX is out" chip opens "Update now / Open the folder". Updating = copy the Setup exe to
+`%LOCALAPPDATA%\PropPipeline\downloads\`, check its SHA-256 against `latest.json` (nothing runs on a mismatch), start
+`MenaProp-Setup-X.exe --auto-update <pid>` and close; the Setup waits for the app to end, installs without a window,
+writes `app\update_result.json` and opens MenaProp again (also when the install failed: then the old version), which
+shows "Updated to vX" once. Settings `auto_update: false` keeps only the chip. A failed version is not tried again in a
+loop. Only a folder source (the shared drive); an https source still opens its page.
 
 ## First run: the patch bay
 
@@ -277,6 +287,16 @@ was moved and offers **Undo**. One move takes everything along, all or nothing (
   a Prism project with a different folder layout.
 - Tried on 2026-12-06 on copies of the test Prism project and of the Unity project's compass1 files (move, Prism read
   back with all versions, undo). Not tried: with the Unity editor open on the real project, on the shared drive.
+
+## Claude decides, Gemini may do the long part
+
+When Antigravity's command line is on the computer (`agy`, on PATH or in `%USERPROFILE%\.gemini\bin\agy.exe`), the
+chats' Claude is told it may hand a long, mechanical piece of work to Gemini to save its own tokens: a long Blender /
+Python script written from its exact specification, reading or summarising many files or logs, the same edit over many
+files in the object's folder (`chat.gemini_rules`). Claude still decides and answers; it writes a task that stands on
+its own, runs `agy -p "<task>" --model gemini-4-neon-medium --sandbox --print-timeout 600s --output-format text` (Neon medium: measured fastest with the fewest tokens) from the object's folder, checks
+what Gemini did before using it, and says so in one line. Never handed to Gemini: anything paid (Tripo, Hunyuan,
+Higgsfield), Prism publishing, deleting, keys, or anything outside the object's folder. Without `agy` nothing changes.
 
 ## Pictures in an object's chat: a revision or a variation from them
 

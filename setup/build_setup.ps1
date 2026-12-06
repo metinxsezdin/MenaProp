@@ -66,10 +66,11 @@ $name = "MenaProp-Setup-$ver"
     (Join-Path $PSScriptRoot 'setup_main.py')
 if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed ($LASTEXITCODE)" }
 $exe = Join-Path $root "dist\$name.exe"
+$hash = (Get-FileHash $exe -Algorithm SHA256).Hash
 "built $exe  ($([math]::Round((Get-Item $exe).Length / 1MB, 1)) MB)"
-"SHA256 $((Get-FileHash $exe -Algorithm SHA256).Hash)"
+"SHA256 $hash"
 # latest.json: what the running app reads to say "vX is out" (settings "update_source": a folder or an https link)
-$latest = [ordered]@{ version = $ver; file = "$name.exe"; notes = $Notes; page = '' } | ConvertTo-Json
+$latest = [ordered]@{ version = $ver; file = "$name.exe"; sha256 = $hash.ToLowerInvariant(); notes = $Notes; page = '' } | ConvertTo-Json
 [IO.File]::WriteAllText((Join-Path $root 'dist\latest.json'), $latest, (New-Object Text.UTF8Encoding $false))
 if ($PublishTo) {
     if (-not (Test-Path $PublishTo)) { throw "PublishTo folder not found: $PublishTo" }

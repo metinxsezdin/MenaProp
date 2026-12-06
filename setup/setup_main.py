@@ -4,10 +4,13 @@
 # checklist, so installing and setting up are one flow. Its page is one quiet screen (2026-12-06); the rack of tools is
 # only in MenaProp itself. Running a newer Setup over an installation updates it.
 #   From source, for the look only (no payload):  python setup/setup_main.py
+import ctypes
+import json
 import os
 import subprocess
 import sys
 import threading
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 RES = getattr(sys, '_MEIPASS', HERE)
@@ -75,7 +78,76 @@ class Api(winctl.WindowApi):
         self._window.destroy()
 
 
+SYNCHRONIZE = 0x00100000
+
+
+def _wait_pid(pid, timeout=120):
+    """Wait until the running MenaProp process has ended; a pid that is already gone is fine."""
+    if not pid or int(pid) <= 0:
+        return
+    k32 = ctypes.windll.kernel32
+    k32.OpenProcess.argtypes = [ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32]
+    k32.OpenProcess.restype = ctypes.c_void_p
+    k32.WaitForSingleObject.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+    k32.WaitForSingleObject.restype = ctypes.c_uint32
+    k32.CloseHandle.argtypes = [ctypes.c_void_p]
+    k32.CloseHandle.restype = ctypes.c_int
+    h = k32.OpenProcess(SYNCHRONIZE, False, int(pid))
+    if not h:
+        return
+    try:
+        k32.WaitForSingleObject(h, int(timeout * 1000))
+    finally:
+        k32.CloseHandle(h)
+
+
+def _start_app(exe):
+    if exe and os.path.isfile(exe):
+        flags = getattr(subprocess, 'DETACHED_PROCESS', 0) | getattr(subprocess, 'CREATE_NEW_PROCESS_GROUP', 0)
+        subprocess.Popen([exe], cwd=os.path.dirname(exe), creationflags=flags, close_fds=True)
+
+
+def _result_file():
+    return os.path.join(os.environ.get('LOCALAPPDATA', os.path.expanduser('~')), 'PropPipeline', 'app', 'update_result.json')
+
+
+def auto_update(pid, payload, install=installed.install, start=_start_app, wait=_wait_pid):
+    """Silent update started by MenaProp itself: wait for the old process to close, unpack the new version,
+    record the outcome for the next start, and open MenaProp again (also on failure, so the old one starts)."""
+    if wait:
+        wait(pid)
+    deadline = time.time() + 60
+    while installed.in_use() and time.time() < deadline:
+        time.sleep(0.5)
+    exe = os.path.join(installed.target(), installed.NAME + '.exe')
+    ok, err = False, ''
+    try:
+        res = install(payload)
+        if isinstance(res, dict) and res.get('exe'):
+            exe = res['exe']
+        ok = True
+    except Exception as e:  # noqa: BLE001  recorded for the restarted app to show
+        err = str(e)[:300] or 'The update did not finish.'
+    rec = {'ok': ok, 'version': version(), 'error': err, 't': int(time.time())}
+    try:
+        rf = _result_file()
+        os.makedirs(os.path.dirname(rf), exist_ok=True)
+        tmp = rf + '.tmp'
+        with open(tmp, 'w', encoding='utf-8') as f:
+            json.dump(rec, f, ensure_ascii=False)
+        os.replace(tmp, rf)
+    except OSError:
+        pass
+    if start:
+        start(exe)
+    return ok
+
+
 def main():
+    if '--auto-update' in sys.argv[1:]:
+        i = sys.argv.index('--auto-update')
+        pid = int(sys.argv[i + 1]) if i + 1 < len(sys.argv) and sys.argv[i + 1].isdigit() else 0
+        sys.exit(0 if auto_update(pid, PAYLOAD) else 1)
     import webview
     winctl.prepare()
     api = Api()

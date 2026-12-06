@@ -2412,7 +2412,69 @@ async function prismUpdate(st) {
   if (!await uiConfirm(`Update Prism Pipeline to v${up.latest || '?'}? (this computer has v${up.installed || '?'})\n\nThe app downloads Prism's official installer (about 350 MB), checks that it is signed by Prism Software, and opens it: close Prism, Unity and your 3D apps, then follow its windows. Windows asks once for permission.${up.untested ? `\n\nMenaProp is made with Prism v${up.tested}; publishing with the new one has not been tried yet.` : ''}`, 'Update')) return;
   try { await api('/api/setup', {id: 'install:prism'}); keys.chips = null; refresh(); } catch (e) { alert(e.message); }
 }
+let updResultKey = null, updInstalling = false, updAuto = null, updTick = 0;
+async function updatePostpone() {
+  updAuto = null; updInstalling = false; updateAutoDraw();
+  try { await api('/api/update', {action: 'postpone'}); keys.chips = null; refresh(); } catch (e) { alert(e.message); }
+}
+function updateAutoDraw() {
+  let b = document.getElementById('updBanner');
+  if (!updAuto) { if (b) b.remove(); clearInterval(updTick); updTick = 0; return; }
+  const sec = Math.max(0, Math.ceil(updAuto.at - Date.now() / 1000));
+  if (sec === 0) updInstalling = true;
+  if (!b) {
+    b = document.createElement('div'); b.id = 'updBanner';
+    b.onclick = e => { if (e.target.closest('[data-upost]')) updatePostpone(); };
+    document.body.appendChild(b);
+  }
+  b.innerHTML = `<span>Updating to <b>v${esc(updAuto.version)}</b> in ${sec} s…</span><button type="button" class="link" data-upost>Not now</button>`;
+}
+function updateDialog(up) {
+  if (!up || document.getElementById('updDlg')) return;
+  const el = document.createElement('div');
+  el.className = 'dlg'; el.id = 'updDlg';
+  const note = up.notes ? up.notes + '\n\n' : '';
+  el.innerHTML = `<div class="dlgwin" role="dialog" aria-modal="true"><p class="dt">MenaProp v${esc(up.latest || '?')} is out</p>
+    <p class="dd2">${esc(note)}MenaProp closes, installs the new version and opens again.</p>
+    <div class="db"><button type="button" class="hbtn" data-u="cancel">Cancel</button><button type="button" class="hbtn" data-u="open">Open the folder</button><button type="button" class="cta" data-u="install">Update now</button></div></div>`;
+  document.body.appendChild(el);
+  const close = () => { el.classList.add('out'); document.removeEventListener('keydown', key, true); setTimeout(() => el.remove(), 160); };
+  const key = e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); } };
+  document.addEventListener('keydown', key, true);
+  el.addEventListener('mousedown', e => { if (e.target === el) close(); });
+  el.addEventListener('click', async e => {
+    const b = e.target.closest('[data-u]'); if (!b) return;
+    if (b.dataset.u === 'cancel') { close(); return; }
+    if (b.dataset.u === 'open') { close(); try { await api('/api/update', {action: 'open'}); } catch (err) { alert(err.message); } return; }
+    if (b.dataset.u === 'install') {
+      el.querySelectorAll('button').forEach(x => x.disabled = true);
+      try {
+        await api('/api/update', {action: 'install'});
+        close(); updInstalling = true; updAuto = null; updateAutoDraw();
+        toast('<span>Updating… MenaProp opens again in a minute</span>', 60000);
+        keys.chips = null;
+      } catch (err) {
+        el.querySelectorAll('button').forEach(x => x.disabled = false);
+        alert(err.message);
+      }
+    }
+  });
+  el.querySelector('.cta').focus();
+}
 function chips(st) {
+  const up = st.update || {};
+  if (up.result) {
+    const rk = `${up.result.t || 0}|${up.result.version || ''}|${up.result.ok ? 1 : 0}`;
+    if (updResultKey !== rk) {
+      updResultKey = rk;
+      toast(up.result.ok ? `<span>Updated to <b>v${esc(up.result.version)}</b></span>`
+        : `<span class="bad">The update did not finish: ${esc(up.result.error || 'unknown error')}</span>`, 12000);
+    }
+  }
+  updAuto = up.auto || null;
+  updateAutoDraw();
+  if (updAuto && !updTick) updTick = setInterval(updateAutoDraw, 500);
+  const autoSec = updAuto ? Math.max(0, Math.ceil(updAuto.at - Date.now() / 1000)) : 0;
   const t = {connected: ['ok', 'Tripo'], 'needs-login': ['warn', 'Tripo: sign-in needed'], missing: ['bad', 'Tripo not added'],
              'no-claude': ['bad', 'Claude Code missing'], unknown: ['warn', 'Tripo ?'], null: ['', 'Tripo…']}[st.tripo] || ['', 'Tripo'];
   // quiet when everything is fine: only problems are shown
@@ -2422,11 +2484,13 @@ function chips(st) {
     st.claude_found ? '' : `<span class="chip bad"><i></i>Claude Code missing</span>`,
     (t[0] === 'warn' && st.tripo !== 'unknown') || t[0] === 'bad' || !st.painter || !st.blender || !st.claude_found
       ? `<a class="chip" href="/?setup=1&t=${encodeURIComponent(TOKEN)}" style="text-decoration:none;cursor:pointer" title="Open the setup checklist">Open setup</a>` : '',
-    st.update && st.update.available ? `<span class="chip ok" id="updChip" style="cursor:pointer" title="${esc(st.update.notes || 'Open the new version')}"><i></i>v${esc(st.update.latest)} is out</span>` : '',
+    updAuto ? `<span class="chip ok" id="updAutoChip"><i></i>Updating to v${esc(updAuto.version)} in ${autoSec} s <button type="button" class="link" data-upost>Not now</button></span>`
+      : up.available ? `<span class="chip ok" id="updChip" style="cursor:pointer" title="${esc(up.notes || 'Update MenaProp')}"><i></i>v${esc(up.latest)} is out</span>` : '',
     prismChip(st)].join('');
   if (keys.chips !== h) {
     $('chips').innerHTML = h; $('chips').hidden = !h; keys.chips = h; $('bellDot').hidden = !h; $('bellQuiet').hidden = !!h;
-    if ($('updChip')) $('updChip').onclick = async () => { try { await api('/api/update', {action: 'open'}); } catch (e) { alert(e.message); } };
+    if ($('updChip')) $('updChip').onclick = () => updateDialog(LAST_ST && LAST_ST.update);
+    if ($('updAutoChip')) $('updAutoChip').onclick = e => { if (e.target.closest('[data-upost]')) updatePostpone(); };
     if ($('prismUpd')) $('prismUpd').onclick = () => prismUpdate(LAST_ST);
     if ($('tripoChip')) $('tripoChip').onclick = async () => { $('tripoChip').lastChild.textContent = 'Tripo…'; try { await api('/api/tripo-check', {}); } catch (e) {} keys.chips = null; refresh(); };
   }
@@ -2489,7 +2553,12 @@ async function refresh() {
     if (st.prism_lib && st.prism_lib.rev !== PLIB.rev) loadLibrary(false);
     if (sel !== 'new' && sel !== 'master' && !/^(asset|cmp):/.test(sel || '') && !current()) sel = JOBS.length ? 'master' : 'new';
     render();
-  } catch (e) { $('chips').hidden = false; $('chips').innerHTML = `<span class="chip bad"><i></i>The app is closed: open MenaProp again</span>`; keys.chips = null; }
+  } catch (e) {
+    $('chips').hidden = false;
+    $('chips').innerHTML = updInstalling ? `<span class="chip ok"><i></i>Updating… MenaProp opens again in a minute</span>`
+      : `<span class="chip bad"><i></i>The app is closed: open MenaProp again</span>`;
+    keys.chips = null;
+  }
 }
 try { if (localStorage.getItem('mp_fourviews') === '1') { $('fMv').checked = true; setMode(mode); } } catch (e) { /* no storage */ }   // set on the first-run rack
 refresh().then(() => { if (location.hash === '#new') { history.replaceState(null, '', location.pathname + location.search); select('new'); } });
