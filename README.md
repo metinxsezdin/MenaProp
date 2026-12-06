@@ -302,6 +302,12 @@ also exports the mesh maps, so the switch is quick. Objects made before 2026-12-
   Note. With sharing on they are one list for the whole team (`app_notes.json` in the shared objects folder),
   otherwise on this computer. **Copy open notes** copies them as a list, for example to give them to Claude Code when
   working on the app.
+- **Drafts, editing and chat shortcuts**: each note composer keeps an automatic draft in `localStorage` (text and
+  kind) while you type, so closing the window, a list redraw or a restart never loses it; adding the note clears the
+  draft. Editing a note opens a multi-line dialog (Ctrl+Enter saves, Escape / Cancel discards) where App notes can also
+  change kind (Bug / Idea / Note). In any chat (an object's chat or the main chat), `/bug `, `/idea ` or `/note `
+  followed by text adds straight to App notes without messaging Claude (from an object's chat, `(from <object name>)`
+  is appended); all three also appear at the top of the `/` command menu.
 - **A plan from the app notes** (0.28.0, `app/notes_plan.py`): the **Plan** tab of App notes. **Plan with Claude**
   gives Claude the open notes; it may read the app's files (README, app/) but edit, write, Bash, PowerShell and agents
   are blocked, so it changes and runs nothing; no credits, a few minutes, in the background. It answers with work

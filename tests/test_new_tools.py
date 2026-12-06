@@ -692,3 +692,33 @@ class CleanLooks(Clean):
         self.assertEqual(j['higgsfield'], {'id': jid})
         self.assertEqual(j['clean_image']['look'], 'clay')
         self.assertNotIn('higgsfield', k)                                             # a free cut-out has no prompt
+
+
+class NotesEdit(Clean):
+    """App notes: editing multi-line text and changing kind (Bug / Idea / Note), and adding from chat shortcuts."""
+
+    def setUp(self):
+        super().setUp()
+        if os.path.exists(server.app_notes_path()):
+            os.remove(server.app_notes_path())
+
+    def test_edit_saves_new_kind_and_multiline_text(self):
+        n = server.app_notes_change({'action': 'add', 'text': 'First line', 'kind': 'bug'})['notes'][-1]
+        self.assertEqual(n['kind'], 'bug')
+        r = server.app_notes_change({'action': 'edit', 'id': n['id'], 'text': 'Line one\nLine two', 'kind': 'idea'})
+        ed = r['notes'][-1]
+        self.assertEqual((ed['text'], ed['kind']), ('Line one\nLine two', 'idea'))
+        self.assertTrue(ed.get('edited'))
+        # persisted on disk and survives re-read; invalid or missing kind keeps the current one
+        server.app_notes_change({'action': 'edit', 'id': n['id'], 'text': 'Still an idea', 'kind': 'unknown'})
+        saved = server.app_notes(force=True)[-1]
+        self.assertEqual((saved['text'], saved['kind']), ('Still an idea', 'idea'))
+        with self.assertRaises(ValueError):
+            server.app_notes_change({'action': 'edit', 'id': n['id'], 'text': '   ', 'kind': 'note'})
+
+    def test_chat_shortcut_add_kinds(self):
+        for kind, text in (('bug', 'Crash on save (from compass1)'), ('idea', 'Add grid'), ('note', 'Check scale')):
+            n = server.app_notes_change({'action': 'add', 'text': text, 'kind': kind})['notes'][-1]
+            self.assertEqual((n['kind'], n['text']), (kind, text))
+        with self.assertRaises(ValueError):
+            server.app_notes_change({'action': 'add', 'text': '  ', 'kind': 'bug'})

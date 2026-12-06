@@ -1035,7 +1035,8 @@ $('thread').addEventListener('load', () => { if (stick) $('thread').scrollTop = 
 
 // ---------------- Claude Code controls under the message box: model, effort, plan mode, stop, slash commands
 let CLAUDE = {slash_commands: [], models: ['sonnet', 'opus', 'haiku', 'fable'], efforts: ['low', 'medium', 'high', 'xhigh', 'max']};
-const APP_CMDS = [['clear', 'Clear the chat; Claude starts fresh'], ['model', 'Change the model'], ['effort', 'Change the thinking effort'],
+const APP_CMDS = [['bug', 'Add a bug to App notes'], ['idea', 'Add an idea to App notes'], ['note', 'Add a note to App notes'],
+                  ['clear', 'Clear the chat; Claude starts fresh'], ['model', 'Change the model'], ['effort', 'Change the thinking effort'],
                   ['plan', 'Turn plan mode on/off'], ['usage', 'Usage of this chat'], ['compact', 'Summarise the conversation to free space'],
                   ['context', 'Show context usage'], ['help', 'Commands']];
 const holder = () => sel === 'master' ? MASTER : current();
@@ -1099,6 +1100,24 @@ $('form').addEventListener('submit', async e => {
   e.preventDefault();
   $('slash').hidden = true;
   if (busyNow) { try { await api(chatUrl('chatstop'), {}); } catch (err) { alert(err.message); } return; }
+  // /bug, /idea, /note add to App notes directly instead of messaging Claude
+  const noteMatch = $('ta').value.trim().match(/^\/(bug|idea|note)(?:\s+([\s\S]*))?$/i);
+  if (noteMatch) {
+    const kind = noteMatch[1].toLowerCase(), body = (noteMatch[2] || '').trim();
+    if (!body) { $('ta').focus(); return; }
+    const j = sel === 'master' ? null : current();
+    const text = j ? `${body} (from ${j.name})` : body;
+    $('send').disabled = true;
+    try {
+      await noteAct('app', {action: 'add', text, kind});
+      $('ta').value = '';
+      if (sel === 'master') drafts.master = ''; else if (j) drafts[draftKey(j.id)] = '';
+      autosize();
+      toast(`<span>Added to App notes (${KIND[kind]})</span>`, 3000);
+    } catch (err) { alert(err.message); }
+    finally { $('send').disabled = false; $('ta').focus(); }
+    return;
+  }
   if (sel === 'master') {
     const text = $('ta').value.trim(); if (!text) return;
     $('send').disabled = true;
@@ -1890,6 +1909,30 @@ showTab(vtab);
 // ---------------- notes: on a prop (right panel, "Notes" tab) and on the app itself (left panel, "App notes")
 let APP_NOTES = [], APP_NOTES_SHARED = false, noteFilter = 'open';
 const KIND = {note: 'Note', bug: 'Bug', idea: 'Idea'};
+// keep one draft per composer in localStorage so closing the window, redrawing, or restarting never loses text
+const noteDraftKey = (scope, id) => scope === 'app' ? 'mp_note_draft_app' : (id ? `mp_note_draft_prop_${id}` : '');
+function noteDraftGet(scope, id) {
+  const k = noteDraftKey(scope, id);
+  if (!k) return {text: '', kind: 'bug'};
+  try {
+    const d = JSON.parse(localStorage.getItem(k) || 'null');
+    if (d && typeof d === 'object') return {text: String(d.text || ''), kind: KIND[d.kind] ? d.kind : 'bug'};
+  } catch (e) { /* ignore bad or blocked storage */ }
+  return {text: '', kind: 'bug'};
+}
+function noteDraftSet(scope, id, text, kind) {
+  const k = noteDraftKey(scope, id);
+  if (!k) return;
+  try {
+    const empty = scope === 'app' ? (!text && (!kind || kind === 'bug')) : !text;
+    if (empty) localStorage.removeItem(k);
+    else localStorage.setItem(k, JSON.stringify(scope === 'app' ? {text, kind: kind || 'bug'} : {text}));
+  } catch (e) { /* no storage */ }
+}
+function noteDraftClear(scope, id) {
+  const k = noteDraftKey(scope, id);
+  if (k) try { localStorage.removeItem(k); } catch (e) { /* no storage */ }
+}
 function noteRows(list, scope) {
   const when = t => new Date(t).toLocaleString('en-GB', {day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'});
   return list.map(n => `<div class="nrow${n.done ? ' done' : ''}" data-note="${esc(n.id)}" data-scope="${scope}">
@@ -1898,8 +1941,8 @@ function noteRows(list, scope) {
         <div class="nmeta">${esc(String(n.by || '').split(' / ').pop())} · ${when(n.t)}${n.edited ? ' · edited' : ''}</div></div>
       <span class="nacts"><button data-nedit title="Edit">✎</button><button data-ndel title="Remove">×</button></span></div>`).join('');
 }
-function noteComposer(scope, kinds) {
-  return `<div class="ncomp" data-scope="${scope}">${kinds ? `<div class="nkinds">${['bug', 'idea', 'note'].map((k, i) => `<button data-nkind="${k}" class="${i === 0 ? 'on' : ''}">${KIND[k]}</button>`).join('')}</div>` : ''}
+function noteComposer(scope, kinds, id = '') {
+  return `<div class="ncomp" data-scope="${scope}" data-id="${esc(id)}">${kinds ? `<div class="nkinds">${['bug', 'idea', 'note'].map((k, i) => `<button data-nkind="${k}" class="${i === 0 ? 'on' : ''}">${KIND[k]}</button>`).join('')}</div>` : ''}
     <textarea placeholder="${scope === 'app' ? 'What should MenaProp do better? A bug, an idea…' : 'A note on this prop: something to fix, a decision, a request…'}" rows="3" maxlength="2000"></textarea>
     <div class="nbar"><span class="nhint">Ctrl+Enter adds it</span><button class="btn pri" data-nadd>Add note</button></div></div>`;
 }
@@ -1910,15 +1953,15 @@ function renderNotes(j) {
   if (!j) h = `<div class="empty">${/^asset:/.test(sel || '') ? 'Notes are kept on the app\'s objects. This asset is only in Prism.' : 'Select an object'}</div>`;
   else {
     const list = (j.notes || []).slice().sort((a, b) => (a.done - b.done) || (b.t - a.t));
-    h = noteComposer('prop', false) + (list.length ? `<div class="nlist">${noteRows(list, 'prop')}</div>` : '<div class="empty" style="padding:18px 6px">No notes yet. The object\'s Claude sees the open ones.</div>');
+    h = noteComposer('prop', false, j.id) + (list.length ? `<div class="nlist">${noteRows(list, 'prop')}</div>` : '<div class="empty" style="padding:18px 6px">No notes yet. The object\'s Claude sees the open ones.</div>');
   }
   const k = (j ? j.id : sel) + h;
   if (keys.notes !== k) {                         // keep what is being typed when the list redraws
-    const ta = document.querySelector('#notespanel textarea'), draft = ta ? ta.value : '', focus = ta && document.activeElement === ta;
-    $('notespanel').innerHTML = h; keys.notes = k;
+    const ta = document.querySelector('#notespanel textarea'), same = keys.notesFor === (j && j.id);
+    const draft = same && ta ? ta.value : (j ? noteDraftGet('prop', j.id).text : ''), focus = same && ta && document.activeElement === ta;
+    $('notespanel').innerHTML = h; keys.notes = k; keys.notesFor = j && j.id;
     const nt = document.querySelector('#notespanel textarea');
-    if (nt && keys.notesFor === (j && j.id)) { nt.value = draft; if (focus) nt.focus(); }
-    keys.notesFor = j && j.id;
+    if (nt) { nt.value = draft; if (focus) nt.focus(); }
   }
 }
 function renderAppNotes() {
@@ -1997,8 +2040,49 @@ function openAppNotes() {
   document.body.appendChild(el);
   el.addEventListener('mousedown', e => { if (e.target === el) el.remove(); });
   el.addEventListener('keydown', e => { if (e.key === 'Escape') el.remove(); });
+  const d = noteDraftGet('app'), comp = el.querySelector('.ncomp'), ta = comp.querySelector('textarea');
+  ta.value = d.text;
+  comp.querySelectorAll('[data-nkind]').forEach(b => b.classList.toggle('on', b.dataset.nkind === d.kind));
   renderAppNotes();
-  el.querySelector('textarea').focus();
+  ta.focus();
+}
+function noteEditDialog(note, kinds) {
+  return new Promise(resolve => {
+    const el = document.createElement('div');
+    el.className = 'dlg'; el.id = 'noteEditDlg';
+    const curKind = KIND[note.kind] ? note.kind : 'note';
+    el.innerHTML = `<div class="dlgwin nedlg" role="dialog" aria-modal="true"><p class="dt">Edit note</p>
+      ${kinds ? `<div class="nkinds">${['bug', 'idea', 'note'].map(k => `<button type="button" data-nkind="${k}" class="${k === curKind ? 'on' : ''}">${KIND[k]}</button>`).join('')}</div>` : ''}
+      <textarea class="nedta" rows="5" maxlength="2000"></textarea>
+      <div class="db"><span class="nhint">Ctrl+Enter saves</span><span class="sp"></span>
+        <button type="button" class="hbtn" data-ne="cancel">Cancel</button>
+        <button type="button" class="cta" data-ne="save">Save</button></div></div>`;
+    document.body.appendChild(el);
+    const ta = el.querySelector('textarea');
+    ta.value = note.text || '';
+    const close = val => { document.removeEventListener('keydown', onKey, true); el.remove(); resolve(val); };
+    const save = () => {
+      const text = ta.value;
+      if (!text.trim()) { ta.focus(); return; }
+      const kb = el.querySelector('[data-nkind].on');
+      close({text, kind: kb ? kb.dataset.nkind : (note.kind || 'note')});
+    };
+    const onKey = e => {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(null); }
+      else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); e.stopPropagation(); save(); }
+    };
+    document.addEventListener('keydown', onKey, true);
+    el.addEventListener('mousedown', e => { if (e.target === el) close(null); });
+    el.addEventListener('click', e => {
+      const kb = e.target.closest('[data-nkind]');
+      if (kb) { el.querySelectorAll('[data-nkind]').forEach(b => b.classList.toggle('on', b === kb)); return; }
+      const b = e.target.closest('[data-ne]'); if (!b) return;
+      if (b.dataset.ne === 'cancel') close(null);
+      else if (b.dataset.ne === 'save') save();
+    });
+    ta.focus();
+    ta.setSelectionRange(ta.value.length, ta.value.length);
+  });
 }
 async function noteAct(scope, body) {
   const j = current();
@@ -2009,7 +2093,11 @@ async function noteAct(scope, body) {
 async function noteClick(e) {
   const comp = e.target.closest('.ncomp');
   const kb = e.target.closest('[data-nkind]');
-  if (kb) { comp.querySelectorAll('[data-nkind]').forEach(b => b.classList.toggle('on', b === kb)); return; }
+  if (kb && comp) {
+    comp.querySelectorAll('[data-nkind]').forEach(b => b.classList.toggle('on', b === kb));
+    noteDraftSet(comp.dataset.scope, comp.dataset.id, comp.querySelector('textarea').value, kb.dataset.nkind);
+    return;
+  }
   if (e.target.closest('[data-nclose]')) { document.getElementById('appNotesDlg').remove(); return; }
   const fb = e.target.closest('[data-nfil]'); if (fb) { noteFilter = fb.dataset.nfil; renderAppNotes(); if (noteFilter === 'plan') planLoad(); return; }
   if (e.target.closest('#appNotesDlg') && await planClick(e)) return;
@@ -2021,11 +2109,16 @@ async function noteClick(e) {
   try {
     if (e.target.closest('[data-nadd]')) {
       const ta = comp.querySelector('textarea'), kind = (comp.querySelector('[data-nkind].on') || {}).dataset;
-      const text = ta.value, scope = comp.dataset.scope;
+      const text = ta.value, scope = comp.dataset.scope, id = comp.dataset.id, kindVal = kind ? kind.nkind : 'note';
       if (!text.trim()) { ta.focus(); return; }
       ta.value = '';                                   // cleared first: the list redraw keeps whatever is in the box
-      try { await noteAct(scope, {action: 'add', text, kind: kind ? kind.nkind : 'note'}); }
-      catch (err) { const t2 = document.querySelector(`.ncomp[data-scope="${scope}"] textarea`); if (t2 && !t2.value) t2.value = text; throw err; }
+      noteDraftClear(scope, id);
+      try { await noteAct(scope, {action: 'add', text, kind: kindVal}); }
+      catch (err) {
+        noteDraftSet(scope, id, text, kind ? kind.nkind : '');
+        const t2 = document.querySelector(`.ncomp[data-scope="${scope}"] textarea`); if (t2 && !t2.value) t2.value = text;
+        throw err;
+      }
       const t3 = document.querySelector(`.ncomp[data-scope="${scope}"] textarea`); if (t3) t3.focus(); return;
     }
     const row = e.target.closest('[data-note]'); if (!row) return;
@@ -2034,13 +2127,20 @@ async function noteClick(e) {
     if (e.target.closest('[data-ndel]')) { if (await uiConfirm('Remove this note?', 'Remove')) await noteAct(scope, {action: 'delete', id}); return; }
     if (e.target.closest('[data-nedit]')) {
       const cur = (scope === 'app' ? APP_NOTES : (current() || {}).notes || []).find(n => n.id === id);
-      const v = await uiPrompt('Edit the note', cur ? cur.text : '', '', 'Save');
-      if (v !== null && v.trim()) await noteAct(scope, {action: 'edit', id, text: v});
+      if (!cur) return;
+      const v = await noteEditDialog(cur, scope === 'app');
+      if (v) await noteAct(scope, {action: 'edit', id, text: v.text, kind: v.kind});
     }
   } catch (err) { alert(err.message); }
 }
 ['notespanel'].forEach(id => $(id).addEventListener('click', noteClick));
 document.addEventListener('click', e => { if (e.target.closest('#appNotesDlg')) noteClick(e); });
+document.addEventListener('input', e => {
+  const ta = e.target.closest && e.target.closest('.ncomp textarea');
+  if (!ta) return;
+  const comp = ta.closest('.ncomp'), kb = comp.querySelector('[data-nkind].on');
+  noteDraftSet(comp.dataset.scope, comp.dataset.id, ta.value, kb ? kb.dataset.nkind : '');
+});
 document.addEventListener('keydown', e => {
   if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && e.target.closest && e.target.closest('.ncomp textarea')) {
     e.preventDefault(); e.target.closest('.ncomp').querySelector('[data-nadd]').click();
