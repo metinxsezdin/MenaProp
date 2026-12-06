@@ -1899,11 +1899,66 @@ function renderAppNotes() {
   const box = document.getElementById('appNotesDlg');
   if (!box) return;
   const list = APP_NOTES.filter(n => noteFilter === 'all' || (noteFilter === 'open' ? !n.done : n.done)).slice().sort((a, b) => b.t - a.t);
-  const h = `<div class="nfil">${[['open', 'Open'], ['done', 'Done'], ['all', 'All']].map(([k, l]) => `<button data-nfil="${k}" class="${noteFilter === k ? 'on' : ''}">${l}<small>${k === 'all' ? APP_NOTES.length : APP_NOTES.filter(n => k === 'open' ? !n.done : n.done).length}</small></button>`).join('')}
-      <span class="sp"></span><button class="link" data-ncopy title="Copy the open notes as a list, e.g. to give them to Claude Code when working on the app">Copy open notes</button></div>
-    <div class="nlist">${list.length ? noteRows(list, 'app') : '<div class="empty" style="padding:18px 6px">Nothing here.</div>'}</div>`;
+  const pl = (PLAN || {}).plan, pend = pl ? pl.items.filter(x => x.decision === 'open').length : 0;
+  const h = `<div class="nfil">${[['open', 'Open'], ['done', 'Done'], ['all', 'All']].map(([k, l]) => `<button data-nfil="${k}" class="${noteFilter === k ? 'on' : ''}">${l}<small>${k === 'all' ? APP_NOTES.length : APP_NOTES.filter(n => k === 'open' ? !n.done : n.done).length}</small></button>`).join('')}<button data-nfil="plan" class="${noteFilter === 'plan' ? 'on' : ''}" title="Claude reads the open notes and plans the work; you approve each item">Plan${pend ? `<small>${pend}</small>` : ''}</button>
+      <span class="sp"></span>${noteFilter === 'plan' ? '' : '<button class="link" data-ncopy title="Copy the open notes as a list, e.g. to give them to Claude Code when working on the app">Copy open notes</button>'}</div>
+    ${noteFilter === 'plan' ? planView() : `<div class="nlist">${list.length ? noteRows(list, 'app') : '<div class="empty" style="padding:18px 6px">Nothing here.</div>'}</div>`}`;
   const body = box.querySelector('.nbodyall');
   if (body.dataset.k !== h) { body.innerHTML = h; body.dataset.k = h; }
+  const comp = box.querySelector('.ncomp'); if (comp) comp.hidden = noteFilter === 'plan';
+}
+// the plan from the open notes (app/notes_plan.py): Claude plans, the team approves / skips / comments on each item
+let PLAN = null, planTick = 0;
+const SIZE = {small: 'Small', medium: 'Medium', large: 'Large'};
+async function planLoad(body) {
+  try { PLAN = await api('/api/notes', body || {action: 'plan_get'}); }
+  catch (err) { if (body) alert(err.message); }
+  clearTimeout(planTick);
+  if (PLAN && PLAN.busy && document.getElementById('appNotesDlg')) planTick = setTimeout(() => planLoad(), 2000);
+  renderAppNotes();
+}
+function planView() {
+  if (!PLAN) return '<div class="empty" style="padding:18px 6px">Reading the plan…</div>';
+  const p = PLAN.plan, open = APP_NOTES.filter(n => !n.done), byId = Object.fromEntries(APP_NOTES.map(n => [n.id, n]));
+  const head = `<div class="plhead">${PLAN.busy ? `<span class="plbusy"><i></i>${esc(PLAN.step || 'Claude is planning…')}</span>`
+      : `<span>${p ? `Made ${esc(new Date(p.t).toLocaleString())} by ${esc(String(p.by || '').split(' / ').pop())} from ${p.notes.length} open note${p.notes.length === 1 ? '' : 's'}` : 'No plan yet.'}${p && open.some(n => !p.notes.includes(n.id)) ? ' · <b>newer notes are not in it</b>' : ''}</span>`}
+    <span class="sp"></span>${p && p.items.some(x => x.decision === 'approved') ? '<button class="link" data-plcopy title="The approved items as a list, to give to Claude Code when working on the app">Copy the approved plan</button>' : ''}
+    <button class="btn${p ? '' : ' pri'}" data-plmake${PLAN.busy || !open.length ? ' disabled' : ''} title="Claude reads the open notes and the app's files (it changes nothing; no credits, a few minutes)">${p ? 'Plan again' : 'Plan with Claude'}</button></div>
+    ${PLAN.error ? `<div class="plerr">${esc(PLAN.error)}</div>` : ''}`;
+  if (!p) return head + `<div class="empty" style="padding:18px 6px">${open.length ? `Claude reads the ${open.length} open note${open.length === 1 ? '' : 's'}, groups them into work items and says what each would take. You then approve or skip each item.` : 'Write some notes first.'}</div>`;
+  const items = p.items.map((it, i) => `<div class="plit ${it.decision}" data-plit="${it.id}"><div class="plt"><b>${i + 1}. ${esc(it.title)}</b><span class="nkind ${esc(it.kind)}">${esc(KIND[it.kind] || it.kind)}</span><span class="plsz">${esc(SIZE[it.size] || it.size)}</span></div>
+      <p>${esc(it.what)}</p>${it.why ? `<p class="plwhy">${esc(it.why)}</p>` : ''}
+      ${(it.questions || []).length ? `<ul class="plq">${it.questions.map(q => `<li>${esc(q)}</li>`).join('')}</ul>` : ''}
+      ${(it.notes || []).length ? `<details class="pln"><summary>${it.notes.length} note${it.notes.length === 1 ? '' : 's'}</summary>${it.notes.map(id => byId[id] ? `<div>${esc(byId[id].text)}</div>` : '').join('')}</details>` : ''}
+      ${it.comment ? `<div class="plc">“${esc(it.comment)}”</div>` : ''}
+      <div class="plb">${it.decision === 'open' ? `<button class="btn pri" data-pld="approved">Approve</button><button class="btn" data-pld="skipped">Skip</button>`
+        : `<span class="pls">${it.decision === 'approved' ? 'Approved' : 'Skipped'}${it.decided_by ? ' by ' + esc(String(it.decided_by).split(' / ').pop()) : ''}</span><button class="link" data-pld="open">Undo</button>`}<button class="link" data-plcom>${it.comment ? 'Edit comment' : 'Comment'}</button></div></div>`).join('');
+  const sk = (p.skipped || []).length ? `<details class="plskip"><summary>Not planned (${p.skipped.length})</summary>${p.skipped.map(x => `<div><b>${esc((byId[x.note] || {}).text || x.note)}</b><br>${esc(x.reason)}</div>`).join('')}</details>` : '';
+  return head + (p.summary ? `<p class="plsum">${esc(p.summary)}</p>` : '') + `<div class="pllist">${items}</div>` + sk;
+}
+async function planClick(e) {
+  if (e.target.closest('[data-plmake]')) {
+    const open = APP_NOTES.filter(n => !n.done).length;
+    if (!await uiConfirm(`Plan the ${open} open note${open === 1 ? '' : 's'} with Claude?\n\nClaude reads them and the app's files, changes nothing and spends no credits; it takes a few minutes. ${(PLAN || {}).plan ? 'The current plan and its decisions are replaced.' : ''}`, 'Plan')) return true;
+    await planLoad({action: 'plan'}); return true;
+  }
+  if (e.target.closest('[data-plcopy]')) {
+    try {
+      const r = await api('/api/notes', {action: 'plan_text'});
+      await navigator.clipboard.writeText(r.text); toast('<span>Approved plan copied</span>', 3000);
+    } catch (err) { alert(err.message); }
+    return true;
+  }
+  const row = e.target.closest('[data-plit]'); if (!row) return false;
+  const it = PLAN.plan.items.find(x => x.id === row.dataset.plit); if (!it) return true;
+  const d = e.target.closest('[data-pld]');
+  if (d) { await planLoad({action: 'plan_decide', item: it.id, decision: d.dataset.pld}); return true; }
+  if (e.target.closest('[data-plcom]')) {
+    const v = await uiPrompt('Comment on this item\n\nWhat to change, or the answer to its questions. It goes with the item to whoever does the work.', it.comment || '', '', 'Save');
+    if (v !== null) await planLoad({action: 'plan_decide', item: it.id, decision: it.decision, comment: v});
+    return true;
+  }
+  return false;
 }
 function openAppNotes() {
   if (document.getElementById('appNotesDlg')) return;
@@ -1928,7 +1983,8 @@ async function noteClick(e) {
   const kb = e.target.closest('[data-nkind]');
   if (kb) { comp.querySelectorAll('[data-nkind]').forEach(b => b.classList.toggle('on', b === kb)); return; }
   if (e.target.closest('[data-nclose]')) { document.getElementById('appNotesDlg').remove(); return; }
-  const fb = e.target.closest('[data-nfil]'); if (fb) { noteFilter = fb.dataset.nfil; renderAppNotes(); return; }
+  const fb = e.target.closest('[data-nfil]'); if (fb) { noteFilter = fb.dataset.nfil; renderAppNotes(); if (noteFilter === 'plan') planLoad(); return; }
+  if (e.target.closest('#appNotesDlg') && await planClick(e)) return;
   if (e.target.closest('[data-ncopy]')) {
     const txt = APP_NOTES.filter(n => !n.done).map(n => `- [${KIND[n.kind] || 'Note'}] ${n.text.replace(/\s*\n\s*/g, ' ')} (${String(n.by || '').split(' / ').pop()})`).join('\n');
     try { await navigator.clipboard.writeText(txt || '(no open notes)'); toast('<span>Open notes copied</span>', 3000); } catch (err) { alert(txt); }

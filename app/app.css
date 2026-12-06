@@ -1416,3 +1416,27 @@ input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-
 .card.hfimg .rrow{margin-top:10px;grid-template-columns:minmax(0,260px)}
 .card.hfimg .rrow img{height:auto;aspect-ratio:1/1}
 .card.confirm .tprompt,.card.hfimg .tprompt{margin-top:8px}
+/* App notes: the plan tab (planView in app.js) */
+.ndlg .plhead{display:flex;align-items:center;gap:10px;font-size:12px;color:var(--muted);flex-wrap:wrap}
+.ndlg .plhead .sp{flex:1}
+.ndlg .plbusy{display:inline-flex;align-items:center;gap:8px;color:var(--ink)}
+.ndlg .plbusy i{width:8px;height:8px;border-radius:50%;background:#f07a45;animation:wnpulse 1.2s ease-in-out infinite}
+.ndlg .plerr{padding:8px 12px;border-radius:12px;background:#fde8e4;color:#a33a20;font-size:12px}
+.ndlg .plsum{margin:4px 0 0;font-size:12.5px;line-height:1.5}
+.ndlg .pllist{display:flex;flex-direction:column;gap:8px;overflow:auto;min-height:0}
+.ndlg .plit{padding:12px 14px;border-radius:14px;background:var(--card);border:1px solid transparent}
+.ndlg .plit.approved{border-color:#9fd3a8;background:#f3faf4}
+.ndlg .plit.skipped{opacity:.55}
+.ndlg .plt{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.ndlg .plt b{font-size:13px;font-weight:600;margin-right:auto}
+.ndlg .plsz{font-size:11px;color:var(--muted)}
+.ndlg .plit p{margin:6px 0 0;font-size:12.5px;line-height:1.5}
+.ndlg .plit .plwhy{color:var(--muted)}
+.ndlg .plq{margin:6px 0 0;padding-left:18px;font-size:12px;color:#a35a1d}
+.ndlg .pln,.ndlg .plskip{margin-top:6px;font-size:12px;color:var(--muted)}
+.ndlg .pln summary,.ndlg .plskip summary{cursor:pointer;font-weight:600}
+.ndlg .pln div,.ndlg .plskip div{margin-top:4px;padding-left:10px;border-left:2px solid var(--line);white-space:pre-wrap}
+.ndlg .plc{margin-top:6px;font-size:12px;font-style:italic}
+.ndlg .plb{display:flex;align-items:center;gap:8px;margin-top:10px}
+.ndlg .pls{font-size:12px;font-weight:600}
+.ncomp[hidden]{display:none!important}

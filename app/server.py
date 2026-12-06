@@ -49,6 +49,7 @@ import tripo_agent  # noqa: E402
 import chat  # noqa: E402
 import hunyuan3d  # noqa: E402
 import higgsfield_mcp  # noqa: E402
+import notes_plan  # noqa: E402
 import unity_agent  # noqa: E402
 import machine  # noqa: E402
 import shared  # noqa: E402
@@ -4581,7 +4582,56 @@ def app_notes(force=False):
     return NOTES_CACHE['notes']
 
 
+PLAN_STATE = {'busy': False, 'step': '', 'error': ''}
+
+
+def app_plan_public():
+    return {'plan': notes_plan.load(notes_plan.plan_file(app_notes_path())), 'busy': PLAN_STATE['busy'],
+            'step': PLAN_STATE['step'], 'error': PLAN_STATE['error'], 'shared': bool(SHARE['on'] and SHARE['dir'])}
+
+
+def app_plan_run(open_notes, path, by):
+    """Claude reads the open notes (and, read-only, the app's files) and answers with a plan; no credits."""
+    try:
+        exe = tripo_agent.find_claude()
+        if not exe:
+            raise RuntimeError('Claude Code was not found on this computer.')
+        out, _, _ = chat._claude(exe, notes_plan.message(open_notes), '', notes_plan.SCHEMA, ROOT, None,
+                                 lambda label: PLAN_STATE.update(step='Claude ' + label),
+                                 {'effort': 'medium', 'disallow': notes_plan.READ_ONLY}, 1500)
+        notes_plan.save_new(path, notes_plan.clean(out, open_notes, by))
+        PLAN_STATE.update(error='')
+    except Exception as e:  # noqa: BLE001  said in the notes window; the old plan stays
+        PLAN_STATE.update(error=str(e)[:300])
+    finally:
+        PLAN_STATE.update(busy=False, step='')
+
+
+def app_plan_act(d):
+    """/api/notes plan actions. plan: Claude makes a new plan from the open notes (in the background). plan_get: the
+    plan and whether one is being made. plan_decide {item, decision: approved | skipped | open, comment}. plan_text:
+    the approved items as text."""
+    a = d.get('action')
+    path = notes_plan.plan_file(app_notes_path())
+    if a == 'plan':
+        if PLAN_STATE['busy']:
+            raise ValueError('A plan is being made already.')
+        open_notes = [n for n in app_notes(force=True) if not n.get('done')]
+        if not open_notes:
+            raise ValueError('There are no open notes to plan.')
+        PLAN_STATE.update(busy=True, step='Claude is reading the notes', error='')
+        threading.Thread(target=app_plan_run, args=(open_notes, path, shared.me()), daemon=True).start()
+    elif a == 'plan_decide':
+        notes_plan.decide(path, str(d.get('item') or ''), d.get('decision'), d.get('comment'), shared.me())
+    elif a == 'plan_text':
+        plan = notes_plan.load(path)
+        return {'text': notes_plan.approved_text(plan, app_notes()) if plan else ''}
+    return app_plan_public()
+
+
 def app_notes_change(d):
+    if str(d.get('action') or '').startswith('plan'):
+        return app_plan_act(d)
     NOTES_CACHE.update(t=time.time(), path=app_notes_path(), notes=notes.change(app_notes_path(), d, shared.me()))
     return {'notes': NOTES_CACHE['notes'], 'shared': bool(SHARE['on'] and SHARE['dir'])}
 

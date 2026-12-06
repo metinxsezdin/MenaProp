@@ -294,6 +294,15 @@ also exports the mesh maps, so the switch is quick. Objects made before 2026-12-
   Note. With sharing on they are one list for the whole team (`app_notes.json` in the shared objects folder),
   otherwise on this computer. **Copy open notes** copies them as a list, for example to give them to Claude Code when
   working on the app.
+- **A plan from the app notes** (0.28.0, `app/notes_plan.py`): the **Plan** tab of App notes. **Plan with Claude**
+  gives Claude the open notes; it may read the app's files (README, app/) but edit, write, Bash, PowerShell and agents
+  are blocked, so it changes and runs nothing; no credits, a few minutes, in the background. It answers with work
+  items (title, what, why, bug/idea/note, small/medium/large, the notes each covers, questions for the team) and the
+  notes it would not do, with the reason. Each item: **Approve** / **Skip** (Undo), and a **Comment** (what to change,
+  answers to its questions). The plan is `app_plan.json` next to `app_notes.json` (on the project drive when sharing
+  is on: the team decides together, and a Claude Code session working on MenaProp can read the approved items there).
+  **Copy the approved plan** copies the approved items with comments, questions and their notes. **Plan again**
+  replaces the plan and its decisions; a failed plan keeps the old one and shows why.
 
 ## Moving objects between folders
 

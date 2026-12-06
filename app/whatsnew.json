@@ -1,6 +1,9 @@
 {
  "about": "What's new, newest first. Shown once after an update (the versions newer than settings.json whatsnew_seen); the version number in the top bar and the bell open it again. A tip's target is a CSS selector the Show me button points at; how says where to find it when it is not on the screen.",
  "versions": [
+  {"version": "0.28.0", "tips": [
+   {"title": "A plan from the app notes", "text": "App notes has a Plan tab: Claude reads the open notes (and the app's files, changing nothing, no credits) and makes work items with what each would take. Approve, skip or comment on each; Copy the approved plan gives the list to whoever does the work.", "target": "#appNotesBtn", "how": "Open App notes in the library, then the Plan tab."}
+  ]},
   {"version": "0.27.1", "tips": [
    {"title": "Higgsfield prompt in the chat", "text": "In the chat of an object made from a Higgsfield image, ask for a change to its image (for example \"make the cage taller\"). Claude edits the prompt and a card shows it with the price; after your OK the image is made and appears in the chat with Remake this object and New object.", "target": "#ta", "how": "Select an object made from a Higgsfield image and write in its chat."}
   ]},

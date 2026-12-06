@@ -454,7 +454,7 @@ def _claude(exe, msg, system, schema, cwd, session, on_progress, opts, timeout_s
     opts = opts or {}
     mode = opts.get('mode') if opts.get('mode') in MODES else 'bypassPermissions'
     cmd = [exe, '-p', msg, '--output-format', 'stream-json', '--verbose', '--permission-mode', mode,
-           '--disallowedTools', ','.join(PAID_TOOLS),
+           '--disallowedTools', ','.join(PAID_TOOLS + tuple(opts.get('disallow') or ())),
            '--append-system-prompt', system + FULL_TOOLS_RULES + gemini_rules(machine.find_agy(), machine.agy_quota())]
     if not opts.get('raw'):
         cmd += ['--json-schema', json.dumps(schema)]

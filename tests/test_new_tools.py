@@ -555,3 +555,83 @@ class HiggsfieldInTheChat(Clean):
         with mock.patch.object(server.higgsfield_mcp, 'connected', lambda: False):
             server.hf_image_run(j, 'again')                                       # a failure is said, never retried
         self.assertIn('was not made', j['chat'][-1]['text'])
+
+
+class NotesPlan(Clean):
+    """App notes -> Claude's plan (read-only, mocked here) -> approve / skip / comment per item -> the approved text."""
+
+    def setUp(self):
+        super().setUp()
+        import notes_plan
+        self.np = notes_plan
+        for f in (server.app_notes_path(), notes_plan.plan_file(server.app_notes_path())):
+            if os.path.exists(f):
+                os.remove(f)
+        server.PLAN_STATE.update(busy=False, step='', error='')
+        a = server.app_notes_change({'action': 'add', 'text': 'Logs tab is cut off', 'kind': 'bug'})['notes'][-1]
+        b = server.app_notes_change({'action': 'add', 'text': 'Grunge sliders', 'kind': 'idea'})['notes'][-1]
+        server.app_notes_change({'action': 'done', 'id': b['id'], 'done': True})
+        c = server.app_notes_change({'action': 'add', 'text': 'ID map', 'kind': 'idea'})['notes'][-1]
+        self.a, self.b, self.c = a['id'], b['id'], c['id']
+
+    def _answer(self):
+        return {'summary': 'Two items.', 'skipped': [{'note': self.c, 'reason': 'unclear'}, {'note': 'ghost', 'reason': 'x'}],
+                'items': [{'title': 'Fix the Logs tab', 'what': 'Let it scroll.', 'why': 'Lines are lost.', 'kind': 'bug',
+                           'size': 'small', 'notes': [self.a, 'ghost', self.b], 'questions': []},
+                          {'title': '', 'what': 'dropped', 'why': '', 'kind': 'idea', 'size': 'huge', 'notes': [], 'questions': []},
+                          {'title': 'ID map', 'what': 'Colour per material.', 'why': '', 'kind': 'idea', 'size': 'huge',
+                           'notes': [self.c], 'questions': ['From which mesh parts?']}]}
+
+    def test_claude_plans_read_only_from_the_open_notes(self):
+        seen = {}
+
+        def fake(exe, msg, system, schema, cwd, session, on_progress, opts, timeout_s):
+            seen.update(msg=msg, opts=opts, schema=schema)
+            return self._answer(), None, {}
+        with mock.patch.object(server.tripo_agent, 'find_claude', lambda: 'claude.exe'), \
+                mock.patch.object(server.chat, '_claude', fake), \
+                mock.patch.object(server.threading, 'Thread', lambda target, args, daemon: mock.Mock(start=lambda: target(*args))):
+            r = server.app_notes_change({'action': 'plan'})
+        self.assertIn('Logs tab is cut off', seen['msg'])
+        self.assertNotIn('Grunge sliders', seen['msg'])                              # done notes are not planned
+        for t in ('Edit', 'Write', 'Bash', 'PowerShell'):
+            self.assertIn(t, seen['opts']['disallow'])                              # it reads, nothing else
+        p = r['plan']
+        self.assertEqual([i['title'] for i in p['items']], ['Fix the Logs tab', 'ID map'])
+        self.assertEqual(p['items'][0]['notes'], [self.a])                         # unknown and done notes dropped
+        self.assertEqual(p['items'][1]['size'], 'medium')
+        self.assertEqual([x['note'] for x in p['skipped']], [self.c])
+        self.assertEqual({i['decision'] for i in p['items']}, {'open'})
+        self.assertFalse(r['busy'])
+
+    def test_decisions_comments_and_the_approved_text(self):
+        plan = self.np.clean(self._answer(), [n for n in server.app_notes(force=True) if not n['done']], 'PC-A / me')
+        self.np.save_new(self.np.plan_file(server.app_notes_path()), plan)
+        i1, i2 = plan['items'][0]['id'], plan['items'][1]['id']
+        self.assertEqual(server.app_notes_change({'action': 'plan_text'})['text'], '')
+        server.app_notes_change({'action': 'plan_decide', 'item': i1, 'decision': 'approved', 'comment': 'also the Log font'})
+        r = server.app_notes_change({'action': 'plan_decide', 'item': i2, 'decision': 'skipped'})
+        self.assertEqual([i['decision'] for i in r['plan']['items']], ['approved', 'skipped'])
+        t = server.app_notes_change({'action': 'plan_text'})['text']
+        self.assertIn('1. Fix the Logs tab [bug, small]', t)
+        self.assertIn('Team: also the Log font', t)
+        self.assertIn('Note: Logs tab is cut off', t)
+        self.assertNotIn('ID map', t)
+        with self.assertRaises(ValueError):
+            server.app_notes_change({'action': 'plan_decide', 'item': i1, 'decision': 'maybe'})
+        with self.assertRaises(ValueError):
+            server.app_notes_change({'action': 'plan_decide', 'item': 'gone', 'decision': 'approved'})
+
+    def test_a_failed_plan_keeps_the_old_one_and_says_why(self):
+        def boom(*a, **k):
+            raise RuntimeError('Claude did not reply')
+        with mock.patch.object(server.tripo_agent, 'find_claude', lambda: 'claude.exe'), \
+                mock.patch.object(server.chat, '_claude', boom), \
+                mock.patch.object(server.threading, 'Thread', lambda target, args, daemon: mock.Mock(start=lambda: target(*args))):
+            r = server.app_notes_change({'action': 'plan'})
+        self.assertIsNone(r['plan'])
+        self.assertIn('did not reply', r['error'])
+        for n in server.app_notes(force=True):
+            server.app_notes_change({'action': 'done', 'id': n['id'], 'done': True})
+        with self.assertRaises(ValueError):
+            server.app_notes_change({'action': 'plan'})                              # nothing open to plan
