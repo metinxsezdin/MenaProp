@@ -22,6 +22,12 @@ stage.prepend(renderer.domElement);
 const scene = new THREE.Scene();
 scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
 const key = new THREE.DirectionalLight(0xffffff, 1.4); scene.add(key, key.target);
+// ground shadow: the key light casts a soft shadow onto an invisible floor under the object (only the shadow shows,
+// so it works on every background); it follows the light when it is moved
+renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.VSMShadowMap;      // VSM: a really blurred edge
+key.castShadow = true; key.shadow.mapSize.set(1024, 1024); key.shadow.radius = 12; key.shadow.blurSamples = 25;     // more blur fades thin parts away
+const floor = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.ShadowMaterial({opacity: 0.42, depthWrite: false}));
+floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; floor.visible = false; scene.add(floor);
 const camera = new THREE.PerspectiveCamera(35, 1, 0.001, 1000);
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true; controls.autoRotate = true; controls.autoRotateSpeed = 1.2;
@@ -40,6 +46,12 @@ function placeLight() {
   key.target.position.copy(c);
   key.position.set(Math.sin(LIGHT.az) * Math.cos(LIGHT.el), Math.sin(LIGHT.el), Math.cos(LIGHT.az) * Math.cos(LIGHT.el)).multiplyScalar(r).add(c);
   key.intensity = LIGHT.key; scene.environmentIntensity = LIGHT.env; renderer.toneMappingExposure = LIGHT.exposure;
+  if (box) {                            // the shadow camera covers the object and its shadow, also with a low light
+    const s = box.getSize(new THREE.Vector3()), big = Math.max(s.x, s.y, s.z), sc = key.shadow.camera;
+    sc.left = sc.bottom = -big * 2; sc.right = sc.top = big * 2;
+    sc.near = Math.max(r - big * 3, r * 0.01); sc.far = r + big * 3; sc.updateProjectionMatrix();
+    key.shadow.bias = -0.0001; key.shadow.normalBias = big * 0.004;
+  }
 }
 
 const host = () => full ? fvStage : stage;
@@ -185,12 +197,13 @@ function collect() {             // what the stats and the inspector show: trian
 function helpers() {
   const c = box.getCenter(new THREE.Vector3()), s = box.getSize(new THREE.Vector3()), big = Math.max(s.x, s.y, s.z);
   grid.scale.setScalar(Math.max(s.x, s.z) * 3); grid.position.set(c.x, box.min.y, c.z);
+  floor.scale.setScalar(big * 6); floor.position.set(c.x, box.min.y - big * 0.001, c.z);
   axes.scale.setScalar(big * 0.7);
   sizeBox.box.copy(box);
 }
 
 // ---------------------------------------------------------------- full viewer: state
-const TOG = Object.assign({ruler: false, grid: true, axes: false}, JSON.parse(localStorage.getItem('mp.fvtog') || '{}'));
+const TOG = Object.assign({ruler: false, grid: true, axes: false, shadow: true},JSON.parse(localStorage.getItem('mp.fvtog') || '{}'));
 let tool = 'orbit', pane = localStorage.getItem('mp.fvpane') || 'mat', selMat = 0, desDraft = {}, pin = null, anim = null;
 let bgMode = localStorage.getItem('mp.fvbg') || 'blur';
 const SPEEDS = [0.25, 0.5, 1, 2];
@@ -206,6 +219,7 @@ function paintBg() {
   grid.material.opacity = bgMode === 'dark' ? 0.16 : 0.55;
 }
 function visuals() {
+  floor.visible = key.castShadow = !!model && (!full || TOG.shadow);       // the small view always has it
   grid.visible = full && TOG.grid && !!model; axes.visible = full && TOG.axes && !!model; sizeBox.visible = full && TOG.ruler && !!model;
   $('fvLabels').querySelectorAll('.fvdim').forEach(d => d.hidden = !sizeBox.visible);
 }
@@ -587,7 +601,12 @@ window.viewer = {
       extra.filter(Boolean).forEach(p => { p.scene.traverse(o => { o.userData.part = true; }); model.add(p.scene); });
       scene.add(model);
       box = new THREE.Box3().setFromObject(model);
-      model.traverse(o => { if (o.isMesh) original.set(o, o.material); });
+      model.traverse(o => {
+        if (!o.isMesh) return;
+        original.set(o, o.material);
+        const m = o.material;                // see-through parts (glass) cast no shadow
+        o.castShadow = !(m.transmission > 0 || (m.transparent && m.opacity < 0.6));
+      });
       collect(); helpers(); resize(); frame(model); applyMode(); visuals();
       msg.style.display = 'none'; $('fvMsg').hidden = true; lastFrame = -1;
       statsDraw(); renderPane();
