@@ -420,3 +420,87 @@ class WhatsNew(AppTest):
     def test_the_exe_carries_the_file(self):
         with open(os.path.join(os.path.dirname(server.__file__), 'build_exe.ps1'), encoding='utf-8') as f:
             self.assertIn("'whatsnew.json');app", f.read())
+
+
+class HiggsfieldSource(Clean):
+    """The Higgsfield image an object was made from: prompt, settings and references kept in input/source; a new image
+    from an edited prompt (paid, mocked here); using it goes through the usual paid card."""
+
+    def _job(self):
+        import uuid
+        gid, self.ref = str(uuid.uuid4()), str(uuid.uuid4())
+        j = make_job(higgsfield={'id': gid})
+        os.makedirs(os.path.join(j['out_dir'], 'input'), exist_ok=True)
+        self.fake = mock.Mock()
+        self.fake.generation.return_value = {'prompt': 'grey primer, pink background', 'model': 'nano_banana_2',
+                                             'params': {'aspect_ratio': '1:1', 'resolution': '2k'}, 'credits': 2,
+                                             'refs': [{'id': self.ref, 'url': 'https://d1.cloudfront.net/%s.jpg' % self.ref, 'kind': 'media_input'}]}
+        return j
+
+    def test_kept_once_in_the_folder(self):
+        j = self._job()
+        with mock.patch.object(server, 'hf_api', lambda: self.fake), mock.patch.object(server, 'hf_fetch', lambda u: tiny_png()):
+            src = server.hf_source_act(j, {'action': 'read'})
+            server.hf_source_act(j, {'action': 'read'})
+        self.assertEqual(self.fake.generation.call_count, 1)
+        self.assertEqual((src['model'], src['params'], src['made']), ('nano_banana_2', {'aspect_ratio': '1:1', 'resolution': '2k'}, []))
+        with open(os.path.join(j['out_dir'], 'input', 'source', 'prompt.txt'), encoding='utf-8') as f:
+            self.assertEqual(f.read(), 'grey primer, pink background')
+        self.assertTrue(os.path.isfile(os.path.join(j['out_dir'], src['refs'][0]['file'])))
+        self.assertNotIn('url', json.dumps(j['hf_source']))                          # no links in the record
+        with self.assertRaises(ValueError):
+            server.hf_source_act(make_job(), {'action': 'read'})                     # not from Higgsfield
+
+    def test_make_uses_the_same_model_settings_and_references(self):
+        j = self._job()
+        with mock.patch.object(server, 'hf_api', lambda: self.fake), mock.patch.object(server, 'hf_fetch', lambda u: tiny_png()), \
+                mock.patch.object(server.higgsfield_mcp, 'connected', lambda: True), \
+                mock.patch.object(server.higgsfield_mcp, 'estimate', lambda m, p: 2), \
+                mock.patch.object(server.higgsfield_mcp, 'generate', return_value='job-1') as gen, \
+                mock.patch.object(server.higgsfield_mcp, 'wait', lambda jid: 'https://d1.cloudfront.net/out.png'), \
+                mock.patch.object(server, 'cost_add') as cost:
+            self.assertEqual(server.hf_source_act(j, {'action': 'price'})['price'], 2)
+            with self.assertRaises(ValueError):
+                server.hf_source_act(j, {'action': 'make', 'prompt': '  '})
+            src = server.hf_source_act(j, {'action': 'make', 'prompt': 'grey primer, taller cage'})
+        gen.assert_called_once_with('nano_banana_2', {'aspect_ratio': '1:1', 'resolution': '2k'}, [self.ref], 'grey primer, taller cage')
+        self.assertEqual(src['file'], 'input/source/made_1.png')
+        self.assertTrue(os.path.isfile(os.path.join(j['out_dir'], 'input', 'source', 'made_1.png')))
+        self.assertEqual(src['made'][0]['prompt'], 'grey primer, taller cage')
+        cost.assert_called_once()
+        self.assertEqual(server.HF_MAKING, set())
+
+    def test_use_asks_with_the_usual_paid_card(self):
+        j = self._job()
+        with mock.patch.object(server, 'hf_api', lambda: self.fake), mock.patch.object(server, 'hf_fetch', lambda u: tiny_png()):
+            server.hf_source_keep(j)
+        made = os.path.join(j['out_dir'], 'input', 'source', 'made_1.png')
+        with open(made, 'wb') as f:
+            f.write(tiny_png())
+        with self.assertRaises(ValueError):                                          # only images made here
+            server.hf_source_act(j, {'action': 'use', 'how': 'revise', 'file': 'input/source/prompt.txt'})
+        server.hf_source_act(j, {'action': 'use', 'how': 'revise', 'file': 'input/source/made_1.png'})
+        card = [m for m in j['chat'] if m.get('role') == 'confirm'][-1]
+        self.assertEqual((card['action']['type'], card['action']['params']['image'], card['state']),
+                         ('regenerate', 'input/source/made_1.png', 'pending'))
+        with self.assertRaises(ValueError):
+            server.hf_source_act(j, {'action': 'use', 'how': 'new', 'file': 'input/source/made_1.png', 'name': 'bad name'})
+        server.hf_source_act(j, {'action': 'use', 'how': 'new', 'file': 'input/source/made_1.png', 'name': 'obj_tall'})
+        card = [m for m in j['chat'] if m.get('role') == 'confirm'][-1]
+        self.assertEqual((card['action']['type'], card['action']['params']['name']), ('new_object', 'obj_tall'))
+
+    def test_the_client_keeps_the_settings_and_sends_every_reference(self):
+        import higgsfield_mcp
+        import uuid
+        gid = str(uuid.uuid4())
+        resp = {'items': [{'id': gid, 'model': 'nano_banana_2', 'payment': {'credits': 2},
+                           'params': {'prompt': 'p', 'aspect_ratio': '1:1', 'resolution': '2k', 'width': 2048, 'input_images': []}}]}
+        with mock.patch.object(higgsfield_mcp, 'call', lambda tool, args: resp):
+            g = higgsfield_mcp.generation(gid)
+        self.assertEqual((g['params'], g['credits']), ({'aspect_ratio': '1:1', 'resolution': '2k'}, 2))
+        sent = []
+        with mock.patch.object(higgsfield_mcp, 'call_write', lambda t, a: sent.append(a) or {'results': [{'id': gid}]}):
+            higgsfield_mcp.generate('m', {'resolution': '2k'}, ['a', 'b'], 'p')
+            higgsfield_mcp.generate('m', {}, [], 'p')
+            higgsfield_mcp.generate('m', {}, 'one', 'p')
+        self.assertEqual([len(x['params'].get('medias', [])) for x in sent], [2, 0, 1])

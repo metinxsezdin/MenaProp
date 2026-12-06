@@ -190,6 +190,19 @@ running, both ZBrush actions say "close ZBrush" and do nothing.
   version "Mesh edited in ZBrush"), the edit script itself in a hidden ZBrush (the low on the canvas in Edit mode,
   exported with all its UVs). Not tried: the visible "Open in ZBrush" click on a user's screen.
 
+## Higgsfield prompt: kept, edited, made again (0.27.0)
+
+An object made from a Higgsfield image keeps that image's source in its folder, `input/source/`: `prompt.txt`, the
+reference images (`ref_<id>.<ext>`, up to 8), and in the record `hf_source` {model, params (aspect ratio, resolution,
+quality, variant), refs (ids + files), made}. It is read once from Higgsfield (free) right after the object is made, or
+the first time **Higgsfield prompt…** (the object's ⋯ menu) opens. No links are stored, only ids and files.
+
+In that window the prompt can be edited; **Make the image** shows the price, asks once more, then makes one image on
+Higgsfield with the same model, settings and references and the edited prompt (paid; counted in the object's costs).
+Each image is kept as `input/source/made_<n>.<ext>` with `made_<n>_prompt.txt`. Under each: **Remake this object** (a
+"Make a new HD model from the picture" card in the chat: this object's model is made again from it, paid Tripo) or
+**New object…** (a new-object card, its own paid Tripo job). Nothing paid on Tripo starts without that card's OK.
+
 ## Clean prop image (before Tripo)
 
 **Crop…** (in the same bar): one object out of an image with several (three lamps side by side). On a plain background

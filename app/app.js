@@ -917,6 +917,7 @@ function renderHead(j) {
   if (canRerun && (Object.keys(j.tripo || {}).length || j.hunyuan || j.mode === 'files')) items.push('<button data-act="rerun">Run again without credits</button>');
   if (canRerun && !j.away && j.mode === 'tripo' && (j.provider || 'tripo') === 'tripo' && (j.tripo || {}).hd_model_id)
     items.push(`<button data-act="texpick" title="Pick an image (the source image's references, any Higgsfield image, a file); a card then asks before the paid Tripo job">Texture from another image…</button>`);
+  if (j.higgsfield && !j.away) items.push('<button data-act="hfsource" title="The Higgsfield image this object was made from: its prompt and references, kept in the folder; edit the prompt and make the image again">Higgsfield prompt…</button>');
   if (j.status === 'failed' || j.status === 'canceled') items.push('<button data-act="resume">Continue where it stopped</button>');
   if (running(j) || j.status === 'queued') items.push('<button data-act="cancel">Cancel</button>');
   const ap = jobAsset(j), arch = ARCH.has(ap);
@@ -1192,6 +1193,7 @@ const onAct = async e => {
     return;
   }
   if (act === 'variants') { variantDialog(j); return; }
+  if (act === 'hfsource') { hfSourceDialog(j); return; }
   if (act === 'final') { try { await api(`/api/jobs/${j.id}/final`, {on: !j.final}); refresh(); } catch (err) { alert(err.message); } return; }
   if (act === 'export') { exportTo(j); return; }
   if (act === 'reveal') { try { await api(`/api/jobs/${j.id}/reveal`, {}); } catch (err) { alert(err.message); } return; }
@@ -2035,6 +2037,66 @@ $('histpanel').addEventListener('click', async e => {
   } catch (err) { alert(err.message); keys.hist = null; renderHistory(j); }
 });
 // "Variations…": new objects from this one, each with another material (server: variants_act). No credits.
+// the Higgsfield image an object was made from: its prompt (editable), settings and references, kept in input/source;
+// "Make the image" is paid on Higgsfield (the price is on the button, and asked once more); an image made that way can
+// make this object again or start a new one, each through the usual paid card in the chat.
+async function hfSourceDialog(j) {
+  if (document.getElementById('hfsDlg')) return;
+  const el = document.createElement('div');
+  el.className = 'dlg'; el.id = 'hfsDlg';
+  el.innerHTML = `<div class="dlgwin hfsdlg" role="dialog" aria-modal="true"><div class="nhead"><p class="dt">Higgsfield prompt</p><span class="nshare">${esc(j.name)}</span><button class="rbtn" data-h="close" title="Close">×</button></div><div class="hfsbody"><div class="msg">Reading the source image from Higgsfield…</div></div></div>`;
+  document.body.appendChild(el);
+  const body = el.querySelector('.hfsbody');
+  let src = null, price = null, busy = false;
+  const close = () => { if (busy) return; el.remove(); document.removeEventListener('keydown', key, true); };
+  const key = e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); } };
+  document.addEventListener('keydown', key, true);
+  const draw = keepText => {
+    const ta = body.querySelector('textarea'), text = keepText && ta ? ta.value : ((src.made || []).slice(-1)[0] || {}).prompt || src.prompt || '';
+    const set = Object.entries(src.params || {}).map(([k, v]) => `${k.replace('_', ' ')} ${v}`).join(' · ');
+    body.innerHTML = `<div class="hfsrow"><figure><img src="${fileUrl(j, (j.files || {}).input || j.image || '')}" data-zoom alt=""><figcaption>The source image</figcaption></figure>
+        ${(src.refs || []).map(r => r.file ? `<figure><img src="${fileUrl(j, r.file)}" data-zoom alt=""><figcaption>Reference</figcaption></figure>` : '').join('')}</div>
+      <label class="hfsl">Prompt <small>${esc(src.model || '?')}${set ? ' · ' + esc(set) : ''} · the same references</small></label>
+      <textarea class="hfsta" spellcheck="false">${esc(text)}</textarea>
+      <div class="hfsbar"><button class="link" data-h="orig" title="Put the source image's own prompt back">Original prompt</button><span class="sp"></span>
+        <button class="btn pri" data-h="make"${busy ? ' disabled' : ''}>${busy ? 'Making the image…' : 'Make the image' + (price != null ? ` · ${price} credits` : '')}</button></div>
+      ${(src.made || []).length ? `<div class="hfsl">Made from the prompt</div><div class="hfsmade">${src.made.slice().reverse().map(m => `<div class="hfsm"><img src="${fileUrl(j, m.file)}" data-zoom alt="" title="${esc(m.prompt)}">
+        <div class="hfsmb"><button class="btn" data-h="revise" data-f="${esc(m.file)}" title="This object's model is made again from this image (a paid Tripo job; a card in the chat asks first)">Remake this object</button><button class="btn" data-h="new" data-f="${esc(m.file)}" title="A new object of its own from this image (a paid Tripo job; a card in the chat asks first)">New object…</button><button class="link" data-h="use" data-p="${esc(m.prompt)}">Use its prompt</button></div></div>`).join('')}</div>` : ''}
+      <div class="det">Kept in the object's folder: input/source (the prompt, the references, every image made here with its prompt).</div>`;
+  };
+  try {
+    src = await api(`/api/jobs/${j.id}/hfsource`, {action: 'read'});
+    if (!el.isConnected) return;
+    draw(false);
+    api(`/api/jobs/${j.id}/hfsource`, {action: 'price'}).then(r => { price = r.price; if (el.isConnected && !busy) { const b = body.querySelector('[data-h="make"]'); if (b && price != null) b.textContent = `Make the image · ${price} credits`; } }).catch(() => {});
+  } catch (err) { body.innerHTML = `<div class="msg">${esc(err.message)}</div>`; return; }
+  el.addEventListener('mousedown', e => { if (e.target === el) close(); });
+  el.addEventListener('click', async e => {
+    const b = e.target.closest('[data-h]'); if (!b || b.disabled) return;
+    const h = b.dataset.h, ta = body.querySelector('textarea');
+    if (h === 'close') { close(); return; }
+    if (h === 'orig') { ta.value = src.prompt || ''; return; }
+    if (h === 'use') { ta.value = b.dataset.p; ta.focus(); return; }
+    if (h === 'make') {
+      const prompt = ta.value.trim();
+      if (!prompt) { alert('Write the prompt.'); return; }
+      if (!await uiConfirm(`Make a new image on Higgsfield?\n\n${src.model}${price != null ? `, about ${price} credits` : ''}, with the same settings and references and this prompt. It takes a minute or two; the image is kept in the object's folder.`, 'Spend credits')) return;
+      busy = true; draw(true);
+      try { src = await api(`/api/jobs/${j.id}/hfsource`, {action: 'make', prompt}); busy = false; draw(false); }
+      catch (err) { busy = false; draw(true); alert(err.message); }
+      return;
+    }
+    if (h === 'revise' || h === 'new') {
+      let name = '';
+      if (h === 'new') { name = await uiPrompt('Name of the new object\n\nLetters, digits and _ only.', j.name + '_v2', 'Name', 'Continue'); if (!name) return; }
+      try {
+        await api(`/api/jobs/${j.id}/hfsource`, {action: 'use', how: h, file: b.dataset.f, name});
+        busy = false; close(); stick = true; refresh();
+        toast('<span>A card in the chat asks before the paid Tripo job</span>', 5000);
+      } catch (err) { alert(err.message); }
+    }
+  });
+}
 async function variantDialog(j) {
   if (document.getElementById('varDlg')) return;
   let info;

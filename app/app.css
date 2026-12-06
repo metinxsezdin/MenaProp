@@ -1394,3 +1394,22 @@ input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-
 .wnbub{position:fixed;z-index:131;max-width:320px;display:flex;flex-direction:column;gap:3px;padding:10px 14px;border-radius:14px;background:#1f1d1b;color:#fff;font-size:12.5px;line-height:1.45;box-shadow:0 12px 32px rgba(0,0,0,.25);animation:fadein .16s ease backwards}
 .wnbub b{font-weight:650;color:#ffb593}
 .wnbub.mid{left:50%;top:22%;transform:translateX(-50%)}
+/* Higgsfield prompt (hfSourceDialog in app.js) */
+.dlgwin.hfsdlg{width:min(680px,94vw);max-height:88vh;display:flex;flex-direction:column;gap:10px}
+.hfsdlg .hfsbody{display:flex;flex-direction:column;gap:10px;overflow:auto;min-height:0}
+.hfsdlg .hfsrow,.hfsdlg .hfsmade{display:flex;gap:10px;flex-wrap:wrap}
+.hfsdlg figure{margin:0;width:108px}
+.hfsdlg figure img,.hfsdlg .hfsm img{width:100%;aspect-ratio:1;object-fit:cover;border-radius:12px;background:var(--card);cursor:zoom-in;display:block}
+.hfsdlg figcaption{font-size:11px;color:var(--muted);margin-top:4px}
+.hfsdlg .hfsl{font-size:12.5px;font-weight:600}
+.hfsdlg .hfsl small{font-weight:500;color:var(--muted);margin-left:6px}
+.hfsdlg .hfsta{width:100%;min-height:150px;resize:vertical;padding:10px 12px;border:1px solid #e4e4e4;border-radius:12px;background:var(--card);font:12.5px/1.5 inherit;outline:none}
+.hfsdlg .hfsta:focus{border-color:#f0a07f;background:#fff}
+.hfsdlg .hfsbar{display:flex;align-items:center;gap:8px}
+.hfsdlg .hfsbar .sp{flex:1}
+.hfsdlg .hfsm{width:150px;display:flex;flex-direction:column;gap:6px}
+.hfsdlg .hfsmb{display:flex;flex-direction:column;gap:4px}
+.hfsdlg .det{font-size:11.5px;color:var(--muted)}
+.hfsdlg .nhead{display:flex;align-items:center;gap:10px}.hfsdlg .nhead .dt{margin:0;flex:none}
+.hfsdlg .nshare{flex:1;font-size:11px;color:var(--muted)}
+.hfsdlg .nhead .rbtn{width:32px;height:32px;font-size:16px}

@@ -361,7 +361,13 @@ def generation(gen_id):
         seen.add(rid)
         thumb = min_url(url, x.get('type'))
         refs.append({'id': rid, 'url': url, 'thumb': thumb if ok_url(thumb) else url, 'kind': str(x.get('type') or '')[:40]})
-    return {'prompt': str(p.get('prompt') or '')[:4000], 'model': str(g.get('model') or '')[:60], 'refs': refs[:40]}
+    keep = {k: str(p[k])[:20] for k in KEEP_PARAMS if isinstance(p.get(k), (str, int)) and str(p[k])}
+    pay = g.get('payment') or {}
+    return {'prompt': str(p.get('prompt') or '')[:4000], 'model': str(g.get('model') or '')[:60], 'refs': refs[:40],
+            'params': keep, 'credits': pay.get('credits') if isinstance(pay.get('credits'), (int, float)) else None}
+
+
+KEEP_PARAMS = ('aspect_ratio', 'resolution', 'quality', 'variant')    # what a remake needs to look like the source
 
 
 # ------------------------------------------------------------------ the one thing the app makes on Higgsfield (2026-12-06)
@@ -415,9 +421,12 @@ def upload_image(data, ext):
 
 
 def generate(model, params, ref_id, prompt):
-    """One image from a reference (a media id or a finished generation's id). Returns the job id."""
-    r = call_write('generate_image', {'params': dict(params, model=model, prompt=prompt, use_unlim=False,
-                                                     medias=[{'value': ref_id, 'role': 'image_references'}])})
+    """One image from references (media ids or finished generations' ids; one id, a list, or none). Returns the job id."""
+    ids = [ref_id] if isinstance(ref_id, str) else list(ref_id or [])
+    args = dict(params, model=model, prompt=prompt, use_unlim=False)
+    if ids:
+        args['medias'] = [{'value': i, 'role': 'image_references'} for i in ids]
+    r = call_write('generate_image', {'params': args})
     jid = ((r.get('results') or [{}])[0]).get('id')
     if not UUID.fullmatch(str(jid or '')):
         raise HfError('Higgsfield did not start the image: %s' % str(r)[:200])

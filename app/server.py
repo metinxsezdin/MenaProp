@@ -319,6 +319,8 @@ def new_job(d):
     with LOCK:
         JOBS.insert(0, j)
     save_jobs()
+    if j.get('higgsfield') and higgsfield_mcp.connected():
+        hf_source_keep_later(j)                  # its prompt and references, kept in the object's folder (free)
     if j.get('clean_image') and j['clean_image'].get('model') not in ('ben2', 'crop'):   # paid before the object existed (BEN2, a crop: free)
         c = d['clean'].get('credits')
         cost_add(j, 'higgsfield_image', dedupe=False, price=float(c) if isinstance(c, (int, float)) else None)
@@ -493,6 +495,131 @@ def hf_refs(j):
             HF['urls'].setdefault(r['id'], {'id': r['id'], 'url': r['url'], 'thumb': r.get('thumb') or r['url'], 'liked': False, 'ref': True})
     return {'refs': [{'id': r['id'], 'kind': r.get('kind', '')} for r in info.get('refs') or []],
             'prompt': info.get('prompt', ''), 'model': info.get('model', ''), 'source': True}
+
+
+HF_SOURCE_DIR = 'input/source'                 # the Higgsfield source's prompt, references and the images made again
+HF_MAKING = set()                              # objects with a Higgsfield image being made right now
+
+
+def hf_source_keep(j):
+    """The Higgsfield image this object was made from: its prompt, model, settings and references, kept in the object's
+    folder (input/source/prompt.txt, ref_<id>.<ext>) so they stay when Higgsfield links change. Free (a read)."""
+    if not (j.get('higgsfield') or {}).get('id'):
+        raise ValueError('This object was not made from a Higgsfield image.')
+    src = j.get('hf_source')
+    if src and src.get('kept'):
+        return src
+    info = j.get('hf_refs')
+    if not info or 'params' not in info:
+        try:
+            info = hf_api().generation(j['higgsfield']['id'])
+        except higgsfield_mcp.HfError as e:
+            raise ValueError(str(e))
+    d = os.path.join(j['out_dir'], *HF_SOURCE_DIR.split('/'))
+    os.makedirs(d, exist_ok=True)
+    with open(os.path.join(d, 'prompt.txt'), 'w', encoding='utf-8') as f:
+        f.write(info.get('prompt') or '')
+    refs = []
+    for r in (info.get('refs') or [])[:8]:
+        ext = r['url'].lower().split('?')[0].rsplit('.', 1)[-1].replace('jpeg', 'jpg')
+        ext = ext if ext in ('png', 'jpg', 'webp') else 'png'
+        rel = '%s/ref_%s.%s' % (HF_SOURCE_DIR, r['id'][:8], ext)
+        try:
+            if not os.path.isfile(os.path.join(j['out_dir'], rel)):
+                data = hf_fetch(r['url'])
+                with open(os.path.join(j['out_dir'], rel), 'wb') as f:
+                    f.write(data)
+        except (ValueError, OSError):
+            rel = ''                                # the id still works on Higgsfield; only the local copy is missing
+        refs.append({'id': r['id'], 'file': rel, 'kind': r.get('kind', '')})
+    src = dict(src or {}, kept=True, prompt=info.get('prompt') or '', model=info.get('model') or '',
+               params=info.get('params') or {}, credits=info.get('credits'), refs=refs)
+    src.setdefault('made', [])
+    update(j, hf_source=src, hf_refs=info)
+    log(j, 'Higgsfield source kept: its prompt and %d reference%s in %s' % (len(refs), '' if len(refs) == 1 else 's', HF_SOURCE_DIR))
+    return src
+
+
+def hf_source_keep_later(j):
+    """Right after an object is made from a Higgsfield image: keep its source in the background (a slow read)."""
+    def run():
+        try:
+            hf_source_keep(j)
+        except Exception as e:  # noqa: BLE001  not connected, offline: kept on the first open of the prompt
+            log(j, 'Higgsfield source not kept yet: %s' % str(e)[:200])
+    threading.Thread(target=run, daemon=True).start()
+
+
+def hf_source_act(j, d):
+    """POST /api/jobs/<id>/hfsource. read: the kept prompt, settings, references and the images made again.
+    price: the credits of one image. make {prompt}: a new image with the same model, settings and references and the
+    edited prompt (paid on Higgsfield; the button shows the price first). use {file, how: revise | new, name}: a card in
+    the chat asks before the paid Tripo job (this object made again from it, or a new object)."""
+    a = d.get('action') or 'read'
+    src = hf_source_keep(j)
+    if a == 'read':
+        return src
+    if a == 'use':
+        rel = object_image(j, d.get('file'))
+        if not rel.startswith(HF_SOURCE_DIR + '/made_'):
+            raise ValueError('Pick one of the images made from the prompt.')
+        if d.get('how') == 'new':
+            apply_actions(j, [{'type': 'new_object', 'params': {'image': rel, 'name': str(d.get('name') or '').strip()}}])
+        else:
+            apply_actions(j, [{'type': 'regenerate', 'params': {'image': rel},
+                               'summary': 'Make %s again from the image made from the edited prompt' % j['name']}])
+        last = next((m for m in reversed(j.get('chat') or []) if m.get('role') in ('confirm', 'note')), None)
+        if last and last.get('role') == 'note' and last.get('text', '').startswith('Could not apply'):
+            raise ValueError(last['text'].split(': ', 1)[-1])
+        return dict(src, ok=True)
+    if not higgsfield_mcp.connected():
+        raise ValueError('Connect Higgsfield first (setup screen, or "Pick from Higgsfield").')
+    model, params = src.get('model'), dict(src.get('params') or {})
+    if not re.fullmatch(r'[a-z0-9_]{1,60}', model or ''):
+        raise ValueError('The source image\'s model is not known.')
+    key = '%s|%s' % (model, json.dumps(params, sort_keys=True))
+    if a == 'price':
+        c = CLEAN_PRICES.get(key)
+        if not c or time.time() - c[1] > 1800:
+            try:
+                CLEAN_PRICES[key] = (higgsfield_mcp.estimate(model, params), time.time())
+            except higgsfield_mcp.HfError:
+                CLEAN_PRICES[key] = (None, time.time())
+        return dict(src, price=CLEAN_PRICES[key][0])
+    if a != 'make':
+        raise ValueError('unknown action')
+    prompt = str(d.get('prompt') or '').strip()
+    if not prompt or len(prompt) > 4000:
+        raise ValueError('Write the prompt (4000 characters at most).')
+    with LOCK:
+        if j['id'] in HF_MAKING:
+            raise ValueError('An image is already being made for this object.')
+        HF_MAKING.add(j['id'])
+    try:
+        jid = higgsfield_mcp.generate(model, params, [r['id'] for r in src.get('refs') or []], prompt)
+        log(j, 'Higgsfield: a new image from the edited prompt (paid, %s)' % model)
+        url = higgsfield_mcp.wait(jid)
+        img = hf_fetch(url)
+    except higgsfield_mcp.HfError as e:
+        raise ValueError(str(e))
+    finally:
+        HF_MAKING.discard(j['id'])
+        credits.WAKE.set()
+    ext = url.lower().split('?')[0].rsplit('.', 1)[-1].replace('jpeg', 'jpg')
+    ext = ext if ext in ('png', 'jpg', 'webp') else 'png'
+    made = list(src.get('made') or [])
+    rel = '%s/made_%d.%s' % (HF_SOURCE_DIR, len(made) + 1, ext)
+    with open(os.path.join(j['out_dir'], rel), 'wb') as f:
+        f.write(img)
+    price = (CLEAN_PRICES.get(key) or (None,))[0]
+    made.append({'file': rel, 'prompt': prompt, 'job': jid, 't': now_ms(), 'credits': price})
+    with open(os.path.join(j['out_dir'], HF_SOURCE_DIR, 'made_%d_prompt.txt' % len(made)), 'w', encoding='utf-8') as f:
+        f.write(prompt)
+    src = dict(src, made=made)
+    update(j, hf_source=src)
+    cost_add(j, 'higgsfield_image', dedupe=False, price=float(price) if isinstance(price, (int, float)) else None)
+    log(j, 'Higgsfield image made: %s' % rel)
+    return dict(src, file=rel)
 
 
 def run_hunyuan(j, fresh=False):
@@ -4736,7 +4863,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, prism_review(d))
             if u.path == '/api/prism-projects':
                 return self._send(200, prism_projects(force=bool(d.get('force'))))
-            m = re.fullmatch(r'/api/jobs/([0-9a-f]{10})/(cancel|resume|rerun|open|delete|chat|confirm|prism|material|chatset|chatstop|unity|edit|export|reveal|takeover|candidates|pick|final|rig|notes|shot|matpreview|teximage|hfrefs|versions|parts|threads|texsize|turntable|variants|cloud)', u.path)
+            m = re.fullmatch(r'/api/jobs/([0-9a-f]{10})/(cancel|resume|rerun|open|delete|chat|confirm|prism|material|chatset|chatstop|unity|edit|export|reveal|takeover|candidates|pick|final|rig|notes|shot|matpreview|teximage|hfrefs|hfsource|versions|parts|threads|texsize|turntable|variants|cloud)', u.path)
             if m:
                 j = job(m.group(1))
                 if not j:
@@ -4754,6 +4881,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(200, parts_act(j, d, 'you'))
                 if act == 'teximage':                 # the image the texture is made from (concept / Higgsfield / file)
                     return self._send(200, texture_image_set(j, d))
+                if act == 'hfsource':                 # the source Higgsfield image's prompt: kept, edited, made again (paid)
+                    return self._send(200, hf_source_act(j, d))
                 if act == 'hfrefs':                   # the source Higgsfield image's references, to texture from
                     return self._send(200, hf_refs(j))
                 if act == 'matpreview':               # the Designer sliders, rendered small, before Apply
