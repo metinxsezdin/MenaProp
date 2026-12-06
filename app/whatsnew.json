@@ -8,6 +8,12 @@
      "title": "Full screen on the phone",
      "text": "Installed on a phone, the companion page opens full screen: the system bars appear only when you swipe from the edge. Install it again once (remove the icon, then Install app) for this to take effect.",
      "how": "Open an object's full viewer on the phone."
+    },
+    {
+     "title": "Android app",
+     "text": "On an Android phone, the companion page offers the MenaProp Android app (also in the bell menu, Android app): full screen under transparent system bars. Install it from the download (allow installing from that app once).",
+     "target": "#bellBtn",
+     "how": "Open the companion page on an Android phone."
     }
    ]
   },

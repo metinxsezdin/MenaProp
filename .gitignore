@@ -22,3 +22,5 @@ build/
 
 # the cf CLI cache (Cloudflare account id and name): never in git
 .cloudflare/
+# the built Android app (android/build_apk.py writes it to dist/)
+android/*.apk

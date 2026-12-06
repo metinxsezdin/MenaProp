@@ -1093,6 +1093,21 @@ class Companion(Clean):
         server.settings_set(companion={})
         self.assertNotIn('team', server.companion_settings())                     # sharing off: nothing from a drive
 
+    def test_the_android_app_can_be_downloaded_through_access_only(self):
+        import tempfile
+        folder = tempfile.mkdtemp(dir=server.APP_DIR)
+        with mock.patch.object(server, 'update_source', lambda: folder),                 mock.patch.object(server, 'ROOT', os.path.join(server.APP_DIR, 'no_install')):
+            self.assertEqual(self.req('GET', '/MenaProp-Companion.apk')[0], 404)            # not there yet
+            with open(os.path.join(folder, 'MenaProp-Companion.apk'), 'wb') as f:
+                f.write(b'PKapk')
+            st, body, hd = self.req('GET', '/MenaProp-Companion.apk')
+            self.assertEqual(st, 200)
+            self.assertEqual(hd.get('Content-Type'), 'application/vnd.android.package-archive')
+            self.assertIn('attachment', hd.get('Content-Disposition', ''))
+            self.assertEqual(self.req('GET', '/MenaProp-Companion.apk', access=False)[0], 403)  # still behind Access
+            key = self.pair()
+            self.assertTrue(self.req('GET', '/api/state', cookie=key)[1]['companion']['apk'])
+
     def test_pairing_codes_are_one_time_and_limited(self):
         self.assertEqual(self.req('POST', '/api/pair', {'code': '123456'})[0], 400)       # no code open
         code = self.remote.pair_start()['code']

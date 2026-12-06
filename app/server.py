@@ -5047,6 +5047,17 @@ def companion_pcs_cached():
     return PCS_CACHE['pcs']
 
 
+def companion_apk():
+    """The Android companion app: the copy in the update folder on the project drive (the newest, put there with a
+    release) first, else the one that came with this installation (android/ next to the app)."""
+    src = update_source()
+    for p in ((os.path.join(src, 'MenaProp-Companion.apk') if src and not re.match(r'[a-z]+://', src.lower()) else None),
+              os.path.join(ROOT, 'android', 'MenaProp-Companion.apk')):
+        if p and os.path.isfile(p):
+            return p
+    return None
+
+
 def companion_start():
     """Run the tunnel when the companion is on and everything for it is there (at start and after a change)."""
     c = companion_settings()
@@ -5230,6 +5241,15 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == '/sw.js':
             self._send(200, remote.SW, 'text/javascript; charset=utf-8', {'Service-Worker-Allowed': '/'})
             return True
+        if u.path == '/MenaProp-Companion.apk':        # the Android app, for a phone that came in through Access
+            p = companion_apk()
+            if not p:
+                self._send(404, {'error': 'The Android app is not on this PC or the project drive.'})
+                return True
+            with open(p, 'rb') as f:
+                self._send(200, f.read(), 'application/vnd.android.package-archive',
+                           {'Content-Disposition': 'attachment; filename="MenaProp-Companion.apk"'})
+            return True
         if u.path in ('/app.css', '/app.js', '/viewer.js', '/ui.js', '/dropdown.js', '/winctl.js') or u.path.startswith(('/vendor/', '/fonts/', '/logos/')):
             return None                               # the page's own files
         dev = remote.device_for(self.headers, devices_path())
@@ -5362,7 +5382,7 @@ class Handler(BaseHTTPRequestHandler):
                                     'prism_update': machine.prism_update_state() if machine.find_prism() else None,
                                     'prism_install': machine.INSTALLS.get('prism'),
                                     'prism_available': bool(prism_python()), 'share': share_public(), 'export_folder': settings_get().get('export_folder') or '',
-                                    'companion': {'remote': far, 'pcs': companion_pcs_cached(),
+                                    'companion': {'remote': far, 'pcs': companion_pcs_cached(), 'apk': bool(far and companion_apk()),
                                                   'here': companion_settings().get('host') or ''}})
         if u.path == '/prism/preview':
             data = prism_preview((q.get('p') or [''])[0])

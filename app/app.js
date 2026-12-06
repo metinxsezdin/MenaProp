@@ -3070,7 +3070,26 @@ async function companionDialog() {
 }
 if ($('compOpen')) $('compOpen').onclick = () => { $('bellPop').hidden = true; companionDialog(); };
 // on a companion device: which PC this is, and the team's other open PCs to switch to
+// the Android app (android/, served at /MenaProp-Companion.apk): offered on an Android phone in the browser, not inside
+// the app itself; a band once (until closed) and a link in the bell menu
+function apkOffer(c) {
+  const ua = navigator.userAgent;
+  if (!REMOTE || !c || !c.apk || !/Android/i.test(ua) || /MenaPropApp/.test(ua)) return;
+  if (!$('apkLink')) {
+    const a = document.createElement('a');
+    a.id = 'apkLink'; a.className = 'wnopen'; a.href = '/MenaProp-Companion.apk'; a.textContent = 'Android app (APK)';
+    a.title = 'MenaProp as an app on this phone: full screen, under transparent system bars';
+    $('bellPop').appendChild(a);
+  }
+  if (localStorage.getItem('mp_apk_band') === 'closed' || $('apkBand')) return;
+  const b = document.createElement('div');
+  b.id = 'apkBand';
+  b.innerHTML = '<span>MenaProp is also an Android app: full screen, transparent bars.</span><a class="btn pri" href="/MenaProp-Companion.apk">Download</a><button type="button" class="link" data-x>Not now</button>';
+  b.addEventListener('click', e => { if (e.target.closest('[data-x],a')) { localStorage.setItem('mp_apk_band', 'closed'); b.remove(); } });
+  document.body.appendChild(b);
+}
 function remoteBar(c) {
+  apkOffer(c);
   if (!REMOTE || !c) return;
   let b = document.getElementById('remoteBar');
   if (!b) { b = document.createElement('div'); b.id = 'remoteBar'; const tb = document.querySelector('.topbar'); tb ? tb.after(b) : document.body.appendChild(b); }

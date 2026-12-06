@@ -1715,3 +1715,10 @@ html.mpapp body.remote .view.open{padding:max(12px,var(--sai-top,0px)) max(12px,
 html.mpapp body.remote #remoteTabs{padding-bottom:calc(6px + var(--sai-bottom,0px))}
 html.mpapp body.remote .fview{top:var(--sai-top,0px);bottom:var(--sai-bottom,0px);left:var(--sai-left,0px);right:var(--sai-right,0px)}
 html.mpapp body.remote .dlg{padding-top:calc(24px + var(--sai-top,0px));padding-bottom:calc(24px + var(--sai-bottom,0px))}
+/* the Android app offer on a phone's browser (apkOffer in app.js) */
+#apkBand{position:fixed;left:12px;right:12px;bottom:calc(84px + env(safe-area-inset-bottom));z-index:95;display:flex;align-items:center;gap:10px;flex-wrap:wrap;
+  padding:12px 14px;border-radius:16px;background:#1f1d1b;color:#fff;font-size:13px;box-shadow:0 10px 30px rgba(0,0,0,.25)}
+#apkBand span{flex:1 1 180px}
+#apkBand .btn{text-decoration:none}
+#apkBand .link{color:#ffb593}
+#bellPop #apkLink{text-decoration:none}

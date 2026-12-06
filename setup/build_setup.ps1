@@ -32,6 +32,12 @@ foreach ($d in 'tripo', 'substance', 'designer', 'prism', 'rigging', 'zbrush') {
     Get-ChildItem (Join-Path $root $d) -File | Where-Object { $_.Extension -in '.py', '.sbsar', '.md' -or $_.Name -eq 'painter_shelf.json' } |
         Copy-Item -Destination (Join-Path $stage $d)
 }
+# the Android companion app (android/build_apk.py), served to phones at /MenaProp-Companion.apk
+$apk = Join-Path $root 'dist\MenaProp-Companion.apk'
+if (Test-Path $apk) {
+    New-Item -ItemType Directory -Force (Join-Path $stage 'android') | Out-Null
+    Copy-Item $apk (Join-Path $stage 'android')
+}
 # the prompts the app sends (clean prop image, ...)
 New-Item -ItemType Directory -Force (Join-Path $stage 'prompts') | Out-Null
 Get-ChildItem (Join-Path $root 'prompts') -File | Where-Object { $_.Extension -in '.txt', '.md' } |
@@ -76,5 +82,6 @@ if ($PublishTo) {
     if (-not (Test-Path $PublishTo)) { throw "PublishTo folder not found: $PublishTo" }
     Copy-Item $exe $PublishTo -Force
     Copy-Item (Join-Path $root 'dist\latest.json') $PublishTo -Force
+    if (Test-Path $apk) { Copy-Item $apk $PublishTo -Force }      # the newest Android app, for the phones
     "published to $PublishTo"
 }
