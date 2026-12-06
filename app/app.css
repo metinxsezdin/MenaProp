@@ -1008,6 +1008,12 @@ input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-
 .nacts button{width:24px;height:24px;border:0;border-radius:7px;background:none;color:var(--muted);font-size:13px;padding:0}
 .nacts button:hover{background:rgba(0,0,0,.06);color:var(--ink)}
 .dlgwin.ndlg{width:min(620px,100%);max-height:84vh;display:flex;flex-direction:column;gap:12px}
+.dlgwin.nedlg{width:min(500px,100%);display:flex;flex-direction:column;gap:12px}
+.nedlg .nedta{width:100%;resize:vertical;min-height:110px;padding:10px 12px;border:1px solid #e4e4e4;border-radius:12px;background:var(--card);font:inherit;font-size:12.5px;line-height:1.45;color:var(--ink);outline:none;transition:border-color .2s,background .2s}
+.nedlg .nedta:focus{border-color:#f0a07f;background:#fff}
+.nedlg .db{align-items:center;margin-top:4px}
+.nedlg .nhint{font-size:11px;color:var(--muted)}
+.nedlg .sp{flex:1}
 .ndlg .nhead{display:flex;align-items:center;gap:10px}
 .ndlg .nhead .dt{flex:none}
 .ndlg .nshare{flex:1;font-size:11px;color:var(--muted)}
