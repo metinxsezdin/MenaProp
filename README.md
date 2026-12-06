@@ -132,6 +132,10 @@ material plan, kept on the object and shown in the Material tab with its reason:
   For gold, bronze, pearl, wood, leather, painted or mixed props.
 - **designer**: the Substance Designer material with values Claude picks (e.g. silver with non-metal pearl parts).
 
+Claude's plan is not used on its own: the run stops before Blender / Painter and the chat shows a card with the plan
+(the layers, the reason) and **Use it**, **Naci's silver**, **Designer sliders**, **Decide again** and **Stop**.
+After "Use it" the run goes on (free; Tripo is not asked again) and the approved plan is kept for later re-runs; a
+new decision ("Decide again", "Claude decides" in the Material tab) asks again.
 Claude may only use names from the shelf list (`substance/painter_shelf.json`, refreshed by every Painter run into
 `%LOCALAPPDATA%\PropPipeline\app\painter_shelf.json`); anything unknown is left out, and an unusable plan falls back
 to nc's smart material. **Decide again** asks once more. Smart masks follow wear (cavities, edges, dust), not parts:

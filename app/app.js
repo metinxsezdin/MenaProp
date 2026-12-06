@@ -641,6 +641,14 @@ function renderMsgs(j) {
         <div class="det">${esc(r.fbx || '')} <button class="link" data-act="open">Open folder</button></div></div>`);
     }
     else if (m.role === 'export') out.push(`<div class="note">Exported to <b>${esc(m.folder || '')}</b> <button class="link" data-act="reveal">Open folder</button></div>`);
+    else if (m.role === 'confirm' && (m.action || {}).type === 'material') {
+      if (m.state !== 'pending') { out.push(`<div class="note">${m.state === 'approved' ? 'Approved' : 'Not used'}: ${esc(m.text)}</div>`); continue; }
+      const p = j.material_plan || {};
+      const rows = p.engine === 'layers' ? `<div class="mlayers">${(p.layers || []).map(L => `<div class="ml"><span class="sw" style="background:${L.smart_material ? '#ccc' : L.color === 'basecolor' ? 'linear-gradient(135deg,#c9a46b,#6b8cc9)' : 'rgb(' + (L.color || [0.5, 0.5, 0.5]).map(x => Math.round(x * 255)).join(',') + ')'}"></span><b>${esc(L.name)}</b><small>${L.smart_material ? esc(L.smart_material) : (L.color === 'basecolor' ? 'base colour' : 'colour') + ` · metal ${(+L.metallic).toFixed(2)} · rough ${(+L.roughness).toFixed(2)}`}${L.opacity < 1 ? ` · ${Math.round(L.opacity * 100)}%` : ''}${L.mask ? ' · mask ' + esc(L.mask.smart_mask) : ''}</small></div>`).join('')}</div>` : '';
+      out.push(`<div class="card confirm mat"><div class="h">Claude's material<small>free · your OK before Painter runs</small></div><div>${esc(m.text)}</div>${rows}${m.reason ? `<div class="det">${esc(m.reason)}</div>` : ''}
+        <div class="btns"><button class="btn pri" data-confirm="${m.id}" data-accept="1" data-kind="material">Use it</button><button class="btn" data-mengine="painter">Naci's silver</button><button class="btn" data-mengine="designer">Designer sliders</button><button class="btn" data-mengine="redecide">Decide again</button><button class="btn" data-confirm="${m.id}" data-kind="material">Stop</button></div></div>`);
+      continue;
+    }
     else if (m.role === 'confirm') {
       const a = m.action || {}, p = a.params || {}, isPrism = a.type === 'publish_prism';
       const det = isPrism ? [(p.project || '').split(/[\\/]/).slice(-3, -2)[0], p.asset_path, p.product].filter(Boolean).map(esc).join(' · ')
@@ -874,10 +882,18 @@ const onAct = async e => {
     const accept = !!c.dataset.accept;
     const cm = (j.chat || []).find(m => m.id === c.dataset.confirm) || {}, ca = cm.action || {};
     const est = j.provider === 'hunyuan' ? 0 : tripoCost(ca.type, ca.params, j);
-    if (accept && c.dataset.kind !== 'prism' && !await uiConfirm('This job spends ' + (j.provider === 'hunyuan' ? 'Hunyuan' : 'Tripo') + ' credits' + (est ? ' (' + crd(est) + ', a reference price)' : '') + '. Approve?')) return;
+    if (accept && c.dataset.kind !== 'prism' && c.dataset.kind !== 'material' && !await uiConfirm('This job spends ' + (j.provider === 'hunyuan' ? 'Hunyuan' : 'Tripo') + ' credits' + (est ? ' (' + crd(est) + ', a reference price)' : '') + '. Approve?')) return;
     c.disabled = true;
     try { await api(`/api/jobs/${j.id}/confirm`, {msg_id: c.dataset.confirm, accept}); stick = true; refresh(); }
     catch (err) { alert(err.message); c.disabled = false; }
+    return;
+  }
+  const me = e.target.closest('button[data-mengine]');
+  if (me) {                                       // another material instead of Claude's plan
+    const k = me.dataset.mengine;
+    me.disabled = true;
+    try { await api(`/api/jobs/${j.id}/material`, k === 'designer' ? {reset: true} : k === 'painter' ? {engine: 'painter'} : {engine: 'auto', redecide: true}); stick = true; refresh(); }
+    catch (err) { alert(err.message); me.disabled = false; }
     return;
   }
   const pk = e.target.closest('button[data-pick]');

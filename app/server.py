@@ -434,6 +434,35 @@ def material_pictures(j):
     return [p for p in out if os.path.isfile(p)]
 
 
+class MaterialWait(Exception):
+    """The run stops before Blender / Painter: Claude's material plan waits for the user's OK (a chat card)."""
+
+
+def material_ask(j, plan):
+    what = {'smart': 'smart material "%s"' % plan.get('smart_material'),
+            'layers': 'its own Painter layers: %s' % ', '.join(L['name'] for L in plan.get('layers') or []),
+            'designer': 'the Designer material with chosen values'}.get(plan.get('engine'), plan.get('engine'))
+    for m in j.get('chat') or []:                  # an older question about the material is replaced
+        if m.get('role') == 'confirm' and m.get('state') == 'pending' and (m.get('action') or {}).get('type') == 'material':
+            m['state'] = 'declined'
+    update(j, status='waiting', step='Waiting for your OK on the material', material_wait=True)
+    log(j, 'Waiting for the OK on the material plan')
+    chat_add(j, 'confirm', 'Material for %s: %s%s.' % (j['name'], (plan.get('look') + ' → ') if plan.get('look') else '', what),
+             action={'type': 'material', 'params': {}}, state='pending',
+             reason=(plan.get('reason') or '') + ((' Left out: %s.' % '; '.join(plan['dropped'])) if plan.get('dropped') else ''))
+
+
+def material_approve(j):
+    """The OK: the plan is kept and the run goes on (free; Tripo is not asked again)."""
+    plan = dict(j.get('material_plan') or {}, approved=True)
+    src = os.path.join(j['out_dir'], 'source')
+    have_hd = j.get('mode') == 'files' or (os.path.isdir(src) and any(f.startswith('%s_high_src' % j['name']) for f in os.listdir(src)))
+    update(j, material_plan=plan, material_wait=False, status='queued', step='Queued', error='',
+           resume='pipeline' if have_hd else None)
+    log(j, 'Material plan approved')
+    WAKE.set()
+
+
 def material_decide(j):
     """Claude's material plan for this object (app/material_agent.py), kept on the object. Never stops the run: when
     Claude cannot be asked, the house silver look is used and the chat says why."""
@@ -453,9 +482,7 @@ def material_decide(j):
     what = {'smart': 'the smart material "%s"' % plan.get('smart_material'),
             'layers': 'its own Painter layers (%s)' % ', '.join(L['name'] for L in plan.get('layers') or []),
             'designer': 'the Designer material'}.get(plan['engine'], plan['engine'])
-    chat_note(j, 'Material: %s%s. %s%s' % (plan.get('look') + ' → ' if plan.get('look') else '', what, plan.get('reason') or '',
-                                          (' (left out: %s)' % '; '.join(plan['dropped'])) if plan.get('dropped') else ''))
-    log(j, 'Material plan: %s' % what)
+    log(j, 'Material plan: %s%s' % (what, (' (left out: %s)' % '; '.join(plan['dropped'])) if plan.get('dropped') else ''))
     return plan
 
 
@@ -485,6 +512,9 @@ def run_pipeline(j, high_url=None, material_only=False, edit_low=None, painter_p
             plan = j.get('material_plan')
             if not plan or plan.get('no_picture'):        # a plan made without a picture is made again when one exists
                 plan = material_decide(j)
+            if not plan.get('approved'):                  # Claude chose; the user says yes before Painter runs
+                material_ask(j, plan)
+                raise MaterialWait()
             pf = os.path.join(j['out_dir'], 'material_plan.json')
             with open(pf, 'w', encoding='utf-8') as f:
                 json.dump(plan, f, ensure_ascii=False, indent=1)
@@ -1694,6 +1724,8 @@ def worker():
                                        'pipeline': 'Re-run finished.',
                                        'paid': 'New model finished.'}.get(want, 'Ready.') if (from_chat or want)
                          else 'Ready.', finished=j['finished'])
+            except MaterialWait:                 # paused for the OK on the material: not a failure
+                continue
             except Exception as e:  # noqa: BLE001  every failure ends up on the job card
                 if j.get('status') == 'canceled':
                     continue
@@ -1729,6 +1761,11 @@ def schedule(j, kind, from_chat=True):
     rank = {'prism': 0, 'edit_prep': 0, 'material': 1, 'edit_paint': 1, 'pipeline': 2, 'edit_mesh': 2, 'paid': 3}
     if kind != 'prism':
         partial_guard(j)
+    if j['status'] == 'waiting' and j.get('material_wait'):    # another material chosen instead of Claude's plan
+        for m in j.get('chat') or []:
+            if m.get('role') == 'confirm' and m.get('state') == 'pending' and (m.get('action') or {}).get('type') == 'material':
+                m['state'] = 'declined'
+        j.update(status='done', material_wait=False)
     if j['status'] == 'waiting':
         raise ValueError('This object has not started yet; approve its start first.')
     if j['status'] in ('queued', 'tripo', 'pipeline'):
@@ -3037,7 +3074,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(200, {'ok': True})
                 if act == 'material':                 # the Materyal panel: same free path as the chat's set_material
                     partial_guard(j)
-                    if not os.path.isdir(os.path.join(j['out_dir'], 'substance')):
+                    if not os.path.isdir(os.path.join(j['out_dir'], 'substance')) and not j.get('material_wait'):
                         raise ValueError('This object has no material yet; set it when the job finishes.')
                     params = d.get('params') or {}
                     if not isinstance(params, dict) or (not params and not d.get('reset')):
@@ -3090,6 +3127,16 @@ class Handler(BaseHTTPRequestHandler):
                     if not msg or msg.get('state') != 'pending':
                         raise ValueError('This confirmation is no longer valid.')
                     kind = msg['action']['type']
+                    if kind == 'material':                 # Claude's material plan: OK, or stop here
+                        if j['status'] != 'waiting' or not j.get('material_wait'):
+                            raise ValueError('This confirmation is no longer valid.')
+                        msg['state'] = 'approved' if d.get('accept') else 'declined'
+                        if d.get('accept'):
+                            material_approve(j)
+                        else:
+                            update(j, status='canceled', step='Stopped: material not chosen', material_wait=False)
+                            chat_note(j, 'Stopped before the material. Choose one in the Material tab to go on.')
+                        return self._send(200, {'ok': True})
                     start = kind in ('start', 'texture')   # texture: the stop before the texture (model_gate)
                     if j['status'] == 'waiting' and not start:
                         raise ValueError('This object has not started yet; approve its start first.')

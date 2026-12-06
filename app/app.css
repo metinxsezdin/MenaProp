@@ -1054,3 +1054,6 @@ input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-
 @keyframes cspin{to{transform:rotate(360deg)}}
 .cleanbar .cpick{grid-template-columns:repeat(2,minmax(0,170px))}
 .cleanbar figure img{max-height:170px}
+.card.confirm.mat .h::before{content:"◐"}
+.card.confirm.mat .btns{flex-wrap:wrap}
+.card.confirm.mat .h small{margin-left:8px;font-weight:600;color:var(--muted)}

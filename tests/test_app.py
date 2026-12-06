@@ -419,6 +419,61 @@ class NewJob(AppTest):
 
 
 # ====================================================================== server.apply_actions / schedule
+class MaterialOk(AppTest):
+    """Claude's material plan waits for the user's OK before Painter runs."""
+
+    def plan(self, **kw):
+        return dict({'engine': 'smart', 'smart_material': 'MenaProp Oxidized Silver', 'look': 'silver', 'reason': 'r', 'dropped': []}, **kw)
+
+    def test_the_run_stops_and_asks(self):
+        j = make_job(mode='files', high_file='x.glb')
+        j['settings']['material'] = 'auto'
+        with mock.patch.object(server, 'material_decide', lambda job: self.plan()),                 mock.patch.object(server.subprocess, 'Popen') as po:
+            with self.assertRaises(server.MaterialWait):
+                server.run_pipeline(j)
+        po.assert_not_called()                                    # nothing ran: no Blender, no Painter
+        self.assertEqual((j['status'], j['material_wait']), ('waiting', True))
+        card = [m for m in j['chat'] if m['role'] == 'confirm'][-1]
+        self.assertEqual((card['action']['type'], card['state']), ('material', 'pending'))
+
+    def test_ok_goes_on_without_asking_again(self):
+        j = make_job(mode='files', high_file='x.glb', material_plan=self.plan(), status='waiting', material_wait=True)
+        j['settings']['material'] = 'auto'
+        server.material_approve(j)
+        self.assertTrue(j['material_plan']['approved'])
+        self.assertEqual((j['status'], j['resume'], j['material_wait']), ('queued', 'pipeline', False))
+        cmds = []
+
+        class P:
+            stdout, returncode = [], 1
+
+            def __init__(self, cmd, **kw):
+                cmds.append(cmd)
+
+            def wait(self):
+                pass
+        with mock.patch.object(server.subprocess, 'Popen', P):
+            try:
+                server.run_pipeline(j)
+            except Exception:  # noqa: BLE001  the fake run fails; only the command matters
+                pass
+        self.assertIn('--material-plan', cmds[0])
+
+    def test_tripo_object_without_the_hd_asks_tripo_for_the_link_again(self):
+        j = make_job(material_plan=self.plan(), status='waiting', material_wait=True)
+        server.material_approve(j)
+        self.assertIsNone(j['resume'])
+
+    def test_another_choice_closes_the_question(self):
+        j = make_job(mode='files', high_file='x.glb', material_plan=self.plan(), status='waiting', material_wait=True)
+        j['chat'].append({'id': 'q1', 'role': 'confirm', 'state': 'pending', 'text': 't', 'action': {'type': 'material', 'params': {}}})
+        with mock.patch.object(server, 'WAKE'):
+            self.assertTrue(server.schedule(j, 'pipeline'))
+        self.assertEqual(j['chat'][-1]['state'], 'declined')
+        self.assertFalse(j['material_wait'])
+        self.assertEqual(j['status'], 'queued')
+
+
 class ApplyActions(AppTest):
     def setUp(self):
         super().setUp()
