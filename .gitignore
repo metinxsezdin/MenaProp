@@ -19,3 +19,6 @@ attempts/
 # built app (app/build_exe.ps1)
 dist/
 build/
+
+# the cf CLI cache (Cloudflare account id and name): never in git
+.cloudflare/
