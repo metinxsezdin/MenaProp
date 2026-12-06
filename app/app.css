@@ -1374,3 +1374,23 @@ input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-
 /* ---- automatic update countdown banner */
 #updBanner{position:fixed;left:50%;top:18px;z-index:110;transform:translateX(-50%);display:flex;align-items:center;gap:12px;padding:8px 14px;border-radius:99px;background:#1f1d1b;color:#fff;font-size:12.5px;box-shadow:0 10px 30px rgba(0,0,0,.22)}
 #updBanner .link{color:#ffb593;font-size:12.5px;font-weight:650}
+/* What's new (whatsNew / spotlight in app.js) */
+#ver{cursor:pointer;border-radius:6px;padding:1px 4px;transition:background .15s,color .15s}
+#ver:hover{background:#fbe3d6;color:#c4511d}
+.bellpop .wnopen{align-self:flex-start;padding:0;border:0;background:none;color:#c4511d;font-size:12px;font-weight:600;cursor:pointer}
+.bellpop .wnopen:hover{text-decoration:underline}
+.dlgwin.wndlg{width:min(560px,94vw);max-height:84vh;display:flex;flex-direction:column}
+.wndlg .wnl{margin-top:12px;overflow:auto;display:flex;flex-direction:column;gap:14px;padding-right:4px}
+.wndlg h4{margin:0 0 6px;font-size:12px;font-weight:650;color:#c4511d}
+.wndlg h4 small{margin-left:6px;font-size:11px;font-weight:500;color:var(--muted)}
+.wndlg .wnt{display:flex;align-items:flex-start;gap:12px;padding:10px 12px;border-radius:14px;background:var(--card)}
+.wndlg .wnt+.wnt{margin-top:6px}
+.wndlg .wnt>div{flex:1;min-width:0}
+.wndlg .wnt b{font-size:13px;font-weight:600}
+.wndlg .wnt p{margin:3px 0 0;font-size:12.5px;line-height:1.5;color:var(--muted)}
+.wndlg .wnt .btn{flex:none}
+.wnring{position:fixed;z-index:130;border-radius:12px;pointer-events:none;box-shadow:0 0 0 3px #f07a45,0 0 0 9999px rgba(30,20,14,.28);animation:wnpulse 1.4s ease-in-out infinite}
+@keyframes wnpulse{50%{box-shadow:0 0 0 7px rgba(240,122,69,.45),0 0 0 9999px rgba(30,20,14,.28)}}
+.wnbub{position:fixed;z-index:131;max-width:320px;display:flex;flex-direction:column;gap:3px;padding:10px 14px;border-radius:14px;background:#1f1d1b;color:#fff;font-size:12.5px;line-height:1.45;box-shadow:0 12px 32px rgba(0,0,0,.25);animation:fadein .16s ease backwards}
+.wnbub b{font-weight:650;color:#ffb593}
+.wnbub.mid{left:50%;top:22%;transform:translateX(-50%)}

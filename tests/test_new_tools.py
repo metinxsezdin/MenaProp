@@ -362,3 +362,61 @@ class GeminiHelper(unittest.TestCase):
         system = seen['cmd'][seen['cmd'].index('--append-system-prompt') + 1]
         self.assertIn('GEMINI HELPER', system)
         self.assertIn('"C:/g/agy.exe" -p', system)
+
+
+class WhatsNew(AppTest):
+    """app/whatsnew.json: the tips of the versions newer than the one this computer last saw, shown once."""
+
+    def setUp(self):
+        super().setUp()
+        if os.path.exists(server.SETTINGS):
+            os.remove(server.SETTINGS)
+
+    def test_the_shipped_file_is_valid_and_has_this_version(self):
+        with open(os.path.join(os.path.dirname(server.__file__), 'whatsnew.json'), encoding='utf-8') as f:
+            d = json.load(f)
+        vs = [v['version'] for v in d['versions']]
+        self.assertEqual(vs, sorted(vs, key=server.ver_key, reverse=True), 'newest first')
+        with open(os.path.join(os.path.dirname(os.path.dirname(server.__file__)), 'VERSION'), encoding='utf-8') as f:
+            self.assertIn(f.read().strip(), vs, 'every release adds its notes')
+        for v in d['versions']:
+            for t in v['tips']:
+                self.assertTrue(t['title'] and t['text'])
+                self.assertLessEqual(set(t), {'title', 'text', 'target', 'how'})
+
+    def _file(self, versions):
+        tmp = os.path.join(server.APP_DIR, 'res')
+        os.makedirs(tmp, exist_ok=True)
+        with open(os.path.join(tmp, 'whatsnew.json'), 'w', encoding='utf-8') as f:
+            json.dump({'versions': versions}, f)
+        return mock.patch.multiple(server, RES=tmp, VERSION='0.27.0')
+
+    def test_only_the_versions_since_the_last_look_and_not_the_future(self):
+        tip = [{'title': 'T', 'text': 'x', 'target': '#a', 'extra': 'dropped'}]
+        vs = [{'version': v, 'tips': tip} for v in ('0.25.0', '0.26.0', '0.27.0', '0.28.0')] + [{'version': 'bad', 'tips': tip}, {'version': '0.26.5', 'tips': []}]
+        with self._file(vs):
+            p = server.whatsnew_public()
+            self.assertEqual(p['seen'], server.WHATSNEW_BASE)
+            self.assertEqual(p['unseen'], ['0.27.0', '0.26.0'])
+            self.assertEqual([v['version'] for v in p['versions']], ['0.27.0', '0.26.0', '0.25.0'])
+            self.assertNotIn('extra', p['versions'][0]['tips'][0])
+            p = server.whatsnew_act({'action': 'seen'})
+            self.assertEqual((p['seen'], p['unseen']), ('0.27.0', []))
+            self.assertEqual(server.settings_get()['whatsnew_seen'], '0.27.0')
+        with mock.patch.object(server, 'VERSION', '0.26.0'):
+            server.whatsnew_act({'action': 'seen'})                 # an older app does not move it back
+            self.assertEqual(server.settings_get()['whatsnew_seen'], '0.27.0')
+
+    def test_a_missing_or_broken_file_shows_nothing(self):
+        with mock.patch.object(server, 'RES', os.path.join(server.APP_DIR, 'nowhere')):
+            self.assertEqual(server.whatsnew_public()['unseen'], [])
+        tmp = os.path.join(server.APP_DIR, 'res')
+        os.makedirs(tmp, exist_ok=True)
+        with open(os.path.join(tmp, 'whatsnew.json'), 'w', encoding='utf-8') as f:
+            f.write('{not json')
+        with mock.patch.object(server, 'RES', tmp):
+            self.assertEqual(server.whatsnew_public()['versions'], [])
+
+    def test_the_exe_carries_the_file(self):
+        with open(os.path.join(os.path.dirname(server.__file__), 'build_exe.ps1'), encoding='utf-8') as f:
+            self.assertIn("'whatsnew.json');app", f.read())

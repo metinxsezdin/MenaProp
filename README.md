@@ -63,6 +63,14 @@ writes `app\update_result.json` and opens MenaProp again (also when the install 
 shows "Updated to vX" once. Settings `auto_update: false` keeps only the chip. A failed version is not tried again in a
 loop. Only a folder source (the shared drive); an https source still opens its page.
 
+**What's new** (0.26.0): `app\whatsnew.json` (shipped inside the exe) lists each version's tips, newest first:
+`{version, tips: [{title, text, target, how}]}`. After an update the app shows once the tips of the versions newer than
+settings `whatsnew_seen` (a computer without it starts from 0.25.2) and up to its own version; Got it / Esc saves the
+current version there. **Show me** closes the window and rings `target` (a CSS selector) with a short note, or shows
+`how` (where to find it) when the target is not on the screen. The version number next to "Prop Studio" and What's new
+under the bell open every version's tips again. **Each release adds its own entry** (a test checks that `VERSION` has
+one).
+
 ## First run: the patch bay
 
 The first start shows one screen: the six pipeline stages as modules and the tools on a shelf. A tool that is found

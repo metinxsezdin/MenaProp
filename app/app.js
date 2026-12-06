@@ -2461,6 +2461,72 @@ function updateDialog(up) {
   });
   el.querySelector('.cta').focus();
 }
+// ---------------- What's new (app/whatsnew.json): shown once after an update; the version number and the bell open it again.
+// Show me points at the new thing on the screen (a ring and a note), or says where it is when it is not on the screen.
+async function whatsNew(all) {
+  if (document.getElementById('wnDlg')) return;
+  let wn;
+  try { wn = await api('/api/whatsnew', {}); } catch (e) { return; }
+  const list = all ? wn.versions : wn.versions.filter(v => wn.unseen.includes(v.version));
+  if (!list.length) { if (all) alert('No notes for this version yet.'); return; }
+  const el = document.createElement('div');
+  el.className = 'dlg'; el.id = 'wnDlg';
+  const tips = [];
+  el.innerHTML = `<div class="dlgwin wndlg" role="dialog" aria-modal="true"><p class="dt">What's new in MenaProp</p><div class="wnl">${list.map(v => `<div class="wnv"><h4>v${esc(v.version)}${v.version === wn.current ? ' <small>this version</small>' : ''}</h4>${v.tips.map(t => {
+    tips.push(t);
+    return `<div class="wnt"><div><b>${esc(t.title)}</b><p>${esc(t.text)}</p></div>${t.target || t.how ? `<button type="button" class="btn" data-wn="${tips.length - 1}">Show me</button>` : ''}</div>`;
+  }).join('')}</div>`).join('')}</div>
+    <div class="db">${all ? '' : '<button type="button" class="hbtn" data-wn="all">All versions</button>'}<button type="button" class="cta" data-wn="ok">Got it</button></div></div>`;
+  document.body.appendChild(el);
+  let marked = all;
+  const close = () => {
+    el.classList.add('out'); document.removeEventListener('keydown', key, true); setTimeout(() => el.remove(), 160);
+    if (!marked) { marked = true; api('/api/whatsnew', {action: 'seen'}).catch(() => {}); }
+  };
+  const key = e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); } };
+  document.addEventListener('keydown', key, true);
+  el.addEventListener('mousedown', e => { if (e.target === el) close(); });
+  el.addEventListener('click', e => {
+    const b = e.target.closest('[data-wn]'); if (!b) return;
+    if (b.dataset.wn === 'ok') { close(); return; }
+    if (b.dataset.wn === 'all') { close(); setTimeout(() => whatsNew(true), 200); return; }
+    close(); setTimeout(() => spotlight(tips[+b.dataset.wn]), 200);
+  });
+  el.querySelector('.cta').focus();
+}
+function spotlight(t) {
+  document.querySelectorAll('.wnring,.wnbub').forEach(x => x.remove());
+  if (!t) return;
+  let el = null;
+  try { el = t.target ? [...document.querySelectorAll(t.target)].find(x => { const r = x.getBoundingClientRect(); return r.width > 0 && r.height > 0; }) : null; } catch (e) { el = null; }
+  const bub = document.createElement('div');
+  bub.className = 'wnbub';
+  bub.innerHTML = `<b>${esc(t.title)}</b><span>${esc(el ? t.text : (t.how || t.text))}</span>`;
+  document.body.appendChild(bub);
+  let ring = null;
+  if (el) {
+    el.scrollIntoView({block: 'nearest', inline: 'nearest'});
+    const r = el.getBoundingClientRect(), pad = 6;
+    ring = document.createElement('div');
+    ring.className = 'wnring';
+    Object.assign(ring.style, {left: r.left - pad + 'px', top: r.top - pad + 'px', width: r.width + pad * 2 + 'px', height: r.height + pad * 2 + 'px'});
+    document.body.appendChild(ring);
+    const w = bub.offsetWidth, h = bub.offsetHeight, below = r.bottom + pad + 12 + h < innerHeight;
+    bub.style.left = Math.max(10, Math.min(r.left + r.width / 2 - w / 2, innerWidth - w - 10)) + 'px';
+    bub.style.top = (below ? r.bottom + pad + 12 : Math.max(10, r.top - pad - 12 - h)) + 'px';
+  } else {
+    bub.classList.add('mid');
+  }
+  let timer = 0;
+  const end = () => { clearTimeout(timer); document.removeEventListener('mousedown', end, true); document.removeEventListener('keydown', end, true); bub.remove(); if (ring) ring.remove(); };
+  setTimeout(() => { document.addEventListener('mousedown', end, true); document.addEventListener('keydown', end, true); }, 50);
+  timer = setTimeout(end, 15000);
+}
+$('ver').onclick = () => whatsNew(true);
+$('ver').title = "What's new";
+$('wnOpen').onclick = () => { $('bellPop').hidden = true; whatsNew(true); };
+setTimeout(() => whatsNew(false), 1500);
+
 function chips(st) {
   const up = st.update || {};
   if (up.result) {

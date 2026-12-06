@@ -3842,6 +3842,45 @@ def update_check(force=False):
     return update_public()
 
 
+# ------------------------------------------------------------------ What's new (app/whatsnew.json)
+WHATSNEW_BASE = '0.25.2'        # the last version without "What's new": a computer that never saw it starts from here
+
+
+def whatsnew_load():
+    """The versions and their tips from whatsnew.json (shipped with the app), cleaned; [] when it is missing or broken."""
+    try:
+        with open(os.path.join(RES, 'whatsnew.json'), encoding='utf-8') as f:
+            d = json.load(f)
+    except (OSError, ValueError):
+        return []
+    out = []
+    for v in (d.get('versions') if isinstance(d, dict) else None) or []:
+        if not isinstance(v, dict) or not re.fullmatch(r'\d+\.\d+\.\d+', str(v.get('version') or '')):
+            continue
+        tips = []
+        for t in v.get('tips') or []:
+            if isinstance(t, dict) and t.get('title'):
+                tips.append({k: str(t.get(k) or '')[:400] for k in ('title', 'text', 'target', 'how')})
+        if tips:
+            out.append({'version': v['version'], 'tips': tips})
+    out.sort(key=lambda v: ver_key(v['version']), reverse=True)
+    return out
+
+
+def whatsnew_public():
+    seen = str(settings_get().get('whatsnew_seen') or WHATSNEW_BASE)
+    vs = whatsnew_load()
+    now = ver_key(VERSION)
+    return {'current': VERSION, 'seen': seen, 'versions': [v for v in vs if ver_key(v['version']) <= now],
+            'unseen': [v['version'] for v in vs if ver_key(seen) < ver_key(v['version']) <= now]}
+
+
+def whatsnew_act(d):
+    if d.get('action') == 'seen' and ver_key(VERSION) > ver_key(settings_get().get('whatsnew_seen') or WHATSNEW_BASE):
+        settings_set(whatsnew_seen=VERSION)
+    return whatsnew_public()
+
+
 def update_prepare():
     """Copy the new version's Setup exe from the shared folder into local downloads and verify its sha256."""
     if not FROZEN:
@@ -4667,6 +4706,8 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     update_check(force=True)
                 return self._send(200, dict(update_public(), current=VERSION))
+            if u.path == '/api/whatsnew':             # the tips of the new versions; action "seen" once they were shown
+                return self._send(200, whatsnew_act(d))
             if u.path == '/api/clean':                # a clean prop image from a scene concept (Higgsfield, paid)
                 return self._send(200, clean_image(d))
             if u.path == '/api/notes':                # notes on the app itself

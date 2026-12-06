@@ -1,0 +1,41 @@
+{
+ "about": "What's new, newest first. Shown once after an update (the versions newer than settings.json whatsnew_seen); the version number in the top bar and the bell open it again. A tip's target is a CSS selector the Show me button points at; how says where to find it when it is not on the screen.",
+ "versions": [
+  {"version": "0.26.0", "tips": [
+   {"title": "What's new", "text": "After each update this window shows what changed. Click the version number next to Prop Studio, or What's new under the bell, to read it again.", "target": "#ver"}
+  ]},
+  {"version": "0.25.2", "tips": [
+   {"title": "Automatic update", "text": "Shortly after MenaProp opens, when nothing is running, it counts down 10 s, installs the new version and opens again. Not now stops it; the bell then says vX is out.", "target": "#bellBtn"},
+   {"title": "Claude can ask Gemini", "text": "An object's Claude can hand long, mechanical work (long scripts, reading many files) to Gemini to save tokens. When Gemini's quota is used up, Claude does it itself."}
+  ]},
+  {"version": "0.25.1", "tips": [
+   {"title": "Pictures in the chat", "text": "Add a picture to a message with the paperclip, Ctrl+V or by dropping it on the chat: ask for a revision of the object, or a new variation from the picture.", "target": "#attBtn", "how": "Select an object: the paperclip is next to the message box."}
+  ]},
+  {"version": "0.25.0", "tips": [
+   {"title": "The cloud symbol", "text": "A new object stays on this computer. Click its cloud symbol to put it in the cloud: the team sees it and its working files are backed up on the project drive.", "target": ".cloud", "how": "The cloud symbol is on each object in the library (Share on the project drive must be on, under the bell)."},
+   {"title": "Automatic backup", "text": "Objects in the cloud are backed up on the project drive. When the computer that made one is off, another computer can take it over from the backup."}
+  ]},
+  {"version": "0.24.0", "tips": [
+   {"title": "Prism assets into MenaProp", "text": "Open a Prism asset in the library and use Bring into MenaProp: its model becomes an object with a chat. Several things side by side can be split into pieces first. No credits.", "target": "#pLib", "how": "In the library, open a Prism asset: the button is on its page."}
+  ]},
+  {"version": "0.23.4", "tips": [
+   {"title": "Crop a picture", "text": "Before making a model, crop the picture: keep one object from a sheet with several.", "target": "#drop", "how": "New object, drop a picture, then Crop."}
+  ]},
+  {"version": "0.23.2", "tips": [
+   {"title": "Prism Pipeline updates", "text": "When a newer Prism Pipeline is out, the bell says so and can install it.", "target": "#bellBtn"}
+  ]},
+  {"version": "0.23.0", "tips": [
+   {"title": "Looks", "text": "Save an object's material as a look and give it to other objects: select several in the library (Ctrl-click), then Look… in the bar above them.", "target": "#list"},
+   {"title": "Variations", "text": "Variations… in an object's menu makes new objects from it, each with another material (clean, worn, a saved look). No credits."},
+   {"title": "Compare versions", "text": "In an object's History, compare an older version with the latest one in 3D."},
+   {"title": "Turntable", "text": "In the full viewer, the turntable button saves a 360° turn as a GIF or a video into the object's shots folder.", "target": "#vFull", "how": "Select an object with a model and open the full viewer."},
+   {"title": "Texture budget", "text": "The full viewer's Stats shows the texture density and can make the maps 1K, 2K or 4K again."}
+  ]},
+  {"version": "0.22.4", "tips": [
+   {"title": "Soft ground shadow", "text": "The 3D view puts a soft shadow under the object; the full viewer's side rail turns it off and on."}
+  ]},
+  {"version": "0.22.1", "tips": [
+   {"title": "Lighter History", "text": "Versions share the files they have in common, so History takes far less disk space."}
+  ]}
+ ]
+}

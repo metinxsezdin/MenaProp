@@ -35,6 +35,7 @@ $work = Join-Path $env:LOCALAPPDATA 'PropPipeline\build'
     --add-data "$(Join-Path $PSScriptRoot 'winctl.js');app" `
     --add-data "$(Join-Path $PSScriptRoot 'dropdown.js');app" `
     --add-data "$(Join-Path $PSScriptRoot 'ui.js');app" `
+    --add-data "$(Join-Path $PSScriptRoot 'whatsnew.json');app" `
     --add-data "$(Join-Path $PSScriptRoot 'uninstall.html');app" `
     --add-data "$(Join-Path $PSScriptRoot 'menaprop.ico');app" `
     --add-data "$(Join-Path $PSScriptRoot 'logos');app\logos" `
