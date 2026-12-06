@@ -395,7 +395,8 @@ function renderAsset() {
       + (a.preview ? `<img class="hero" src="/prism/preview?p=${encodeURIComponent(a.path)}&t=${TOKEN}&v=${PLIB.rev}" data-zoom alt="">` : '')
       + (a.description ? `<p>${esc(a.description)}</p>` : '')
       + (a.products.length ? a.products.map(pr => productHtml(a.path, pr)).join('') : '<div class="note" style="text-align:left;padding:0">Nothing has been exported for this asset yet.</div>')
-      + `<div class="btns" style="margin-top:16px"><button class="btn pri" data-newfor="${esc(a.path)}">New object for this asset</button>`
+      + `<div class="btns" style="margin-top:16px">${a.products.filter(pr => pr.latest && /\.(fbx|glb|gltf|obj)$/i.test(pr.file || '')).map(pr =>
+          `<button class="btn pri" data-import="${esc(a.path)}" data-prod="${esc(pr.name)}" title="Its model (${esc(pr.file)}, ${esc(pr.latest)}) becomes a MenaProp object: low-poly, bake, material, chat. Several things side by side can be split into pieces first. No credits.">Bring into MenaProp${a.products.length > 1 ? ': ' + esc(pr.name) : ''}…</button>`).join('')}<button class="btn" data-newfor="${esc(a.path)}">New object for this asset</button>`
       + (ARCH.has(a.path) ? `<button class="btn" data-arch="${esc(a.path)}" data-on="0">Take out of the archive</button>` : `<button class="btn" data-arch="${esc(a.path)}" data-on="1" title="Hidden here and in Prism (Prism's Omit); nothing is deleted">Archive</button>`)
       + `<button class="btn danger" data-delasset="${esc(a.path)}" title="Prism and Unity; asks for its name first">Delete everywhere…</button></div>` + unityLine();
   if (keys.asset !== h) { $('assetBox').innerHTML = h; keys.asset = h; }
@@ -430,8 +431,58 @@ function renderCompare() {
   $('assetBox').classList.add('wide');
   if (keys.asset !== h) { $('assetBox').innerHTML = h; keys.asset = h; }
 }
+// "Bring into MenaProp…": a Prism asset's model becomes an object (server import_act); whole, or picked pieces
+function importDialog(path, product) {
+  if (document.getElementById('impDlg')) return;
+  const asset = path.split('/').pop().replace(/[^A-Za-z0-9_]+/g, '_').slice(0, 56);
+  const el = document.createElement('div');
+  el.className = 'dlg'; el.id = 'impDlg';
+  let split = null;
+  const draw = (msg) => {
+    const rows = split ? split.pieces.map(p => `<label class="iprow"><input type="checkbox" data-ip="${p.n}"><img src="${p.pic}" alt="" data-zoom><span><b>Piece ${p.n}</b><small>${p.tris.toLocaleString('en-US')} tris · ${p.size.map(v => v < 1 ? (v * 100).toFixed(0) + ' cm' : v.toFixed(2) + ' m').join(' × ')}</small></span>
+      <input class="vn" data-ipn="${p.n}" value="${esc(asset + '_' + String(p.n).padStart(2, '0'))}" spellcheck="false"></label>`).join('') : '';
+    el.innerHTML = `<div class="dlgwin pdlg impwin" role="dialog" aria-modal="true"><p class="dt">Bring ${esc(path.split('/').pop())} into MenaProp</p>
+      <p class="pdesc">The model of <b>${esc(product)}</b> becomes a MenaProp object: a low-poly, the bake, the material and its chat, here (no credits). Several things side by side (barks of a tree, a rock kit)? Split it into its pieces and pick the ones you want; each becomes an object of its own.</p>
+      ${split ? `<div class="iphead"><img src="${split.whole}" alt="" data-zoom><span>${split.pieces.length} piece${split.pieces.length > 1 ? 's' : ''} found</span></div><div class="iprows">${rows}</div>`
+        : `<div class="prow"><label class="f">Name<input id="ipName" value="${esc(asset)}" spellcheck="false"></label></div>`}
+      <label class="ipopt"><input type="checkbox" id="ipLow"> It is a game-ready low-poly already: use it as it is (bake and material only)</label>
+      <p class="err" id="ipErr">${esc(msg || '')}</p>
+      <div class="tfoot">${split ? '<button class="btn" data-ipwhole>The whole model</button>' : '<button class="btn" data-ipsplit>Pieces…</button>'}<span class="sp"></span><button class="btn" data-ipclose>Cancel</button><button class="btn pri" data-ipok${split ? ' disabled' : ''}>Bring in</button></div></div>`;
+  };
+  draw();
+  document.body.appendChild(el);
+  el.addEventListener('keydown', e => { if (e.key === 'Escape') el.remove(); });
+  el.addEventListener('change', () => {
+    if (!split) return;
+    const n = el.querySelectorAll('[data-ip]:checked').length, ok = el.querySelector('[data-ipok]');
+    ok.disabled = !n; ok.textContent = n > 1 ? `Bring in ${n}` : 'Bring in';
+  });
+  el.addEventListener('click', async e => {
+    if (e.target === el || e.target.closest('[data-ipclose]')) { el.remove(); return; }
+    if (e.target.closest('[data-ipwhole]')) { split = null; draw(); return; }
+    const sp = e.target.closest('[data-ipsplit]');
+    if (sp) {
+      sp.disabled = true; sp.textContent = 'Splitting… (Blender, seconds)';
+      try { split = await api('/api/import', {action: 'pieces', asset_path: path, product}); draw(); } catch (err) { draw(err.message); }
+      return;
+    }
+    const ok = e.target.closest('[data-ipok]'); if (!ok || ok.disabled) return;
+    const asLow = el.querySelector('#ipLow').checked;
+    const items = split ? [...el.querySelectorAll('[data-ip]:checked')].map(c => ({piece: +c.dataset.ip, name: el.querySelector(`[data-ipn="${c.dataset.ip}"]`).value.trim(), as_low: asLow}))
+      : [{piece: 0, name: el.querySelector('#ipName').value.trim(), as_low: asLow}];
+    const bad = items.find(x => !/^[A-Za-z0-9_]{1,60}$/.test(x.name));
+    if (bad) { el.querySelector('#ipErr').textContent = `"${bad.name}": letters, digits and _ only.`; return; }
+    ok.disabled = true; ok.textContent = 'Bringing in…';
+    try {
+      const r = await api('/api/import', {action: 'make', asset_path: path, product, id: split ? split.id : null, items});
+      el.remove(); await refresh(); if (r.made.length) select(r.made[0].id);
+      toast(`<span><b>${esc(r.made.map(x => x.name).join(', '))}</b>: the low-poly, bake and material are being made (no credits)</span>`, 7000);
+    } catch (err) { el.querySelector('#ipErr').textContent = err.message; ok.disabled = false; ok.textContent = 'Bring in'; }
+  });
+}
 $('assetBox').addEventListener('click', e => {
   if (e.target.closest('[data-unity]')) { askUnity(); return; }
+  const ib = e.target.closest('[data-import]'); if (ib) { importDialog(ib.dataset.import, ib.dataset.prod); return; }
   const b = e.target.closest('[data-newfor]'); if (!b) return;
   const path = b.dataset.newfor;
   select('new'); $('fAsset').value = path; assetTouched = true;

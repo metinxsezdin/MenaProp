@@ -8,10 +8,11 @@ import struct
 import sys
 import unittest
 import zlib
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_app  # noqa: E402
-from test_app import AppTest, Http, make_job, server  # noqa: E402
+from test_app import AppTest, make_job, server  # noqa: E402  (not Http: its tests would run again from here)
 import looks  # noqa: E402
 import variants  # noqa: E402
 
@@ -158,9 +159,58 @@ class Turntable(Clean):
             server.turntable_save(j, 'gif', frames[:7] + ['data:image/png;base64,' + base64.b64encode(b'nope').decode()])
 
 
+class PrismImport(Clean):
+    """A Prism asset into MenaProp: the whole model, or picked pieces (Blender's split is faked here)."""
+    def setUp(self):
+        super().setUp()
+        self.dir = os.path.join(test_app._TMP, 'prismproj')
+        shutil.rmtree(self.dir, ignore_errors=True)
+        self.fbx = os.path.join(self.dir, 'Assets', 'Props', 'Trees', 'bark_kit', 'Export', 'bark_model', 'v0003', 'bark_kit.fbx')
+        os.makedirs(os.path.dirname(self.fbx))
+        open(self.fbx, 'wb').close()
+        self.old = dict(server.PRISM_LIB)
+        server.PRISM_LIB['tree'] = {'root': self.dir, 'assets': [{'path': 'Props/Trees/bark_kit', 'name': 'bark_kit', 'products': [
+            {'name': 'bark_model', 'latest': 'v0003', 'file': 'bark_kit.fbx', 'file_path': self.fbx.replace('\\', '/')},
+            {'name': 'empty', 'latest': None}]}]}
+
+    def tearDown(self):
+        server.PRISM_LIB.clear(); server.PRISM_LIB.update(self.old)
+        super().tearDown()
+
+    def fake_split(self, src, out, most=24):
+        for n in (1, 2, 3):
+            for ext in ('glb', 'jpg'):
+                with open(os.path.join(out, 'piece_%02d.%s' % (n, ext)), 'wb') as f:
+                    f.write(b'glTF' if ext == 'glb' else b'\xff\xd8')
+        return [{'n': n, 'tris': 1000 * n, 'size': [0.1, 0.2, 0.3]} for n in (1, 2, 3)]
+
+    def test_the_whole_model(self):
+        r = server.import_act({'action': 'make', 'asset_path': 'Props/Trees/bark_kit', 'product': 'bark_model',
+                               'items': [{'piece': 0, 'name': 'bark_kit', 'as_low': True}]})
+        j = server.job(r['made'][0]['id'])
+        self.assertEqual((j['mode'], j['high_file'], j['low_file'], j['prism_asset']), ('files', self.fbx.replace('\\', '/'), self.fbx.replace('\\', '/'), 'Props/Trees/bark_kit'))
+        self.assertEqual(j['imported'], {'asset_path': 'Props/Trees/bark_kit', 'product': 'bark_model', 'file': 'bark_kit.fbx', 'as_low': True})
+        with self.assertRaises(ValueError):
+            server.import_act({'action': 'make', 'asset_path': 'Props/Trees/bark_kit', 'product': 'empty', 'items': [{'name': 'x'}]})
+
+    def test_picked_pieces(self):
+        with mock.patch.object(server, 'split_pieces', self.fake_split):
+            p = server.import_act({'action': 'pieces', 'asset_path': 'Props/Trees/bark_kit', 'product': 'bark_model'})
+        self.assertEqual([x['n'] for x in p['pieces']], [1, 2, 3])
+        self.assertTrue(p['pieces'][0]['pic'].startswith('data:image/jpeg;base64,'))
+        r = server.import_act({'action': 'make', 'asset_path': 'Props/Trees/bark_kit', 'product': 'bark_model', 'id': p['id'],
+                               'items': [{'piece': 1, 'name': 'bark_01'}, {'piece': 3, 'name': 'bark_03'}]})
+        js = [server.job(x['id']) for x in r['made']]
+        self.assertEqual([(j['name'], j['prism_asset'], j['low_file']) for j in js], [('bark_01', 'Props/Trees/bark_01', ''), ('bark_03', 'Props/Trees/bark_03', '')])
+        self.assertTrue(js[1]['high_file'].endswith('piece_03.glb'))
+        for items in ([{'piece': 9, 'name': 'b9'}], [{'piece': 1, 'name': 'bad name'}], []):
+            with self.assertRaises(ValueError, msg=items):
+                server.import_act({'action': 'make', 'asset_path': 'Props/Trees/bark_kit', 'product': 'bark_model', 'id': p['id'], 'items': items})
+
+
 class TextureSize(AppTest):
     # the HTTP server of test_app.Http, without running Http's own tests a second time from this module
-    setUpClass, tearDownClass, req = Http.__dict__['setUpClass'], Http.__dict__['tearDownClass'], Http.req
+    setUpClass, tearDownClass, req = test_app.Http.__dict__['setUpClass'], test_app.Http.__dict__['tearDownClass'], test_app.Http.req
 
     def setUp(self):
         super().setUp()

@@ -1333,3 +1333,16 @@ input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-
 .cropbox.on{border-style:solid;border-color:var(--acc)}
 .cropbox span{position:relative;background:var(--acc);color:#fff;padding:3px 7px;border-radius:0 0 6px 0}
 .cropsel{position:absolute;border:2px solid var(--acc);box-shadow:0 0 0 9999px rgba(0,0,0,.35);border-radius:4px;pointer-events:none}
+
+/* ---- Bring a Prism asset into MenaProp (whole, or picked pieces) */
+.impwin{width:min(760px,94vw)}
+.iphead{display:flex;align-items:center;gap:12px;font-size:12.5px;color:var(--muted)}
+.iphead img{width:120px;height:120px;object-fit:contain;border-radius:10px;background:#f3f1ee;border:1px solid var(--line)}
+.iprows{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:6px;max-height:44vh;overflow:auto;margin:6px 0}
+.iprow{display:grid;grid-template-columns:18px 64px 1fr;grid-template-rows:auto auto;align-items:center;gap:4px 10px;padding:6px 8px;border:1px solid var(--line);border-radius:10px;cursor:pointer}
+.iprow img{width:64px;height:64px;object-fit:contain;border-radius:8px;background:#f3f1ee;grid-row:span 2}
+.iprow>input[type=checkbox]{grid-row:span 2}
+.iprow span{display:flex;flex-direction:column;font-size:12.5px}.iprow small{color:var(--muted);font-size:11px}
+.iprow .vn{grid-column:3;font:12px "IBM Plex Mono",Consolas,monospace;padding:4px 7px;border:1px solid var(--line);border-radius:7px;min-width:0}
+.iprow:has(input:checked){border-color:var(--acc)}
+.ipopt{display:flex;align-items:center;gap:8px;font-size:12.5px;margin:8px 0 0}.ipopt input{width:auto}

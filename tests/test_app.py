@@ -12,6 +12,7 @@ sys.dont_write_bytecode = True        # no __pycache__ in app/ (tests may only w
 import base64  # noqa: E402
 import http.client
 import io
+import atexit
 import json
 import os
 import shutil
@@ -30,7 +31,7 @@ RUNS = os.path.join(_TMP, 'runs')
 os.makedirs(os.path.join(LOCAL, 'PropPipeline', 'app'))
 os.makedirs(RUNS)
 with open(os.path.join(LOCAL, 'PropPipeline', 'config.json'), 'w', encoding='utf-8') as _f:
-    json.dump({'runs': RUNS, 'blender': '', 'painter': ''}, _f)      # server.config() would search this machine for the programs without it
+    json.dump({'runs': RUNS, 'blender': '', 'painter': '', 'sbsrender': '', 'zbrush': ''}, _f)      # server.config() would search this machine for the programs without it
 os.environ['LOCALAPPDATA'] = LOCAL
 os.environ['PROP_ROOT'] = ROOT
 os.environ.pop('HUNYUAN_API_KEY', None)
@@ -49,6 +50,11 @@ for _p in (server.APP_DIR, server.JOBS_FILE, server.CFG, server.SETTINGS, server
            higgsfield_mcp.CLIENT_FILE, run_prop.CFG):
     if not os.path.realpath(_p).startswith(os.path.realpath(_TMP) + os.sep):
         raise RuntimeError('refusing to test: an app path is outside the temp folder: %s' % _p)
+
+# second net: a config written during the tests (server.config() on a missing file) puts its inbox and runs folders in
+# <Documents>/MenaProp; in the tests that is a temp folder too, never the user's real runs
+import machine  # noqa: E402
+machine.documents = lambda: os.path.join(_TMP, 'documents')
 
 _REAL_FIND_CLAUDE = tripo_agent.find_claude
 _PATCHES = []
@@ -69,7 +75,12 @@ def setUpModule():
 def tearDownModule():
     for p in reversed(_PATCHES):
         p.stop()
-    shutil.rmtree(_TMP, ignore_errors=True)
+    # not _TMP here: the other test modules (test_setup, test_new_tools, ...) use the same redirected folders after this
+    # one. Removed with it, server.config() found no config.json and wrote a new one with this computer's REAL runs
+    # folder and programs, and the next test object landed in Documents/MenaProp/runs (2026-12-06).
+
+
+atexit.register(shutil.rmtree, _TMP, True)            # the temp folder goes when the whole test run ends
 
 
 PNG = b'\x89PNG\r\n\x1a\n' + b'\0' * 32
@@ -437,6 +448,33 @@ class MaterialOk(AppTest):
         self.assertEqual((j['status'], j['material_wait']), ('waiting', True))
         card = [m for m in j['chat'] if m['role'] == 'confirm'][-1]
         self.assertEqual((card['action']['type'], card['state']), ('material', 'pending'))
+
+    def test_an_ok_on_a_plan_without_a_picture_is_kept(self):
+        """Own model files: no picture before the run, so the plan is made without one. After the OK the run must go
+        on, not ask Claude again (it looped: OK, new plan, OK, ...)."""
+        plan = dict(self.plan(), no_picture=True)
+        j = make_job(mode='files', high_file='x.glb', material_plan=plan, status='waiting', material_wait=True)
+        j['settings']['material'] = 'auto'
+        server.material_approve(j)
+        asked = []
+
+        class P:
+            stdout, returncode = [], 1
+
+            def __init__(self, cmd, **kw):
+                pass
+
+            def wait(self):
+                pass
+        with mock.patch.object(server, 'material_decide', lambda job: asked.append(1) or self.plan()), \
+                mock.patch.object(server.subprocess, 'Popen', P):
+            try:
+                server.run_pipeline(j)
+            except server.MaterialWait:
+                self.fail('it asked for the material again after the OK')
+            except Exception:  # noqa: BLE001  the fake run fails later; only "no new question" matters
+                pass
+        self.assertEqual(asked, [])
 
     def test_ok_goes_on_without_asking_again(self):
         j = make_job(mode='files', high_file='x.glb', material_plan=self.plan(), status='waiting', material_wait=True)

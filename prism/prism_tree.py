@@ -83,7 +83,7 @@ def main():
                     f = core.products.getPreferredFileFromVersion(latest[1]) or ''
                     info = {'comment': vi.get('comment', ''), 'user': vi.get('user', ''), 'date': vi.get('date', ''),
                             'review': vi.get('review', ''),
-                            'file': os.path.basename(f)}
+                            'file': os.path.basename(f), 'file_path': f.replace('\\', '/')}
                 products.append(dict({'name': name, 'history': history, 'versions': [x[0] for x in versions],
                                       'latest': latest[0] if latest else None, 'master': master}, **info))
         except Exception as e:  # noqa: BLE001  one unreadable asset must not hide the rest

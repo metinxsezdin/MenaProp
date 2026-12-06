@@ -328,6 +328,19 @@ full viewer's chip shows the version in use. Prism versions are separate: a vers
 **Compare** (on every version not in use) puts that version beside the one in use in the same 3D view (to the right, on
 the same floor, same light, shadow and turntable); the bar says "Left: in use · right: vNNN" with "Stop comparing".
 
+## Prism assets into MenaProp
+
+An asset that is only in Prism (made elsewhere, or before MenaProp) shows **Bring into MenaProp…** for each product
+whose latest version is a model (FBX, GLB, glTF, OBJ; `server.import_act`). Its file becomes a MenaProp object (mode
+"own files"): by default it is the high and a new low-poly is made; "It is a game-ready low-poly already" uses it as
+the low as it is (bake and material only). **Pieces…** first splits a model that holds several things side by side
+(barks of a tree, a rock kit) with `tripo/split_pieces.py`: the loose parts, grouped where their boxes touch (a bark of
+several shells stays one piece), at most 24 (the joining gap grows when there are more), each with a picture and its
+own GLB in `%LOCALAPPDATA%\PropPipeline\app\imports\<id>\`; every picked piece becomes an object of its own, a new
+asset beside the original (`Props/Trees/bark_kit` → `Props/Trees/bark_kit_01`). The whole model stays on the asset it
+came from. No credits. The product's file path comes from the library tree (`file_path`; older trees: looked up under
+`<project>/*/Assets/<asset>/Export/<product>/<version>/`).
+
 ## Material library, variations, texture budget, turntable
 
 **Looks** (`app/looks.py`, Material tab with Designer sliders): "+ Save this look" keeps the object's applied Designer

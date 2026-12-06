@@ -119,7 +119,10 @@ class SetupTests(unittest.TestCase):
         import publish_prism
         with mock.patch.dict(os.environ, {'PRISM_USER_PREFS': 'D:/prefs'}):
             self.assertEqual(publish_prism.prism_prefs(), 'D:/prefs')
-        self.assertEqual(os.path.normcase(publish_prism.prism_prefs()), os.path.normcase(os.path.join(machine.documents(), 'Prism2')))
+        import ctypes                                   # Windows' own Documents (machine.documents is a temp folder in tests)
+        buf = ctypes.create_unicode_buffer(260)
+        ctypes.windll.shell32.SHGetFolderPathW(None, 5, None, 0, buf)
+        self.assertEqual(os.path.normcase(publish_prism.prism_prefs()), os.path.normcase(os.path.join(buf.value, 'Prism2')))
 
     def test_prism_choices_from_prism_and_the_drives(self):
         root, pj = self.prism_project()

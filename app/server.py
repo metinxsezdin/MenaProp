@@ -776,7 +776,9 @@ def run_pipeline(j, high_url=None, material_only=False, edit_low=None, painter_p
     if not material_only and not painter_prep and not painter_project:     # which material the full run makes
         if s.get('material') == 'auto':                # Claude looks at the object and writes the material
             plan = j.get('material_plan')
-            if not plan or plan.get('no_picture'):        # a plan made without a picture is made again when one exists
+            # a plan made without a picture is made again once one exists, unless the user said yes to it already
+            # (own model files have no picture before this run: re-asking each time looped on the OK, 2026-12-06)
+            if not plan or (plan.get('no_picture') and not plan.get('approved') and material_pictures(j)):
                 plan = material_decide(j)
             if not plan.get('approved'):                  # Claude chose; the user says yes before Painter runs
                 material_ask(j, plan)
@@ -1223,6 +1225,110 @@ def preview_glb(low, albedo, ms, normal, out_glb):
     if not os.path.isfile(out_glb):
         raise RuntimeError('Blender did not make the GLB: %s' % ((r.stdout + r.stderr).strip()[-200:]))
     return out_glb
+
+
+# ------------------------------------------------------------------ Prism assets into MenaProp (2026-12-06)
+# An asset that is only in Prism (made elsewhere, or before MenaProp) becomes a MenaProp object: its product's latest
+# model file is the high (a new low is made) or already the low ("use it as it is"). "Pieces…" first splits a model that
+# holds several things side by side (barks of a tree) into its pieces (tripo/split_pieces.py), and each picked piece
+# becomes an object of its own.
+IMPORTS = os.path.join(APP_DIR, 'imports')
+MODEL_EXT = ('.fbx', '.glb', '.gltf', '.obj')
+
+
+def prism_product_file(asset_path, product):
+    """The model file of the product's latest version (from the library tree; older trees: looked for on disk)."""
+    tree = PRISM_LIB.get('tree') or {}
+    a = next((x for x in tree.get('assets') or [] if x.get('path') == asset_path), None)
+    pr = next((x for x in (a or {}).get('products') or [] if x.get('name') == product), None)
+    if not pr or not pr.get('latest'):
+        raise ValueError('This product has no version in Prism yet.')
+    f = pr.get('file_path') or ''
+    if not f and tree.get('root') and pr.get('file'):
+        hits = glob.glob(os.path.join(tree['root'], '*', 'Assets', *asset_path.split('/'), 'Export', product, pr['latest'], '**', pr['file']),
+                         recursive=True)
+        f = hits[0] if hits else ''
+    if not f or not os.path.isfile(f):
+        raise ValueError('The file of %s %s was not found (is the drive connected?).' % (product, pr.get('latest')))
+    if os.path.splitext(f)[1].lower() not in MODEL_EXT:
+        raise ValueError('%s is not a model MenaProp can read (FBX, GLB, glTF or OBJ).' % os.path.basename(f))
+    return f
+
+
+def split_pieces(src, out, most=24):
+    blender = config().get('blender')
+    if not blender or not os.path.isfile(blender):
+        raise ValueError('Blender was not found on this computer.')
+    p = subprocess.run([blender, '--background', '--factory-startup', '--python', os.path.join(ROOT, 'tripo', 'split_pieces.py'),
+                        '--', src, out, '--max', str(most)], capture_output=True, text=True, encoding='utf-8', errors='replace',
+                       creationflags=NOWIN, timeout=900)
+    bad = re.search(r'^SPLITFAIL (.+)$', p.stdout or '', re.M)
+    if bad:
+        raise ValueError(bad.group(1).strip())
+    pieces = [{'n': int(m.group(1)), 'tris': int(m.group(2)), 'size': [float(m.group(3)), float(m.group(4)), float(m.group(5))]}
+              for m in re.finditer(r'^PIECE (\d+) (\d+) ([\d.]+) ([\d.]+) ([\d.]+)\s*$', p.stdout or '', re.M)]
+    if not pieces:
+        raise ValueError('Blender could not split the model (%s).' % ((p.stderr or p.stdout or '').strip()[-200:] or 'no answer'))
+    return pieces
+
+
+def import_act(d):
+    """POST /api/import {action: pieces (asset_path, product) | make (asset_path, product, id?, items: [{piece, name,
+    as_low}])}. pieces: the model split into its pieces, with pictures. make: one MenaProp object per item (piece 0 = the
+    whole model). No credits: the low, the bake and the material are made here."""
+    a = d.get('action')
+    asset_path, product = str(d.get('asset_path') or ''), str(d.get('product') or '')
+    if a == 'pieces':
+        src = prism_product_file(asset_path, product)
+        iid = uuid.uuid4().hex[:10]
+        out = os.path.join(IMPORTS, iid)
+        os.makedirs(out)
+        pieces = split_pieces(src, out)
+        with open(os.path.join(out, 'import.json'), 'w', encoding='utf-8') as f:
+            json.dump({'source': src, 'asset_path': asset_path, 'product': product, 'pieces': pieces}, f)
+
+        def pic(name):
+            try:
+                with open(os.path.join(out, name), 'rb') as fh:
+                    return 'data:image/jpeg;base64,' + base64.b64encode(fh.read()).decode()
+            except OSError:
+                return ''
+        return {'id': iid, 'whole': pic('whole.jpg'), 'pieces': [dict(x, pic=pic('piece_%02d.jpg' % x['n'])) for x in pieces]}
+    if a != 'make':
+        raise ValueError('unknown action')
+    items = d.get('items') if isinstance(d.get('items'), list) else []
+    if not 1 <= len(items) <= 24:
+        raise ValueError('Pick what to bring in.')
+    iid = str(d.get('id') or '')
+    out = os.path.join(IMPORTS, iid) if re.fullmatch(r'[0-9a-f]{10}', iid) else ''
+    folder = '/'.join(asset_path.split('/')[:-1])
+    plan = []
+    for it in items:
+        n, name = int((it or {}).get('piece') or 0), str((it or {}).get('name') or '').strip()
+        if not re.fullmatch(r'[A-Za-z0-9_]{1,60}', name):
+            raise ValueError('"%s": a name can only have letters, digits and _ (60 at most).' % name)
+        if n:
+            src = os.path.join(out, 'piece_%02d.glb' % n) if out else ''
+            if not src or not os.path.isfile(src):
+                raise ValueError('Split the model into its pieces again (piece %d is not there any more).' % n)
+            where = (folder + '/' + name) if folder else name
+        else:
+            src = prism_product_file(asset_path, product)
+            if os.path.splitext(src)[1].lower() not in ('.fbx', '.glb'):       # glTF / OBJ: made a GLB first
+                conv = os.path.join(IMPORTS, uuid.uuid4().hex[:10])
+                split_pieces(src, conv, most=1)
+                src = os.path.join(conv, 'piece_01.glb')
+            where = asset_path
+        plan.append((name, src, bool(it.get('as_low')), where))
+    made = []
+    for name, src, as_low, where in plan:
+        j = new_job({'mode': 'files', 'name': name, 'highFile': src, 'lowFile': src if as_low else '',
+                     'prism_asset': where, 'faceLimit': int(d.get('faceLimit') or 5000), 'sizeLog2': int(d.get('sizeLog2') or 12),
+                     'material': d.get('material') if d.get('material') in ('auto', 'painter', 'designer') else 'auto'})
+        update(j, imported={'asset_path': asset_path, 'product': product, 'file': os.path.basename(src), 'as_low': as_low})
+        log(j, 'Brought in from Prism: %s · %s%s' % (asset_path, product, ' (used as the low-poly as it is)' if as_low else ''))
+        made.append({'id': j['id'], 'name': name})
+    return {'made': made}
 
 
 def material_full(j):
@@ -4223,6 +4329,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, prism_folder(d))
             if u.path == '/api/looks':                # the material library: list / save / delete / apply
                 return self._send(200, looks_act(d))
+            if u.path == '/api/import':               # a Prism asset into MenaProp (whole, or picked pieces)
+                return self._send(200, import_act(d))
             if u.path == '/api/move':                 # drag and drop in the library (Prism + Unity + app)
                 try:
                     return self._send(200, asset_move(d))
