@@ -1,3 +1,4 @@
+const REMOTE = !!window.MP_REMOTE;      // a companion device (app/remote.py): follow and approve only
 // MenaProp app logic (served as /app.js). TOKEN comes from the small inline script in index.html.
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -30,8 +31,12 @@ function select(id) {
   $('ta').value = drafts[draftKey(id)] || ''; autosize();
   if (ATT) attSet(null);     // a picture waiting to be sent belongs to the object it was added to
   $('attBtn').hidden = id === 'master';
+  if (REMOTE) {
+    $('view').classList.remove('open');
+    if (id && id !== 'new') setRemoteTab('chat');
+  }
   render();
-  if (id && id !== 'new') setTimeout(() => $('ta').focus(), 30);
+  if (!REMOTE && id && id !== 'new') setTimeout(() => $('ta').focus(), 30);
 }
 
 // ---------------- left: objects
@@ -882,7 +887,7 @@ function renderTail(j) {
 }
 function renderTabs(j) {
   const ts = j.threads || [{id: 'main', title: 'Main'}], th = activeTh(j), bth = j.chat_busy ? (j.chat_busy_th || 'main') : null;
-  const h = ts.map(t => `<button type="button" class="ctab${t.id === th ? ' on' : ''}" data-cth="${esc(t.id)}" title="${t.id === 'main' ? 'The first conversation of this object' : 'Double-click to rename'}">${bth === t.id ? '<i class="dot run"></i>' : ''}${esc(t.title)}${t.id !== 'main' ? `<span class="x" data-cthdel="${esc(t.id)}" title="Delete this conversation">×</span>` : ''}</button>`).join('')
+  const h = ts.map(t => `<button type="button" class="ctab${t.id === th ? ' on' : ''}" data-cth="${esc(t.id)}" title="${t.id === 'main' ? 'The first conversation of this object' : 'Double-click to rename'}">${bth === t.id ? '<i class="dot run"></i>' : ''}${esc(t.title)}${REMOTE && t.id !== 'main' && t.id === th ? `<span class="ren" data-cthren="${esc(t.id)}" title="Rename">✎</span>` : ''}${t.id !== 'main' ? `<span class="x" data-cthdel="${esc(t.id)}" title="Delete this conversation">×</span>` : ''}</button>`).join('')
     + `<button type="button" class="ctab add" data-cthnew title="A new conversation for this object, with its own memory (it still knows the others)">+</button>`;
   if (keys.tabs !== h) { $('ctabs').innerHTML = h; keys.tabs = h; }
   $('ctabs').hidden = false;
@@ -895,6 +900,13 @@ function setTh(j, th) {
 }
 $('ctabs').addEventListener('click', async e => {
   const j = current(); if (!j) return;
+  const ren = e.target.closest('[data-cthren]');
+  if (ren) {
+    const t = (j.threads || []).find(x => x.id === ren.dataset.cthren);
+    const title = await uiPrompt('New name of the conversation', t ? t.title : '', '', 'Rename');
+    if (title) { try { await api(`/api/jobs/${j.id}/threads`, {action: 'rename', id: ren.dataset.cthren, title}); await refresh(); } catch (err) { alert(err.message); } }
+    return;
+  }
   const del = e.target.closest('[data-cthdel]');
   if (del) {
     const t = (j.threads || []).find(x => x.id === del.dataset.cthdel);
@@ -942,7 +954,7 @@ function renderHead(j) {
     <div><div class="n">${esc(j.name)}${arch ? ' <span class="archtag" title="Hidden in the list and in Prism">Archived</span>' : ''}</div><div class="s">${esc(statusText(j))}${j.busy_on ? ` · in use on ${esc(j.busy_on.who)} (${esc(j.busy_on.what)})` : j.takeover && j.takeover.from === 'backup' ? ' · bringing its files from the drive backup…' : j.away ? ` · working files on ${esc(j.home)}${j.asked ? ' · asked to bring them here' : ''}` : j.asked ? ` · ${esc(j.asked)} asked for it` : ''}${backupText(j)}</div></div>
     <span class="sp"></span>
     ${cloudIcon(j, true)}
-    ${f.glb ? '<button class="hbtn only-narrow" data-act="view3d">3D</button>' : ''}
+    ${f.glb || REMOTE ? '<button class="hbtn only-narrow" data-act="view3d">3D</button>' : ''}
     ${canRerun && f.maps ? `<button class="hbtn star${j.final ? ' on' : ''}" data-act="final" title="${j.final ? 'Final: approved. Click to take the mark off (its files stay).' : 'Mark as final: approved; its files are copied to the _final folder'}"><svg class="i" viewBox="0 0 24 24"><path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z"/></svg></button>` : ''}
     ${canRerun && f.maps ? (PRISM ? '<button class="hbtn" data-act="prismform">Send to Prism</button>'
       : `<button class="hbtn cta2" data-act="export"${j.export_busy ? ' disabled' : ''}>${j.export_busy ? 'Exporting…' : 'Export'}</button>`) : ''}
@@ -1216,7 +1228,7 @@ const onAct = async e => {
   const act = b.dataset.act;
   if (act === 'menu') { $('menu').classList.toggle('on'); return; }
   $('menu') && $('menu').classList.remove('on');
-  if (act === 'gallery') { showTab('img'); $('view').classList.add('open'); return; }
+  if (act === 'gallery') { showTab('img'); if (REMOTE && innerWidth <= 820) setRemoteTab('view'); else $('view').classList.add('open'); return; }
   if (act === 'takeover') {
     if (!await uiConfirm(`Work on "${j.name}" on this computer?\n\nIts working files (HD model, Painter project, bakes) come from its backup on the project drive, which ${j.home} keeps up to date after every change: ${j.home} does not need to be on. (An object without a backup yet: ${j.home} is asked to hand it over and needs MenaProp open.) It can take a minute or two. After that, ${j.home} can only read and chat until it takes the object back.`, 'Bring it here')) return;
     try { const r = await api(`/api/jobs/${j.id}/takeover`, {}); stick = true; refresh(); if (r.note) alert(r.note); } catch (err) { alert(err.message); }
@@ -1255,7 +1267,11 @@ const onAct = async e => {
   if (act === 'prismclose') { $('prismBox').innerHTML = ''; return; }
   if (act === 'prismsend') { sendPrism(j, b); return; }
   if (act === 'prismreload') { loadPrismProjects(true); return; }
-  if (act === 'view3d') { if (window.viewer) window.viewer.full(true); return; }
+  if (act === 'view3d') {
+    if (REMOTE && innerWidth < 1100) { $('view').classList.add('open'); window.dispatchEvent(new Event('resize')); return; }
+    if (window.viewer) window.viewer.full(true);
+    return;
+  }
   if (act === 'texpick') { openTexPicker(j, 'retexture'); return; }
   if (act === 'archive' || act === 'unarchive') { archivePaths([jobAsset(j)], act === 'archive'); return; }
   if (act === 'deleteall') { deleteAsset(jobAsset(j)); return; }
@@ -2903,8 +2919,62 @@ setTimeout(() => whatsNew(false), 1500);
 // ---------------- Companion mode (app/remote.py): this PC from an iPad through a Cloudflare Tunnel.
 // On the PC: the address, the tunnel's token, cloudflared, on / off, pairing codes and the paired devices.
 // On a paired device (window.MP_REMOTE): follow and approve only; the team's open PCs can be switched to.
-const REMOTE = !!window.MP_REMOTE;
-if (REMOTE) document.body.classList.add('remote');
+function setRemoteTab(tab) {
+  if (!REMOTE) return;
+  document.body.dataset.rtab = tab;
+  document.querySelectorAll('#remoteTabs [data-rtab]').forEach(b => b.classList.toggle('on', b.dataset.rtab === tab));
+  if (tab === 'view') {
+    window.dispatchEvent(new Event('resize'));
+    requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));
+  }
+  if (tab === 'chat' && stick) { const th = $('thread'); if (th) th.scrollTop = th.scrollHeight; }
+}
+function remoteSync() {
+  if (!REMOTE) return;
+  const j = current();
+  const ask = !!(j && (j.chat || []).some(m => m.role === 'confirm' && m.state === 'pending'));
+  const dot = $('rtabAsk'); if (dot) dot.hidden = !ask;
+  const vt = $('viewSheetTitle'); if (vt) vt.textContent = j ? j.name : sel === 'master' ? 'All objects' : '3D Viewer';
+}
+if (REMOTE) {
+  document.body.classList.add('remote');
+  // iPhone notch / home-indicator safe areas, enabled for companion devices only so desktop index.html stays unchanged
+  const vp = document.querySelector('meta[name="viewport"]');
+  if (vp && !/viewport-fit/.test(vp.content)) vp.content += ', viewport-fit=cover';
+  // narrow-screen bottom tab bar (Objects / Chat / 3D)
+  const nav = document.createElement('nav');
+  nav.id = 'remoteTabs';
+  nav.innerHTML = '<button type="button" data-rtab="side"><svg class="i" viewBox="0 0 24 24"><rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/></svg><span>Objects</span></button>'
+    + '<button type="button" data-rtab="chat"><svg class="i" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg><span>Chat</span><i class="rdot" id="rtabAsk" hidden></i></button>'
+    + '<button type="button" data-rtab="view"><svg class="i" viewBox="0 0 24 24"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg><span>3D</span></button>';
+  nav.addEventListener('click', e => { const b = e.target.closest('[data-rtab]'); if (b) setRemoteTab(b.dataset.rtab); });
+  document.body.appendChild(nav);
+  // full-screen 3D sheet header (used on iPad landscape 821-1099px when .view.open is active)
+  const sb = document.createElement('div');
+  sb.id = 'viewSheetBar';
+  sb.innerHTML = '<b id="viewSheetTitle">3D Viewer</b><button type="button" class="hbtn" id="viewClose">Close</button>';
+  sb.querySelector('#viewClose').onclick = () => $('view').classList.remove('open');
+  $('view').prepend(sb);
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && $('view').classList.contains('open')) $('view').classList.remove('open'); });
+  setRemoteTab(sel && sel !== 'new' ? 'chat' : 'side');
+  // keep the chat composer visible above the on-screen keyboard on phones and iPads
+  if (window.visualViewport) {
+    const vv = window.visualViewport;
+    const syncVV = () => {
+      const kb = window.innerHeight - vv.height > 120;
+      document.body.classList.toggle('kb', kb);
+      document.documentElement.style.setProperty('--vvh', vv.height + 'px');
+      if (kb) {
+        window.scrollTo(0, 0);
+        const th = $('thread');
+        if (th && stick) th.scrollTop = th.scrollHeight;
+      }
+    };
+    vv.addEventListener('resize', syncVV);
+    vv.addEventListener('scroll', () => { if (document.body.classList.contains('kb')) window.scrollTo(0, 0); });
+    syncVV();
+  }
+}
 let compTick = 0;
 async function companionDialog() {
   if (document.getElementById('compDlg')) return;
@@ -2958,7 +3028,7 @@ if ($('compOpen')) $('compOpen').onclick = () => { $('bellPop').hidden = true; c
 function remoteBar(c) {
   if (!REMOTE || !c) return;
   let b = document.getElementById('remoteBar');
-  if (!b) { b = document.createElement('div'); b.id = 'remoteBar'; document.body.appendChild(b); }
+  if (!b) { b = document.createElement('div'); b.id = 'remoteBar'; const tb = document.querySelector('.topbar'); tb ? tb.after(b) : document.body.appendChild(b); }
   const others = (c.pcs || []).filter(p => p.host !== c.here);
   const h = `<span>Companion · <b>${esc(location.hostname)}</b></span>${others.length ? `<select id="pcSwitch" data-native><option value="">Another PC…</option>${others.map(p => `<option value="${esc(p.host)}"${p.open ? '' : ' disabled'}>${esc(p.machine)}${p.open ? '' : ' (closed)'}</option>`).join('')}</select>` : ''}`;
   if (b.dataset.k !== h) { b.innerHTML = h; b.dataset.k = h; const s = $('pcSwitch'); if (s) s.onchange = () => { if (s.value) location.href = 'https://' + s.value + '/'; }; }
@@ -2998,7 +3068,7 @@ function chips(st) {
   }
 }
 function render() {
-  renderList(); renderChat(); renderView();
+  renderList(); renderChat(); renderView(); remoteSync();
   const isNew = !$('newv').hidden, back = isNew && JOBS.length > 0;
   document.querySelector('.app').classList.toggle('wide', /^(asset|cmp):/.test(sel || ''));        // these pages have no model to show
   if (!isNew && sel) lastSel = sel;
