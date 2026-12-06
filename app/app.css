@@ -1022,6 +1022,8 @@ input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-
 .vtabs{overflow-x:auto;scrollbar-width:none}.vtabs::-webkit-scrollbar{display:none}
 .vtabs button{flex:none;padding:6px 9px}
 .vtabs{gap:0}.vtabs button{padding:5px 8px}
+/* 7 tabs since History (0.21.0): in a narrow panel they go on a second line instead of hiding Log past the edge */
+.vtabs{flex-wrap:wrap;overflow:visible;row-gap:2px;border-radius:14px}.vtabs button{padding:5px 6px}
 
 /* ---- material engine: Painter (nc's method) or Designer sliders (2026-12-06) */
 .mseg{display:flex;gap:2px;padding:3px;margin:2px 0 12px;border-radius:12px;background:var(--card)}
