@@ -1193,7 +1193,7 @@ function takeFiles(list, folder) {
   const used = new Set(); batch = [];
   Promise.all(files.map(f => new Promise(res => { const rd = new FileReader(); rd.onload = () => res(rd.result); rd.readAsDataURL(f); }))).then(urls => {
     files.forEach((f, i) => { let n = cleanName(f.name), k = 2; while (used.has(n.toLowerCase())) n = cleanName(f.name) + '_' + k++; used.add(n.toLowerCase()); batch.push({name: n, image: urls[i]}); });
-    image = null; hfId = null; cleanReset(); $('err').textContent = ''; $('drop').querySelectorAll('img').forEach(x => x.remove());
+    image = null; hfId = null; CLEAN.crop = null; cleanReset(); $('err').textContent = ''; $('drop').querySelectorAll('img').forEach(x => x.remove());
     $('dropBig').textContent = batch.length + ' images'; $('dropHint').textContent = 'Names come from the file names';
     $('fAsset').value = folder || 'Props'; assetTouched = true; renderBatch(); setMode('tripo');
   });
@@ -1205,7 +1205,7 @@ $('batch').addEventListener('click', e => {
   setMode(mode);
 });
 function resetNew() {
-  image = null; hfId = null; batch = []; assetTouched = false; cleanReset(); $('fAsset').value = ''; $('fName').value = ''; $('fHighFile').value = ''; $('fLowFile').value = '';
+  image = null; hfId = null; batch = []; assetTouched = false; CLEAN.crop = null; cleanReset(); $('fAsset').value = ''; $('fName').value = ''; $('fHighFile').value = ''; $('fLowFile').value = '';
   $('drop').querySelectorAll('img').forEach(x => x.remove()); $('file').value = '';
   $('dropBig').textContent = 'Drop your concept image here'; $('dropHint').textContent = 'One object per image · PNG, JPG or WebP · up to 20 MB';
 }
@@ -1249,7 +1249,8 @@ function cleanDraw(state, extra) {
   if (state === 'offer') bar.innerHTML = (CLEAN.plain ? `<div class="ct">The background looks plain already. You can still cut the prop out (it is also cropped and centred).</div>`
       : `<div class="ct"><b>This image has a background.</b> A clean prop image on white usually gives Tripo a better model.</div>`)
     + `<div class="cr"><select id="cleanModel" data-native>${ms.map(m => `<option value="${m.id}"${m.id === CLEAN.model ? ' selected' : ''}>${opt(m)}</option>`).join('')}</select>
-    <button class="btn${CLEAN.plain ? '' : ' pri'}" id="cleanGo">${cur.free ? (CLEAN.plain ? 'Cut it out anyway' : 'Cut it out') : 'Make a clean image'}</button><button class="link" id="cleanNo">${CLEAN.plain ? 'Not needed' : 'Keep this one'}</button></div>`;
+    <button class="btn${CLEAN.plain ? '' : ' pri'}" id="cleanGo">${cur.free ? (CLEAN.plain ? 'Cut it out anyway' : 'Cut it out') : 'Make a clean image'}</button><button class="btn" id="cropGo" title="Several objects in one image? Pick one (found by itself on a plain background) or draw a box">Crop…</button><button class="link" id="cleanNo">${CLEAN.plain ? 'Not needed' : 'Keep this one'}</button></div>`
+    + (CLEAN.crop ? `<div class="ct ok">Cropped from the full image (kept next to it as the concept). <button class="link" id="cropUndo">Back to the full image</button></div>` : '');
   if (state === 'busy') bar.innerHTML = `<div class="ct"><span class="spin"></span> ${cur.free ? 'BEN2 is cutting the prop out… (seconds on the graphics card, about 20 s without one)' : esc(cur.label) + ' is making the clean image… (about a minute)'}</div>`;
   if (state === 'download') bar.innerHTML = `<div class="ct"><span class="spin"></span> Downloading the BEN2 model, once: ${extra}</div>`;
   if (state === 'pick') bar.innerHTML = `<div class="ct"><b>Which image should Tripo use?</b> ${esc(extra.label)}${extra.model === 'ben2' ? ` · free · ${(+extra.seconds || 0).toFixed(1)} s on the ${extra.device === 'GPU' ? 'graphics card' : 'processor'}` : extra.credits != null ? ' · ≈ ' + extra.credits + ' Higgsfield credits' : ''}</div>
@@ -1283,6 +1284,8 @@ $('cleanBar').addEventListener('change', e => {
 });
 $('cleanBar').addEventListener('click', async e => {
   const t = e.target.closest('button, figure'); if (!t || CLEAN.busy) return;
+  if (t.id === 'cropGo') { cropDialog(CLEAN.original || image); return; }
+  if (t.id === 'cropUndo' && CLEAN.crop) { const c = CLEAN.crop; CLEAN.crop = null; setImage(c.full, c.hfId); cleanOffer(c.full); return; }
   if (t.id === 'cleanNo') { cleanReset(); return; }
   if (t.id === 'cleanGo' || t.id === 'cleanRetry') {
     const sel = $('cleanModel'); if (sel) CLEAN.model = sel.value;
@@ -1312,8 +1315,111 @@ $('cleanBar').addEventListener('click', async e => {
     validate();
   }
 });
+// ---- Crop…: one object out of an image with several (three lamps side by side). On a plain background the separate
+// objects are found by themselves (their boxes are offered); any box can also be drawn by hand. The cropped part is the
+// image Tripo gets; the full image is kept next to it as the concept.
+function setImage(src, keepHf) {
+  image = src; hfId = keepHf || null;
+  const d = $('drop'); d.querySelectorAll('img').forEach(x => x.remove());
+  const im = new Image(); im.src = src; im.alt = ''; d.prepend(im);
+  validate();
+}
+function findObjects(img) {           // boxes (0..1) of the separate objects on an even background
+  const W = 240, H = Math.max(1, Math.round(W * img.naturalHeight / img.naturalWidth));
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const g = c.getContext('2d', {willReadFrequently: true}); g.drawImage(img, 0, 0, W, H);
+  const p = g.getImageData(0, 0, W, H).data, border = [];
+  for (let x = 0; x < W; x++) for (const y of [0, 1, H - 2, H - 1]) border.push(((y * W) + x) * 4);
+  for (let y = 0; y < H; y++) for (const x of [0, 1, W - 2, W - 1]) border.push(((y * W) + x) * 4);
+  const med = [0, 1, 2].map(k => { const v = border.map(i => p[i + k]).sort((a, b) => a - b); return v[v.length >> 1]; });
+  const on = new Uint8Array(W * H);
+  for (let i = 0; i < W * H; i++) {
+    const a = p[i * 4 + 3] < 20, d = Math.abs(p[i * 4] - med[0]) + Math.abs(p[i * 4 + 1] - med[1]) + Math.abs(p[i * 4 + 2] - med[2]);
+    on[i] = !a && d > 42 ? 1 : 0;
+  }
+  const grow = new Uint8Array(W * H);                // close small gaps inside one object (filigree, thin stems)
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    if (!on[y * W + x]) continue;
+    for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
+      const X = x + dx, Y = y + dy; if (X >= 0 && Y >= 0 && X < W && Y < H) grow[Y * W + X] = 1;
+    }
+  }
+  const lab = new Int32Array(W * H), boxes = [];
+  for (let s = 0; s < W * H; s++) {
+    if (!grow[s] || lab[s]) continue;
+    const st = [s]; lab[s] = boxes.length + 1;
+    let x0 = W, y0 = H, x1 = 0, y1 = 0, n = 0;
+    while (st.length) {
+      const i = st.pop(), x = i % W, y = (i / W) | 0; n++;
+      if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+      for (const j of [i - 1, i + 1, i - W, i + W]) if (j >= 0 && j < W * H && grow[j] && !lab[j] && Math.abs((j % W) - x) <= 1) { lab[j] = lab[s]; st.push(j); }
+    }
+    boxes.push({x: x0 / W, y: y0 / H, w: (x1 - x0 + 1) / W, h: (y1 - y0 + 1) / H, n});
+  }
+  return boxes.filter(b => b.n > W * H * 0.004).sort((a, b) => a.x - b.x);
+}
+function cropDialog(src) {
+  if (!src || document.getElementById('cropDlg')) return;
+  const el = document.createElement('div');
+  el.className = 'dlg'; el.id = 'cropDlg';
+  el.innerHTML = `<div class="dlgwin cropwin" role="dialog" aria-modal="true"><p class="dt">Crop: pick one object</p>
+    <p class="pdesc" id="cropTip">Click a box to take that object, or drag a box of your own.</p>
+    <div class="cropstage" id="cropStage"><img id="cropImg" alt="" draggable="false"><div class="cropsel" id="cropSel" hidden></div></div>
+    <div class="tfoot"><span class="sp"></span><button class="btn" data-cclose>Cancel</button><button class="btn pri" data-cok disabled>Use this part</button></div></div>`;
+  document.body.appendChild(el);
+  const img = el.querySelector('#cropImg'), stage = el.querySelector('#cropStage'), sel = el.querySelector('#cropSel');
+  let box = null;
+  const show = b => {
+    box = b; sel.hidden = !b; el.querySelector('[data-cok]').disabled = !b;
+    if (b) Object.assign(sel.style, {left: b.x * 100 + '%', top: b.y * 100 + '%', width: b.w * 100 + '%', height: b.h * 100 + '%'});
+    stage.querySelectorAll('.cropbox').forEach(x => x.classList.toggle('on', b && x.dataset.i !== undefined && +x.dataset.i === b.i));
+  };
+  img.onload = () => {
+    const found = findObjects(img);
+    if (found.length > 1) found.forEach((b, i) => {
+      b.i = i;
+      const d = document.createElement('div'); d.className = 'cropbox'; d.dataset.i = i; d.innerHTML = `<span>${i + 1}</span>`;
+      Object.assign(d.style, {left: b.x * 100 + '%', top: b.y * 100 + '%', width: b.w * 100 + '%', height: b.h * 100 + '%'});
+      stage.appendChild(d);
+    });
+    el.querySelector('#cropTip').textContent = found.length > 1 ? `${found.length} objects found: click one, or drag a box of your own.` : 'Drag a box around the object you want.';
+    stage._found = found;
+  };
+  img.src = src;
+  let drag = null;
+  const at = e => { const r = img.getBoundingClientRect(); return [Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), Math.min(1, Math.max(0, (e.clientY - r.top) / r.height))]; };
+  stage.addEventListener('pointerdown', e => {
+    const b = e.target.closest('.cropbox');
+    if (b) { show(Object.assign({}, stage._found[+b.dataset.i])); return; }
+    drag = at(e); stage.setPointerCapture(e.pointerId); e.preventDefault();
+  });
+  stage.addEventListener('pointermove', e => {
+    if (!drag) return;
+    const [x, y] = at(e);
+    show({x: Math.min(x, drag[0]), y: Math.min(y, drag[1]), w: Math.abs(x - drag[0]), h: Math.abs(y - drag[1])});
+  });
+  stage.addEventListener('pointerup', () => { if (drag && box && (box.w < 0.02 || box.h < 0.02)) show(null); drag = null; });
+  el.addEventListener('keydown', e => { if (e.key === 'Escape') el.remove(); });
+  el.addEventListener('click', e => {
+    if (e.target === el || e.target.closest('[data-cclose]')) { el.remove(); return; }
+    if (!e.target.closest('[data-cok]') || !box) return;
+    const W = img.naturalWidth, H = img.naturalHeight, pad = 0.06 * Math.max(box.w * W, box.h * H);
+    const x0 = Math.max(0, Math.round(box.x * W - pad)), y0 = Math.max(0, Math.round(box.y * H - pad));
+    const x1 = Math.min(W, Math.round((box.x + box.w) * W + pad)), y1 = Math.min(H, Math.round((box.y + box.h) * H + pad));
+    const c = document.createElement('canvas'); c.width = x1 - x0; c.height = y1 - y0;
+    c.getContext('2d').drawImage(img, x0, y0, x1 - x0, y1 - y0, 0, 0, x1 - x0, y1 - y0);
+    let out;
+    try { out = c.toDataURL('image/png'); } catch (err) { alert('This image cannot be cropped here (it comes from another site): download it and drop the file.'); return; }
+    const full = CLEAN.crop ? CLEAN.crop.full : (image && image.startsWith('data:') ? image : src), keepHf = CLEAN.crop ? CLEAN.crop.hfId : hfId;
+    el.remove();
+    setImage(out, null);
+    $('dropHint').textContent = `Cropped part (${x1 - x0} × ${y1 - y0}) · click or drop a new image to change it`;
+    cleanOffer(out).then(() => { CLEAN.crop = {full, hfId: keepHf}; cleanDraw('offer'); });
+  });
+}
 function takeFile(f) {
   if (!f) return;
+  CLEAN.crop = null;
   if (!/^image\/(png|jpeg|webp)$/.test(f.type)) { $('err').textContent = 'Must be PNG, JPG or WebP.'; return; }
   if (f.size > 20 * 1024 * 1024) { $('err').textContent = 'The image is over the 20 MB limit.'; return; }
   const rd = new FileReader();
@@ -1336,7 +1442,7 @@ drop.addEventListener('drop', e => takeFiles(e.dataTransfer.files, batch.length 
 $('start').onclick = async () => {
   $('start').disabled = true; $('err').textContent = '';
   const body = {mode, prism_asset: $('fAsset').value.trim() || null, name: $('fName').value.trim(), faceLimit: +$('fFaces').value, highFaces: +$('fHigh').value, sizeLog2: +$('fSize').value};
-  if (mode === 'tripo') { body.multiview = !$('mvRow').hidden && $('fMv').checked; if (hfId) body.higgsfield_id = hfId; else body.image = image; if (CLEAN.meta) { body.clean = CLEAN.meta; if (CLEAN.concept) body.concept = CLEAN.concept; } body.provider = HUNYUAN ? $('fProv').value : 'tripo'; } else { body.highFile = $('fHighFile').value.trim(); body.lowFile = $('fLowFile').value.trim(); }
+  if (mode === 'tripo') { body.multiview = !$('mvRow').hidden && $('fMv').checked; if (hfId) body.higgsfield_id = hfId; else body.image = image; if (CLEAN.meta) { body.clean = CLEAN.meta; if (CLEAN.concept) body.concept = CLEAN.concept; } if (CLEAN.crop) { body.clean = CLEAN.meta || {model: 'crop', label: 'Cropped'}; if (CLEAN.crop.full && CLEAN.crop.full.startsWith('data:')) body.concept = CLEAN.crop.full; } body.provider = HUNYUAN ? $('fProv').value : 'tripo'; } else { body.highFile = $('fHighFile').value.trim(); body.lowFile = $('fLowFile').value.trim(); }
   try {
     let j = null;
     if (mode === 'tripo' && batch.length > 1) {          // held objects: nothing starts before each approval
@@ -1478,7 +1584,7 @@ function hfMark() {                              // one image is selected; "Use 
 }
 function hfPick(id) {
     if (HFP.target) { const t = HFP.target; hfTarget(null); $('hfp').hidden = true; texChoose(t, {higgsfield_id: id}); return; }
-    hfId = id; image = 'higgsfield'; $('err').textContent = '';
+    hfId = id; image = 'higgsfield'; CLEAN.crop = null; $('err').textContent = '';
     const d = $('drop'); d.querySelectorAll('img').forEach(x => x.remove());
     const im = new Image(); im.src = `/hf/${encodeURIComponent(hfId)}?t=${TOKEN}`; im.alt = ''; d.prepend(im);
     $('dropBig').textContent = 'From Higgsfield: ' + [HFP.project.name].concat(HFP.path.map(f => f.name)).join(' / '); $('dropHint').textContent = 'Click or drop a new image to change it';
@@ -1894,9 +2000,12 @@ function renderGallery(j) {
     const f = j.files || {};
     // with a "before" the front render and it share the first row, so the material change reads side by side
     const items = (f.before ? [['front', 'Render (front)'], ['before', 'Before the last change'], ['preview', 'Render (3/4)']]
-                            : [['preview', 'Render (3/4)'], ['front', 'Render (front)']]).concat([['sheet', 'Low-poly shape'], ['input', 'Concept image'], ['mv_front', 'View: front'], ['mv_left', 'View: left'], ['mv_back', 'View: back'], ['mv_right', 'View: right'], ['maps', 'Unity maps', 'wide']])
+                            : [['preview', 'Render (3/4)'], ['front', 'Render (front)']]).concat([['sheet', 'Low-poly shape'], ['input', 'Concept image'], ['maps', 'Unity maps', 'wide']])
       .filter(([k]) => f[k]);
-    h = items.length ? `<div class="gal">${items.map(([k, t, c]) => `<figure class="${c || ''}"><img loading="lazy" src="${fileUrl(j, f[k])}" data-zoom alt=""><figcaption>${t}</figcaption></figure>`).join('')}</div>`
+    // Tripo's four views (the four-views route): their own row on top, also while the run is still going
+    const mv = [['mv_front', 'Front'], ['mv_left', 'Left'], ['mv_back', 'Back'], ['mv_right', 'Right']].filter(([k]) => f[k]);
+    const mvRow = mv.length ? `<div class="mvrow"><b>Tripo's four views</b><div>${mv.map(([k, t]) => `<figure><img loading="lazy" src="${fileUrl(j, f[k])}" data-zoom alt=""><figcaption>${t}</figcaption></figure>`).join('')}</div></div>` : '';
+    h = items.length || mvRow ? mvRow + `<div class="gal">${items.map(([k, t, c]) => `<figure class="${c || ''}"><img loading="lazy" src="${fileUrl(j, f[k])}" data-zoom alt=""><figcaption>${t}</figcaption></figure>`).join('')}</div>`
                      : `<div class="empty">${running(j) || j.status === 'queued' ? 'Running…' : 'No images'}</div>`;
   }
   if (keys.gal !== h) { $('gallery').innerHTML = h; keys.gal = h; }

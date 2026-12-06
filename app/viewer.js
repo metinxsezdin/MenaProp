@@ -367,7 +367,11 @@ function gizmoTick() {
 }
 
 // ---------------------------------------------------------------- full viewer: inspector
-const PREV = [['roughness', 'Roughness', 0, 1, 0.01], ['metalness', 'Metallic', 0, 1, 0.01], ['normal', 'Normal strength', 0, 2, 0.01], ['env', 'Reflections', 0, 2, 0.01]];
+// try-outs in this view only (they scale the maps' values; nothing is written until "Ask for this look")
+const PREV = [['roughness', 'Roughness', 0, 1, 0.01, 'Higher = more matte, lower = glossier. Scales the roughness map, in this view only.'],
+              ['metalness', 'Metallic', 0, 1, 0.01, 'How metal the surface reads. Scales the metallic map, in this view only.'],
+              ['normal', 'Normal strength', 0, 2, 0.01, 'How deep the engraving and small details look. Scales the normal map, in this view only.'],
+              ['env', 'Studio reflection', 0, 2, 0.01, "How strongly the studio around the object shows in the surface (the shine you see on metal). Only this viewer's lighting: it is not in the maps and does not reach Unity."]];
 const DES = [['polish_amount', 'Wear (polished edges)'], ['oxide_amount', 'Patina (oxide)']];
 const LROWS = [['exposure', 'Exposure', 0.2, 2, 0.01], ['env', 'Studio light', 0, 2, 0.01], ['key', 'Key light', 0, 4, 0.01],
                ['az', 'Light angle', -Math.PI, Math.PI, 0.01], ['el', 'Light height', 0.05, 1.5, 0.01]];
@@ -435,13 +439,13 @@ function renderMat() {
   if (selMat >= MATS.length) selMat = 0;
   const m = MATS[selMat], how = info ? `<div class="fvhow">${esc(info.engineLabel)}${info.look ? ` · ${esc(info.look)}` : ''}</div>` : '';
   const pills = `<div class="fvmats">${MATS.map((x, i) => `<button class="fvpill${i === selMat ? ' on' : ''}" data-m="${i}"><i style="background:${swatch(x)}"></i>${esc(x.name || 'Material ' + (i + 1))}</button>`).join('')}</div>`;
-  const prev = PREV.map(([k, l, a, b, st]) => slider('data-pk', k, l, a, b, st, matVal(m, k), Math.abs(matVal(m, k) - matBase(m, k)) > 0.001)).join('');
+  const prev = PREV.map(([k, l, a, b, st, tip]) => slider('data-pk', k, l, a, b, st, matVal(m, k), Math.abs(matVal(m, k) - matBase(m, k)) > 0.001, tip)).join('');
   const des = info && info.engine === 'designer' && info.mat
     ? `<div class="fvlbl">DESIGNER MATERIAL</div>` + DES.filter(([k]) => k in info.mat).map(([k, l]) => slider('data-dk', k, l, 0, 1, 0.01, k in desDraft ? desDraft[k] : info.mat[k], k in desDraft, 'Made again by Substance Designer when you save')).join('') : '';
   const tiles = maps(m);
   const mp = tiles.length ? `<div class="fvlbl">TEXTURE MAPS · ${kpx(Math.max(...[m.map, m.roughnessMap, m.normalMap].filter(Boolean).map(t => (t.image && t.image.width) || 0)))}</div>
     <div class="fvmaps">${tiles.map(t => `<button class="fvmap${mapView === t.k ? ' on' : ''}" data-map="${t.k}" title="Show the ${t.l.toLowerCase()} map on the model (click again for the full material)"><img src="${t.src}" alt=""><span>${t.l}</span></button>`).join('')}</div>` : '';
-  el.innerHTML = how + pills + `<div class="fvlbl">PREVIEW</div>` + prev + des + mp + matFoot();
+  el.innerHTML = how + pills + `<div class="fvlbl" title="Try a look here; to make it real, press &quot;Ask for this look&quot;">TRY IN THIS VIEW · NOT SAVED</div>` + prev + des + mp + matFoot();
 }
 function renderLight() {
   $('fvLight').innerHTML = `<div class="fvlbl">BACKGROUND</div><div class="fvseg">${[['blur', 'Blurred'], ['light', 'Light'], ['dark', 'Dark']].map(([k, l]) => `<button data-bg="${k}" class="${bgMode === k ? 'on' : ''}">${l}</button>`).join('')}</div>

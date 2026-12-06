@@ -475,6 +475,21 @@ class MaterialOk(AppTest):
         self.assertFalse(j['material_wait'])
         self.assertEqual(j['status'], 'queued')
 
+    def test_another_choice_before_the_download_goes_on_with_the_first_run(self):
+        """Tripo done, waiting for the OK on Claude's plan, the HD not downloaded yet; "Naci's silver" is chosen
+        instead: the first run goes on (download, low, bake, Painter), not a re-run that finds no model."""
+        j = make_job(material_plan=self.plan(), status='waiting', material_wait=True)
+        with mock.patch.object(server, 'WAKE'):
+            self.assertTrue(server.schedule(j, 'pipeline'))
+        self.assertEqual((j['status'], j['resume'], j['material_wait']), ('queued', None, False))
+        self.assertEqual(server.versions.load(j['out_dir']), [])            # nothing to keep yet
+        os.makedirs(os.path.join(j['out_dir'], 'source'))                  # downloaded: a re-run is right
+        open(os.path.join(j['out_dir'], 'source', 'obj_high_src.glb'), 'w').close()
+        j.update(status='waiting', material_wait=True)
+        with mock.patch.object(server, 'WAKE'):
+            server.schedule(j, 'material')
+        self.assertEqual(j['resume'], 'material')
+
 
 class ApplyActions(AppTest):
     def setUp(self):

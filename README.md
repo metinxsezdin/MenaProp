@@ -174,6 +174,12 @@ running, both ZBrush actions say "close ZBrush" and do nothing.
 
 ## Clean prop image (before Tripo)
 
+**Crop…** (in the same bar): one object out of an image with several (three lamps side by side). On a plain background
+the separate objects are found in the page itself (the background colour from the border, the pixels that differ from
+it, grown a little so filigree stays one piece, then their connected parts) and offered as numbered boxes; any box can
+also be dragged by hand. The cropped part (with a 6% margin) becomes the image Tripo gets, the full image is kept next to
+it as the concept, "Back to the full image" undoes it, and the cut-out offer comes again for the cropped part. Free.
+
 When the concept image has a scene behind it (its border is not one even colour), the New object page offers
 **Make a clean image**: a Higgsfield image model redraws the object alone, whole and centered on plain white, with
 the same shapes and colours (`prompts/clean_prop_prompt.txt`). The model is asked every time (default **Nano Banana

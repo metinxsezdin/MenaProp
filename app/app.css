@@ -1315,3 +1315,21 @@ input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-
 /* ---- why the library is empty (new computer: no project / no Prism) */
 .libwhy{padding:14px 10px;line-height:1.45;text-align:left;font-size:12.5px}
 .libwhy .link{color:var(--acc);text-decoration:underline}
+
+/* ---- Tripo's four views: one row on top of the Images tab */
+.mvrow{margin:0 0 12px}
+.mvrow b{display:block;font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin:0 0 6px}
+.mvrow>div{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+.mvrow figure{margin:0}.mvrow img{width:100%;aspect-ratio:1;object-fit:contain;background:#fff;border-radius:8px;border:1px solid var(--line)}
+.mvrow figcaption{font-size:10.5px;color:var(--muted);text-align:center;margin-top:2px}
+
+/* ---- Crop: one object out of an image with several */
+.cropwin{width:min(900px,94vw)}
+.cropstage{position:relative;align-self:center;max-width:100%;line-height:0;cursor:crosshair;user-select:none;touch-action:none;background:#f3f1ee;border-radius:10px;overflow:hidden}
+.cropstage img{max-width:100%;max-height:62vh;display:block}
+.cropbox{position:absolute;border:2px dashed rgba(232,106,62,.75);border-radius:6px;cursor:pointer;color:#fff;font:700 12px/1 Manrope,sans-serif;display:flex;align-items:flex-start;justify-content:flex-start}
+.cropbox::before{content:"";position:absolute;inset:0;background:rgba(232,106,62,.06)}
+.cropbox:hover{border-color:var(--acc)}
+.cropbox.on{border-style:solid;border-color:var(--acc)}
+.cropbox span{position:relative;background:var(--acc);color:#fff;padding:3px 7px;border-radius:0 0 6px 0}
+.cropsel{position:absolute;border:2px solid var(--acc);box-shadow:0 0 0 9999px rgba(0,0,0,.35);border-radius:4px;pointer-events:none}

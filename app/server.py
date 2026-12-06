@@ -318,7 +318,7 @@ def new_job(d):
     with LOCK:
         JOBS.insert(0, j)
     save_jobs()
-    if j.get('clean_image') and j['clean_image'].get('model') != 'ben2':   # paid before the object existed (BEN2: free)
+    if j.get('clean_image') and j['clean_image'].get('model') not in ('ben2', 'crop'):   # paid before the object existed (BEN2, a crop: free)
         c = d['clean'].get('credits')
         cost_add(j, 'higgsfield_image', dedupe=False, price=float(c) if isinstance(c, (int, float)) else None)
     if hold:
@@ -395,6 +395,11 @@ def run_tripo(j, paid=None, geometry_only=False):
     if not res.get('ok') or not res.get('high_url'):
         raise RuntimeError('Tripo: %s' % (res.get('error') or 'no model link came back'))
     log(j, 'Tripo done: textured HD %s' % ids.get('hd_model_id', '?')[-8:])
+    vd = os.path.join(j['out_dir'], 'multiview')
+    views = [v for v in ('front', 'left', 'back', 'right') if os.path.isfile(os.path.join(vd, v + '.jpeg'))]
+    if views and not j.get('views_told'):                # say where Tripo's four views are (they were easy to miss)
+        update(j, views_told=True)
+        chat_note(j, "Tripo's four views (%s) are in the Images tab, first row; the HD model was made from them." % ', '.join(views))
     return res['high_url']
 
 
@@ -708,13 +713,17 @@ def material_ask(j, plan):
              reason=(plan.get('reason') or '') + ((' Left out: %s.' % '; '.join(plan['dropped'])) if plan.get('dropped') else ''))
 
 
+def have_hd(j):
+    """Is the HD model downloaded here? (The material plan is asked for right after Tripo, before the download.)"""
+    src = os.path.join(j['out_dir'], 'source')
+    return j.get('mode') == 'files' or (os.path.isdir(src) and any(f.startswith('%s_high_src' % j['name']) for f in os.listdir(src)))
+
+
 def material_approve(j):
     """The OK: the plan is kept and the run goes on (free; Tripo is not asked again)."""
     plan = dict(j.get('material_plan') or {}, approved=True)
-    src = os.path.join(j['out_dir'], 'source')
-    have_hd = j.get('mode') == 'files' or (os.path.isdir(src) and any(f.startswith('%s_high_src' % j['name']) for f in os.listdir(src)))
     update(j, material_plan=plan, material_wait=False, status='queued', step='Queued', error='',
-           resume='pipeline' if have_hd else None)
+           resume='pipeline' if have_hd(j) else None)
     log(j, 'Material plan approved')
     WAKE.set()
 
@@ -2739,11 +2748,15 @@ def schedule(j, kind, from_chat=True):
     rank = {'prism': 0, 'edit_prep': 0, 'material': 1, 'edit_paint': 1, 'pipeline': 2, 'edit_mesh': 2, 'edit_zbrush': 2, 'paid': 3}
     if kind != 'prism':
         partial_guard(j)
+    first_run = False
     if j['status'] == 'waiting' and j.get('material_wait'):    # another material chosen instead of Claude's plan
         for m in j.get('chat') or []:
             if m.get('role') == 'confirm' and m.get('state') == 'pending' and (m.get('action') or {}).get('type') == 'material':
                 m['state'] = 'declined'
         j.update(status='done', material_wait=False)
+        # paused right after Tripo, before the download: the first run goes on from there (download, then the low,
+        # the bake and the chosen material); a re-run would find no model ("No downloaded model")
+        first_run = kind in ('material', 'pipeline') and not have_hd(j)
     if j['status'] == 'waiting':
         raise ValueError('This object has not started yet; approve its start first.')
     if j['status'] in ('queued', 'tripo', 'pipeline'):
@@ -2751,6 +2764,11 @@ def schedule(j, kind, from_chat=True):
             j['followup'] = kind
         save_jobs()
         return False
+    if first_run:
+        update(j, status='queued', step='Queued', error='', resume=None, from_chat=from_chat)
+        log(j, 'Material chosen while waiting: the run goes on from the download (no credits)')
+        WAKE.set()
+        return True
     if kind != 'prism':
         version_baseline(j)
     update(j, status='queued', step='Queued', error='', resume=kind, from_chat=from_chat)
