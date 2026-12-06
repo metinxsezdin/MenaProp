@@ -1351,7 +1351,7 @@ function resetNew() {
 }
 // ---------------- clean prop image: a concept with a scene behind it, made clean before Tripo (asked each time):
 // cut out on this computer by BEN2 (free, the pixels are kept; the default), or redrawn alone on white by a Higgsfield model
-let CLEAN = {models: null, model: 'ben2', busy: false, meta: null, concept: null, original: null};
+let CLEAN = {models: null, model: 'ben2', busy: false, meta: null, concept: null, original: null, last: null};
 function bgCheck(src) {            // is the image's border one even colour (a clean background)? true / false
   return new Promise(done => {
     const im = new Image();
@@ -1371,9 +1371,12 @@ function bgCheck(src) {            // is the image's border one even colour (a c
     im.src = src;
   });
 }
-function cleanReset() { CLEAN.meta = null; CLEAN.concept = null; CLEAN.original = null; $('cleanBar').hidden = true; $('cleanBar').innerHTML = ''; }
-async function cleanOffer(src) {
-  cleanReset();
+function cleanReset() { CLEAN.meta = null; CLEAN.concept = null; CLEAN.original = null; CLEAN.last = null; $('cleanBar').hidden = true; $('cleanBar').innerHTML = ''; }
+function cleanDoneLine(r) {
+  return `<div class="ct ok">Using the ${r.model === 'ben2' ? 'BEN2 cut-out' : 'clean image made by ' + esc(r.label)}. The original is kept next to it. <button type="button" class="link" id="cleanAgain">Another step on this image…</button></div>`;
+}
+async function cleanOffer(src, chain) {
+  if (!chain) cleanReset();
   if (batch.length > 1) return;                    // BEN2 needs no Higgsfield: the bar comes without it too
   // a plain background still gets the bar, a short one: BEN2 is free and also crops and centres the prop
   CLEAN.plain = await bgCheck(src);
@@ -1381,13 +1384,28 @@ async function cleanOffer(src) {
   cleanDraw('offer');
   if (!CLEAN.models) { try { const r = await api('/api/clean', {action: 'price'}); CLEAN.models = r.models; CLEAN.model = r.default; CLEAN.looks = r.looks || null; cleanDraw('offer'); } catch (e) { /* prices stay unknown */ } }
 }
-// a redraw's look (white / clay render on pink) and its prompt, editable; the edit is kept for that look (Reset: the default)
+// a redraw's look (white / clay render on pink / flatten parts sheet) and its prompt, editable; the edit is kept for that look (Reset: the default)
 CLEAN.look = localStorage.getItem('mp_clean_look') || 'white';
+CLEAN.mat = localStorage.getItem('mp_flatten_mat') || 'silver';
+function flattenWithMat(text, mat) {
+  const lk = (CLEAN.looks || []).find(x => x.id === 'flatten');
+  const rep = lk && lk.materials && lk.materials[mat];
+  if (!rep) return text;
+  const parts = String(text || '').trim().split(/\n\s*\n/);
+  const i = parts.findIndex(p => p.trim().startsWith('Material:'));
+  if (i >= 0) parts[i] = rep;
+  return parts.join('\n\n');
+}
 function cleanLookRow(cur) {
   const ls = CLEAN.looks; if (!ls || !ls.length) return '';
   const lk = ls.find(x => x.id === CLEAN.look) || ls[0];
+  const isFlat = lk.id === 'flatten';
+  const txt = isFlat && lk.prompt === lk.default && CLEAN.mat === 'clay' ? flattenWithMat(lk.prompt, 'clay') : lk.prompt;
   return `<select id="cleanLook" data-native${cur.free ? ' hidden' : ''} title="How the redraw looks">${ls.map(x => `<option value="${x.id}"${x.id === lk.id ? ' selected' : ''}>${esc(x.label)}</option>`).join('')}</select>`
-    + `<details class="cprompt"${cur.free ? ' hidden' : ''}><summary>Prompt${lk.prompt !== lk.default ? ' (edited)' : ''}</summary><textarea id="cleanPrompt" spellcheck="false">${esc(lk.prompt)}</textarea><button type="button" class="link" id="cleanPromptReset"${lk.prompt === lk.default ? ' hidden' : ''}>Reset to the default</button></details>`;
+    + `<details class="cprompt"${cur.free ? ' hidden' : ''}${isFlat ? ' open' : ''}><summary>Prompt${txt !== lk.default ? ' (edited)' : ''}</summary>`
+    + `<div class="cflat" id="cleanFlatRow"${isFlat ? '' : ' hidden'}><select id="cleanMat" data-native title="Material of the flat parts"><option value="silver"${CLEAN.mat !== 'clay' ? ' selected' : ''}>Oxidized silver</option><option value="clay"${CLEAN.mat === 'clay' ? ' selected' : ''}>Clay grey</option></select>`
+    + `<button type="button" class="btn" id="cleanPieces">Find the pieces (Claude, free)</button><span class="cflat-st" id="cleanPiecesSt" hidden><span class="spin"></span> Claude is finding the pieces… (about a minute)</span></div>`
+    + `<textarea id="cleanPrompt" spellcheck="false">${esc(txt)}</textarea><button type="button" class="link" id="cleanPromptReset"${txt === lk.default ? ' hidden' : ''}>Reset to the default</button></details>`;
 }
 function cleanDraw(state, extra) {
   const bar = $('cleanBar'); bar.hidden = false;
@@ -1399,7 +1417,7 @@ function cleanDraw(state, extra) {
     + `<div class="cr"><select id="cleanModel" data-native>${ms.map(m => `<option value="${m.id}"${m.id === CLEAN.model ? ' selected' : ''}>${opt(m)}</option>`).join('')}</select>
     ${cleanLookRow(cur)}<button class="btn${CLEAN.plain ? '' : ' pri'}" id="cleanGo">${cur.free ? (CLEAN.plain ? 'Cut it out anyway' : 'Cut it out') : 'Make a clean image'}</button><button class="btn" id="cropGo" title="Several objects in one image? Pick one (found by itself on a plain background) or draw a box">Crop…</button><button class="link" id="cleanNo">${CLEAN.plain ? 'Not needed' : 'Keep this one'}</button></div>`
     + (CLEAN.crop ? `<div class="ct ok">Cropped from the full image (kept next to it as the concept). <button class="link" id="cropUndo">Back to the full image</button></div>` : '');
-  if (state === 'busy') bar.innerHTML = `<div class="ct"><span class="spin"></span> ${cur.free ? 'BEN2 is cutting the prop out… (seconds on the graphics card, about 20 s without one)' : esc(cur.label) + ' is making the clean image… (about a minute)'}</div>`;
+  if (state === 'busy') bar.innerHTML = `<div class="ct"><span class="spin"></span> ${cur.free ? 'BEN2 is cutting the prop out… (seconds on the graphics card, about 20 s without one)' : esc(cur.label) + (CLEAN.look === 'flatten' ? ' is making the flatten parts sheet… (about a minute)' : ' is making the clean image… (about a minute)')}</div>`;
   if (state === 'download') bar.innerHTML = `<div class="ct"><span class="spin"></span> Downloading the BEN2 model, once: ${extra}</div>`;
   if (state === 'pick') bar.innerHTML = `<div class="ct"><b>Which image should Tripo use?</b> ${esc(extra.label)}${extra.model === 'ben2' ? ` · free · ${(+extra.seconds || 0).toFixed(1)} s on the ${extra.device === 'GPU' ? 'graphics card' : 'processor'}` : extra.credits != null ? ' · ≈ ' + extra.credits + ' Higgsfield credits' : ''}</div>
     <div class="cpick"><figure data-cpick="orig"><img src="${CLEAN.original}" alt=""><figcaption>Original</figcaption></figure><figure data-cpick="clean" class="on"><img src="${extra.image}" alt=""><figcaption>Clean</figcaption></figure></div>
@@ -1433,21 +1451,53 @@ $('cleanBar').addEventListener('change', e => {
   if (l) l.hidden = !!m.free; if (pr) pr.hidden = !!m.free;
 });
 $('cleanBar').addEventListener('change', e => {
+  if (e.target.id === 'cleanMat') {
+    CLEAN.mat = e.target.value; localStorage.setItem('mp_flatten_mat', CLEAN.mat);
+    const ta = $('cleanPrompt'), lk = (CLEAN.looks || []).find(x => x.id === 'flatten');
+    if (ta) {
+      ta.value = flattenWithMat(ta.value, CLEAN.mat);
+      if (lk) { lk.prompt = ta.value; const r = $('cleanPromptReset'); if (r) r.hidden = ta.value === lk.default; }
+    }
+    return;
+  }
   if (e.target.id !== 'cleanLook') return;
   const ta = $('cleanPrompt'), cur = (CLEAN.looks || []).find(x => x.id === CLEAN.look);
   if (cur && ta) cur.prompt = ta.value;                 // what was typed for the other look stays until the page changes
   CLEAN.look = e.target.value; localStorage.setItem('mp_clean_look', CLEAN.look);
   const lk = (CLEAN.looks || []).find(x => x.id === CLEAN.look);
-  if (lk && ta) { ta.value = lk.prompt; const r = $('cleanPromptReset'); if (r) r.hidden = lk.prompt === lk.default; }
+  const fr = $('cleanFlatRow'); if (fr) fr.hidden = CLEAN.look !== 'flatten';
+  if (CLEAN.look === 'flatten') { const pr = document.querySelector('#cleanBar .cprompt'); if (pr) pr.open = true; }
+  if (lk && ta) {
+    ta.value = CLEAN.look === 'flatten' && lk.prompt === lk.default && CLEAN.mat === 'clay' ? flattenWithMat(lk.prompt, 'clay') : lk.prompt;
+    const r = $('cleanPromptReset'); if (r) r.hidden = ta.value === lk.default;
+  }
 });
 $('cleanBar').addEventListener('click', async e => {
   const t = e.target.closest('button, figure'); if (!t || CLEAN.busy) return;
   if (t.id === 'cropGo') { cropDialog(CLEAN.original || image); return; }
   if (t.id === 'cropUndo' && CLEAN.crop) { const c = CLEAN.crop; CLEAN.crop = null; setImage(c.full, c.hfId); cleanOffer(c.full); return; }
-  if (t.id === 'cleanNo') { cleanReset(); return; }
+  if (t.id === 'cleanNo' || t.id === 'cleanKeep') { if (CLEAN.meta && CLEAN.last) $('cleanBar').innerHTML = cleanDoneLine(CLEAN.last); else cleanReset(); return; }
+  if (t.id === 'cleanAgain') { cleanOffer(image, true); return; }
   if (t.id === 'cleanPromptReset') {
+    if (CLEAN.look === 'flatten') { CLEAN.mat = 'silver'; localStorage.setItem('mp_flatten_mat', 'silver'); }
     try { const r = await api('/api/clean', {action: 'prompt', look: CLEAN.look, prompt: ''}); CLEAN.looks = r.looks; cleanDraw('offer'); const d = document.querySelector('#cleanBar .cprompt'); if (d) d.open = true; }
     catch (err) { alert(err.message); }
+    return;
+  }
+  if (t.id === 'cleanPieces') {
+    const st = $('cleanPiecesSt'), go = $('cleanGo');
+    CLEAN.busy = true; t.disabled = true; if (go) go.disabled = true; if (st) st.hidden = false;
+    try {
+      const r = await api('/api/clean', hfId ? {action: 'pieces', higgsfield_id: hfId} : {action: 'pieces', image});
+      const ta = $('cleanPrompt'), lk = (CLEAN.looks || []).find(x => x.id === 'flatten');
+      if (ta && r.line) {
+        const base = flattenWithMat(lk ? lk.default : ta.value, CLEAN.mat);
+        ta.value = base + '\n\n' + r.line;
+        if (lk) lk.prompt = ta.value;
+        const rst = $('cleanPromptReset'); if (rst) rst.hidden = ta.value === (lk && lk.default);
+      }
+    } catch (err) { alert(err.message); }
+    finally { CLEAN.busy = false; t.disabled = false; if (go) go.disabled = false; if (st) st.hidden = true; }
     return;
   }
   if (t.id === 'cleanGo' || t.id === 'cleanRetry') {
@@ -1456,8 +1506,14 @@ $('cleanBar').addEventListener('click', async e => {
     if (m.free && !await ben2Ready()) return;
     const lk = (CLEAN.looks || []).find(x => x.id === CLEAN.look), ta = $('cleanPrompt'), prompt = ta ? ta.value.trim() : null;
     if (!m.free && ta && !prompt) { alert('Write the prompt, or reset it to the default.'); return; }
-    if (!m.free && CLEAN.look === 'clay' && !await uiConfirm(`Make a clay render with ${m.label}?\n\n${m.credits != null ? '≈ ' + m.credits + ' Higgsfield credits. ' : ''}The object is redrawn in plain grey primer on a pale pink background, same shapes; you then pick the original or the clay render.`, 'Make it')) return;
-    if (!m.free && CLEAN.look !== 'clay' && !await uiConfirm(`Make a clean prop image with ${m.label}?\n\n${m.credits != null ? '≈ ' + m.credits + ' Higgsfield credits. ' : ''}The object is redrawn alone on a white background with the same shapes and colours; you then pick the original or the clean one.`, 'Make it')) return;
+    if (!m.free && CLEAN.look === 'flatten') {
+      if (prompt && !/^Pieces of this object/im.test(prompt) && !await uiConfirm('The prompt has no list of pieces; make it anyway?', 'Make it anyway')) return;
+      if (!await uiConfirm(`Make a flatten parts sheet with ${m.label}?\n\n${m.credits != null ? '≈ ' + m.credits + ' Higgsfield credits. ' : ''}The object is redrawn as a flat modular parts sheet on white; you then pick the original or the parts sheet.`, 'Make it')) return;
+    } else if (!m.free && CLEAN.look === 'clay') {
+      if (!await uiConfirm(`Make a clay render with ${m.label}?\n\n${m.credits != null ? '≈ ' + m.credits + ' Higgsfield credits. ' : ''}The object is redrawn in plain grey primer on a pale pink background, same shapes; you then pick the original or the clay render.`, 'Make it')) return;
+    } else if (!m.free) {
+      if (!await uiConfirm(`Make a clean prop image with ${m.label}?\n\n${m.credits != null ? '≈ ' + m.credits + ' Higgsfield credits. ' : ''}The object is redrawn alone on a white background with the same shapes and colours; you then pick the original or the clean one.`, 'Make it')) return;
+    }
     CLEAN.busy = true; cleanDraw('busy');
     try {
       const body = Object.assign(hfId ? {action: 'make', model: CLEAN.model, higgsfield_id: hfId} : {action: 'make', model: CLEAN.model, image},
@@ -1470,16 +1526,16 @@ $('cleanBar').addEventListener('click', async e => {
     return;
   }
   if (t.dataset && t.dataset.cpick) { $('cleanBar').querySelectorAll('[data-cpick]').forEach(f => f.classList.toggle('on', f === t)); return; }
-  if (t.id === 'cleanKeep') { cleanReset(); return; }
   if (t.id === 'cleanUse' && CLEAN.result) {
     const r = CLEAN.result, orig = image;
     CLEAN.meta = {model: r.model, label: r.label, credits: r.credits, job: r.job, look: r.look};
-    CLEAN.concept = orig && orig.startsWith('data:') ? orig : null;
+    if (!CLEAN.concept && orig && orig.startsWith('data:')) CLEAN.concept = orig;   // keep the very first original across chained steps
+    CLEAN.last = r;
     image = r.image; hfId = null;
     const d = $('drop'); d.querySelectorAll('img').forEach(x => x.remove());
     const im = new Image(); im.src = image; im.alt = ''; d.prepend(im);
     $('dropHint').textContent = 'Clean image (' + r.label + ') · click or drop a new image to change it';
-    $('cleanBar').innerHTML = `<div class="ct ok">Using the ${r.model === 'ben2' ? 'BEN2 cut-out' : 'clean image made by ' + esc(r.label)}. The original is kept next to it.</div>`;
+    $('cleanBar').innerHTML = cleanDoneLine(r);
     validate();
   }
 });
@@ -2155,7 +2211,8 @@ async function hfSourceDialog(j) {
   el.innerHTML = `<div class="dlgwin hfsdlg" role="dialog" aria-modal="true"><div class="nhead"><p class="dt">Higgsfield prompt</p><span class="nshare">${esc(j.name)}</span><button class="rbtn" data-h="close" title="Close">×</button></div><div class="hfsbody"><div class="msg">Reading the source image from Higgsfield…</div></div></div>`;
   document.body.appendChild(el);
   const body = el.querySelector('.hfsbody');
-  let src = null, price = null, busy = false;
+  let src = null, price = null, busy = false, looks = null, showPieces = false;
+  const getLooks = async () => looks || (looks = (await api('/api/clean', {action: 'looks'})).looks || []);
   const close = () => { if (busy) return; el.remove(); document.removeEventListener('keydown', key, true); };
   const key = e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); } };
   document.addEventListener('keydown', key, true);
@@ -2165,6 +2222,7 @@ async function hfSourceDialog(j) {
     body.innerHTML = `<div class="hfsrow"><figure><img src="${fileUrl(j, (j.files || {}).input || j.image || '')}" data-zoom alt=""><figcaption>The source image</figcaption></figure>
         ${(src.refs || []).map(r => r.file ? `<figure><img src="${fileUrl(j, r.file)}" data-zoom alt=""><figcaption>Reference</figcaption></figure>` : '').join('')}</div>
       <label class="hfsl">Prompt <small>${esc(src.model || '?')}${set ? ' · ' + esc(set) : ''} · the same references</small></label>
+      <div class="hfspresets"><button type="button" class="link" data-h="look" data-l="clay">Clay render prompt</button><button type="button" class="link" data-h="look" data-l="flatten">Flatten prompt</button><button type="button" class="link" data-h="pieces"${showPieces ? '' : ' hidden'}>Find the pieces</button><span class="hfs-st" hidden><span class="spin"></span> Claude is finding the pieces…</span></div>
       <textarea class="hfsta" spellcheck="false">${esc(text)}</textarea>
       <div class="hfsbar"><button class="link" data-h="orig" title="Put the source image's own prompt back">Original prompt</button><span class="sp"></span>
         <button class="btn pri" data-h="make"${busy ? ' disabled' : ''}>${busy ? 'Making the image…' : 'Make the image' + (price != null ? ` · ${price} credits` : '')}</button></div>
@@ -2185,6 +2243,26 @@ async function hfSourceDialog(j) {
     if (h === 'close') { close(); return; }
     if (h === 'orig') { ta.value = src.prompt || ''; return; }
     if (h === 'use') { ta.value = b.dataset.p; ta.focus(); return; }
+    if (h === 'look') {
+      try {
+        const ls = await getLooks(), lk = ls.find(x => x.id === b.dataset.l);
+        if (lk && ta) { ta.value = lk.prompt; ta.focus(); }
+        showPieces = b.dataset.l === 'flatten';
+        const pb = body.querySelector('[data-h="pieces"]'); if (pb) pb.hidden = !showPieces;
+      } catch (err) { alert(err.message); }
+      return;
+    }
+    if (h === 'pieces') {
+      const srcFile = (j.files || {}).input || j.image || '';
+      const st = body.querySelector('.hfs-st'), mk = body.querySelector('[data-h="make"]');
+      busy = true; b.disabled = true; if (mk) mk.disabled = true; if (st) st.hidden = false;
+      try {
+        const r = await api('/api/clean', {action: 'pieces', job: j.id, file: srcFile});
+        if (ta && r.line) ta.value = ta.value.replace(/\n*Pieces of this object[^\n]*\s*$/i, '').trim() + '\n\n' + r.line;
+      } catch (err) { alert(err.message); }
+      finally { busy = false; b.disabled = false; if (mk) mk.disabled = false; if (st) st.hidden = true; }
+      return;
+    }
     if (h === 'make') {
       const prompt = ta.value.trim();
       if (!prompt) { alert('Write the prompt.'); return; }

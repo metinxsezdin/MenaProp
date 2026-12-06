@@ -645,11 +645,19 @@ class CleanLooks(Clean):
         super().setUp()
         server.settings_set(clean_prompts={})
 
-    def test_two_looks_from_the_prompt_files_and_the_edit_is_kept(self):
+    def test_three_looks_from_the_prompt_files_and_the_edit_is_kept(self):
         ls = {x['id']: x for x in server.clean_looks()}
-        self.assertEqual(set(ls), {'white', 'clay'})
+        self.assertEqual(set(ls), {'white', 'clay', 'flatten'})
         self.assertIn('pale pink', ls['clay']['prompt'])
         self.assertIn('white background', ls['white']['prompt'])
+        self.assertIn('Flat modular parts sheet', ls['flatten']['default'])
+        self.assertIn('oxidized silver', ls['flatten']['default'].lower())
+        clay_flat = server.flatten_prompt_material(ls['flatten']['default'], 'clay')
+        self.assertIn('white background', clay_flat.lower())
+        self.assertNotIn('oxidized silver', clay_flat.lower())
+        self.assertIn('light grey primer', clay_flat.lower())
+        self.assertNotIn('pale pink', clay_flat.lower())
+        self.assertEqual(server.flatten_prompt_material(clay_flat, 'silver'), ls['flatten']['default'])
         server.clean_image({'action': 'prompt', 'look': 'clay', 'prompt': 'grey clay, pink, taller'})
         self.assertEqual(server.clean_prompt('clay'), 'grey clay, pink, taller')
         self.assertEqual(server.clean_prompt('white'), ls['white']['default'])        # the other look is untouched
@@ -658,6 +666,8 @@ class CleanLooks(Clean):
         self.assertNotIn('clay', server.settings_get()['clean_prompts'])
         with self.assertRaises(ValueError):
             server.clean_image({'action': 'prompt', 'look': 'neon', 'prompt': 'x'})
+        with mock.patch.object(server.higgsfield_mcp, 'connected', lambda: False):
+            self.assertEqual([x['id'] for x in server.clean_image({'action': 'looks'})['looks']], ['white', 'clay', 'flatten'])
 
     def test_make_sends_the_look_s_edited_prompt(self):
         import uuid
@@ -678,7 +688,7 @@ class CleanLooks(Clean):
                                 'image': 'data:image/png;base64,' + base64.b64encode(tiny_png()).decode()})
             self.assertEqual(gen.call_args[0][3], server.clean_prompt('white'))        # no look: the white one
             p = server.clean_image({'action': 'price'})
-            self.assertEqual([x['id'] for x in p['looks']], ['white', 'clay'])
+            self.assertEqual([x['id'] for x in p['looks']], ['white', 'clay', 'flatten'])
 
     def test_a_redraw_becomes_the_object_s_higgsfield_source(self):
         import uuid
@@ -692,3 +702,50 @@ class CleanLooks(Clean):
         self.assertEqual(j['higgsfield'], {'id': jid})
         self.assertEqual(j['clean_image']['look'], 'clay')
         self.assertNotIn('higgsfield', k)                                             # a free cut-out has no prompt
+
+    def test_pieces_calls_claude_read_only_and_cleans_up_temp_image(self):
+        import re as _re
+        seen = {}
+        reply = 'Pieces of this object (exactly 3): 1. the frame (front view), 2. the crest (front view), 3. one foot (front view).'
+
+        def fake(exe, msg, system, schema, cwd, session, on_progress, opts, timeout_s):
+            m = _re.search(r'Read the image file at ([^\n]+) first', msg)
+            seen['path'] = m.group(1) if m else ''
+            seen['exists_during'] = bool(seen['path'] and os.path.isfile(seen['path']))
+            seen['opts'] = opts
+            seen['schema'] = schema
+            return {'line': reply}, None, {}
+
+        img = 'data:image/png;base64,' + base64.b64encode(tiny_png()).decode()
+        with mock.patch.object(server.tripo_agent, 'find_claude', lambda: 'claude.exe'), \
+                mock.patch.object(server.chat, '_claude', fake):
+            r = server.clean_image({'action': 'pieces', 'image': img})
+        self.assertEqual(r, {'line': reply})
+        self.assertTrue(seen['exists_during'])
+        self.assertFalse(os.path.exists(seen['path']))                                # temp file removed after
+        for t in ('Edit', 'Write', 'NotebookEdit', 'Bash', 'PowerShell', 'Agent', 'Task'):
+            self.assertIn(t, seen['opts']['disallow'])
+        self.assertIn('line', seen['schema']['properties'])
+
+        def bad(*a, **k):
+            return {'line': 'Here are three pieces: frame, crest, foot.'}, None, {}
+
+        with mock.patch.object(server.tripo_agent, 'find_claude', lambda: 'claude.exe'), \
+                mock.patch.object(server.chat, '_claude', bad):
+            with self.assertRaisesRegex(ValueError, 'Pieces of this object'):
+                server.clean_image({'action': 'pieces', 'image': img})
+
+    def test_pieces_job_file_stays_inside_object_folder(self):
+        j = finished(make_job())
+        # write a real PNG into the object's input folder and an outside file next to it
+        with open(os.path.join(j['out_dir'], j['image']), 'wb') as f:
+            f.write(tiny_png())
+        outside = os.path.join(os.path.dirname(j['out_dir']), 'escape.png')
+        with open(outside, 'wb') as f:
+            f.write(tiny_png())
+        reply = 'Pieces of this object (exactly 2): 1. the body (front view), 2. the lid (unrolled).'
+        with mock.patch.object(server.tripo_agent, 'find_claude', lambda: 'claude.exe'), \
+                mock.patch.object(server.chat, '_claude', lambda *a, **k: ({'line': reply}, None, {})):
+            self.assertEqual(server.clean_image({'action': 'pieces', 'job': j['id'], 'file': j['image']}), {'line': reply})
+            with self.assertRaises(ValueError):
+                server.clean_image({'action': 'pieces', 'job': j['id'], 'file': '../escape.png'})
