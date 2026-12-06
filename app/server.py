@@ -1589,6 +1589,70 @@ def variants_act(j, d):
     return {'made': made}
 
 
+def rename_job(j, name):
+    """POST /api/jobs/<id>/rename {name}: rename an object in place — its name, folder, files and records.
+    An object already sent to Prism keeps its Prism asset and product names so Unity links do not break."""
+    partial_guard(j)
+    if j['status'] in ('queued', 'tripo', 'pipeline') or j['id'] in CHAT_BUSY or j['id'] in UNITY_BUSY \
+            or j['id'] in EXPORT_BUSY or j['id'] in CAND_BUSY:
+        raise ValueError('%s is busy right now; rename it when it is done.' % j['name'])
+    new = str(name or '').strip()
+    if not re.fullmatch(r'[A-Za-z0-9_]{1,60}', new):
+        raise ValueError('The asset name can only have letters, digits and _ (60 at most).')
+    old = j['name']
+    if new == old:
+        raise ValueError('This object is already called %s.' % new)
+    if any(x is not j and x['name'].lower() == new.lower() for x in JOBS):
+        raise ValueError('There is already an object called %s.' % new)
+    src = j['out_dir']
+    dst = variants.rename_dir(src, old, new)
+    if any(x is not j and os.path.normcase(os.path.normpath(x.get('out_dir') or '')) == os.path.normcase(os.path.normpath(dst))
+           for x in JOBS):
+        raise ValueError('The folder for %s exists already.' % new)
+    variants.rename_run(src, old, dst, new)
+    rw = lambda v: json.loads(variants.rewrite(json.dumps(v), src, dst, old, new))   # noqa: E731
+    # preserve identity, history prose, external links (Prism when published, variant/import origin)
+    keep = {'id', 'name', 'out_dir', 'prism', 'prism_asset', 'prism_defaults', 'variant_of', 'imported',
+            'chat', 'log', 'notes', 'home', 'writer', 'created', 'updated', 'finished', 'status', 'step',
+            'mode', 'provider', 'cloud', 'higgsfield', 'clean_image', 'threads', 'costs'}
+    patch = {'name': new, 'out_dir': dst}
+    for k, v in j.items():
+        if k not in keep and v is not None:
+            patch[k] = rw(v)
+    if j.get('chat'):
+        chat_copy = json.loads(json.dumps(j['chat']))
+        for m in chat_copy:
+            if isinstance(m, dict):
+                if isinstance(m.get('image'), str):
+                    m['image'] = rw(m['image'])
+                p = (m.get('action') or {}).get('params')
+                if isinstance(p, dict):
+                    for pk in ('image', 'texture_image'):
+                        if isinstance(p.get(pk), str):
+                            p[pk] = rw(p[pk])
+        patch['chat'] = chat_copy
+    if not j.get('prism'):
+        if j.get('prism_asset'):
+            pa = j['prism_asset'].rstrip('/').split('/')
+            pa[-1] = new
+            patch['prism_asset'] = '/'.join(pa)
+        if isinstance(j.get('prism_defaults'), dict):
+            pd = dict(j['prism_defaults'])
+            if pd.get('asset_path'):
+                pa = pd['asset_path'].rstrip('/').split('/')
+                pa[-1] = new
+                pd['asset_path'] = '/'.join(pa)
+            if pd.get('product'):
+                pd['product'] = variants.renamed(pd['product'], old, new)
+            patch['prism_defaults'] = pd
+    update(j, **patch)
+    log(j, 'Renamed from %s to %s' % (old, new))
+    chat_note(j, 'Renamed from %s to %s' % (old, new))
+    if j.get('cloud'):
+        SHARE_WAKE.set()
+    return {'ok': True, 'name': new, 'out_dir': dst}
+
+
 def version_glb(j, n):
     """The viewer's GLB of version n: made from its stored low and maps on the first look, then kept in the store."""
     src, glb = versions.sources(j['out_dir'], n), versions.glb_path(j['out_dir'], n)
@@ -4986,7 +5050,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, prism_review(d))
             if u.path == '/api/prism-projects':
                 return self._send(200, prism_projects(force=bool(d.get('force'))))
-            m = re.fullmatch(r'/api/jobs/([0-9a-f]{10})/(cancel|resume|rerun|open|delete|chat|confirm|prism|material|chatset|chatstop|unity|edit|export|reveal|takeover|candidates|pick|final|rig|notes|shot|matpreview|teximage|hfrefs|hfsource|versions|parts|threads|texsize|turntable|variants|cloud)', u.path)
+            m = re.fullmatch(r'/api/jobs/([0-9a-f]{10})/(cancel|resume|rerun|open|delete|chat|confirm|prism|material|chatset|chatstop|unity|edit|export|reveal|takeover|candidates|pick|final|rig|notes|shot|matpreview|teximage|hfrefs|hfsource|versions|parts|threads|texsize|turntable|variants|cloud|rename)', u.path)
             if m:
                 j = job(m.group(1))
                 if not j:
@@ -5016,6 +5080,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(200, cloud_share(j))
                 if act == 'variants':                 # new objects from this one with another material (no credits)
                     return self._send(200, variants_act(j, d))
+                if act == 'rename':                   # rename the object, its folder, files and records in place
+                    return self._send(200, rename_job(j, d.get('name')))
                 if act == 'turntable':                # a 360° turn from the full viewer: GIF (from frames) or WebM video
                     return self._send(200, {'ok': True, 'file': turntable_save(j, d.get('kind'), d.get('data'))})
                 if act == 'rig':                      # Claude rigs it in Blender (free)

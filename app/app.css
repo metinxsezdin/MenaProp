@@ -591,6 +591,8 @@ body.win:not(.maxed) .wingrip{display:block}
 .nsetup .f input:focus,.nsetup .f select:focus{outline:0;border-color:#f0a07f;background:#fff}
 .nrow2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .nrow2:has(#nameRow[hidden]){grid-template-columns:1fr}
+#nameRow.autofill #fName{border-color:var(--warn);background:var(--warn-bg);box-shadow:0 0 0 2px color-mix(in srgb,var(--warn) 18%,transparent)}
+.namehint{font-size:11px;font-weight:500;color:var(--warn);line-height:1.35}
 .mopts{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:2px}
 .mopt{display:flex;align-items:center;gap:10px;padding:12px;border:1.5px solid transparent;border-radius:14px;background:var(--card);text-align:left}
 .mopt.on{background:#fceee8;border-color:var(--acc)}

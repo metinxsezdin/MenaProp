@@ -692,3 +692,92 @@ class CleanLooks(Clean):
         self.assertEqual(j['higgsfield'], {'id': jid})
         self.assertEqual(j['clean_image']['look'], 'clay')
         self.assertNotIn('higgsfield', k)                                             # a free cut-out has no prompt
+
+
+class Rename(Clean):
+    """Renaming an object in place: folder, files, records and job dict; Prism links stay when already published."""
+
+    def test_rename_finished_object(self):
+        j = finished(make_job(prism_asset='Props/Nav/obj'))
+        old_dir = j['out_dir']
+        # extra files in shots/, parts/, chat/, material json with paths, and extra job fields
+        for rel in ('shots/obj_sheet.jpg', 'parts/obj_trim.glb', 'chat/obj_notes.md', 'input/obj_texture1.png'):
+            p = os.path.join(old_dir, rel)
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            with open(p, 'wb') as f:
+                f.write(b'x')
+        with open(os.path.join(old_dir, 'substance', 'material', 'obj_auto.json'), 'w', encoding='utf-8') as f:
+            json.dump({'name': 'obj', 'low': os.path.join(old_dir, 'obj_low.fbx'), 'values': {'oxide_amount': 0.4}}, f)
+        j['texture_image'] = 'input/obj_texture1.png'
+        j['files'] = {'low': 'obj_low.fbx', 'sheet': 'shots/obj_sheet.jpg'}
+        j['hf_source'] = {'model': 'nano_banana_2', 'refs': [{'id': '1', 'file': 'input/source/ref_1.png'}],
+                          'made': [{'file': 'input/source/obj_made.png', 'prompt': 'p'}]}
+        r = server.rename_job(j, 'lantern')
+        self.assertTrue(r['ok'])
+        new_dir = j['out_dir']
+        self.assertFalse(os.path.exists(old_dir))
+        self.assertTrue(os.path.isdir(new_dir))
+        self.assertEqual(os.path.basename(new_dir), 'lantern_%s_tripo' % j['id'])
+        for p in ('lantern_low.fbx', 'substance/lantern_AO.png', 'input/lantern.png', 'source/lantern_high_src.glb',
+                  'shots/lantern_sheet.jpg', 'parts/lantern_trim.glb', 'parts/glass.glb', 'chat/lantern_notes.md',
+                  'input/lantern_texture1.png', 'versions/store/abc.png'):
+            self.assertTrue(os.path.isfile(os.path.join(new_dir, p)), p)
+        with open(os.path.join(new_dir, 'pair.json'), encoding='utf-8') as f:
+            pair = json.load(f)
+        self.assertEqual((pair['low_fbx'], pair['name'], pair['note']),
+                         (os.path.join(new_dir, 'lantern_low.fbx'), 'lantern', 'objective words stay'))
+        with open(os.path.join(new_dir, 'substance', 'material', 'lantern_auto.json'), encoding='utf-8') as f:
+            mat = json.load(f)
+        self.assertEqual((mat['name'], mat['low']), ('lantern', os.path.join(new_dir, 'lantern_low.fbx')))
+        self.assertEqual(j['name'], 'lantern')
+        self.assertEqual(j['image'], 'input/lantern.png')
+        self.assertEqual(j['texture_image'], 'input/lantern_texture1.png')
+        self.assertEqual(j['files'], {'low': 'lantern_low.fbx', 'sheet': 'shots/lantern_sheet.jpg'})
+        self.assertEqual(j['hf_source']['made'][0]['file'], 'input/source/lantern_made.png')
+        self.assertEqual(j['summary']['files']['low'], os.path.join(new_dir, 'lantern_low.fbx'))
+        self.assertEqual(j['prism_asset'], 'Props/Nav/lantern')
+        self.assertIn('Renamed from obj to lantern', j['log'][-1])
+        self.assertEqual(self.notes(j)[-1], 'Renamed from obj to lantern')
+
+    def test_prism_kept_when_published_and_updated_when_not(self):
+        pub = finished(make_job(name='compass', prism_asset='Props/Nav/compass',
+                                prism={'asset_path': 'Props/Nav/compass', 'product': 'compass_model', 'version': 'v0001'},
+                                prism_defaults={'asset_path': 'Props/Nav/compass', 'product': 'compass_model'}))
+        server.rename_job(pub, 'brass_compass')
+        self.assertEqual(pub['name'], 'brass_compass')
+        self.assertEqual(pub['prism_asset'], 'Props/Nav/compass')
+        self.assertEqual(pub['prism']['asset_path'], 'Props/Nav/compass')
+        self.assertEqual(pub['prism']['product'], 'compass_model')
+        self.assertEqual(pub['prism_defaults'], {'asset_path': 'Props/Nav/compass', 'product': 'compass_model'})
+        unpub = finished(make_job(name='bell', prism_asset='Props/Nav/bell',
+                                  prism_defaults={'asset_path': 'Props/Nav/bell', 'product': 'bell_model'}))
+        server.rename_job(unpub, 'ship_bell')
+        self.assertEqual(unpub['prism_asset'], 'Props/Nav/ship_bell')
+        self.assertEqual(unpub['prism_defaults'], {'asset_path': 'Props/Nav/ship_bell', 'product': 'ship_bell_model'})
+
+    def test_refused(self):
+        j = finished(make_job(name='obj'))
+        other = finished(make_job(name='Taken'))
+        for bad in ('', 'bad name', 'a' * 61, 'obj', 'taken', 'TAKEN'):
+            with self.assertRaises(ValueError, msg=bad):
+                server.rename_job(j, bad)
+        for st in ('queued', 'tripo', 'pipeline'):
+            busy = finished(make_job(name='busy_' + st, status=st))
+            with self.assertRaises(ValueError, msg=st):
+                server.rename_job(busy, 'new_' + st)
+        away_j = finished(make_job(name='remote_obj', home='OTHER-PC / alice'))
+        with self.assertRaises(ValueError):
+            server.rename_job(away_j, 'local_obj')
+        target = variants.rename_dir(j['out_dir'], 'obj', 'collide')
+        os.makedirs(target, exist_ok=True)
+        with self.assertRaises(ValueError):
+            server.rename_job(j, 'collide')
+        # if moving the folder fails (e.g. a file open in another program on Windows), nothing is changed
+        old_dir = j['out_dir']
+        with mock.patch.object(variants.os, 'rename', side_effect=PermissionError('file in use')):
+            with self.assertRaises(ValueError) as ctx:
+                server.rename_job(j, 'locked_name')
+        self.assertIn('open in another program', str(ctx.exception))
+        self.assertEqual((j['name'], j['out_dir']), ('obj', old_dir))
+        self.assertTrue(os.path.isdir(old_dir))
+        self.assertEqual(other['name'], 'Taken')

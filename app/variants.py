@@ -73,6 +73,52 @@ def copy_run(src, old, dst, new):
         raise
 
 
+def rename_dir(src, old, new):
+    """Target run folder for an in-place rename: keep the suffix pattern, replacing old at the start of the base name."""
+    norm = os.path.normpath(src)
+    base = os.path.basename(norm)
+    nbase = renamed(base, old, new)
+    if nbase == base and old != new:
+        if base.lower() == old.lower() or base.lower().startswith(old.lower() + '_'):
+            nbase = new + base[len(old):]
+        else:
+            nbase = new + '_tripo'
+    return os.path.join(os.path.dirname(norm), nbase)
+
+
+def rename_run(src, old, dst, new):
+    """Rename the run folder src of object old to dst in place, renaming files/folders and rewriting text records.
+    Moves the folder first so a locked file on Windows fails before anything is modified."""
+    if os.path.normcase(os.path.normpath(dst)) != os.path.normcase(os.path.normpath(src)) and os.path.exists(dst):
+        raise ValueError('The folder for %s exists already.' % new)
+    try:
+        os.rename(src, dst)
+    except OSError as e:
+        raise ValueError('Could not rename the folder (a file may be open in another program): %s' % e)
+    for root, dirs, files in os.walk(dst, topdown=False):
+        rel = os.path.relpath(root, dst).replace('\\', '/')
+        if rel == 'versions/store' or rel.startswith('versions/store/'):
+            continue                                       # version store blobs are named by hash and stay
+        for fn in files:
+            p = os.path.join(root, fn)
+            if os.path.splitext(fn)[1].lower() in TEXT_EXT:
+                with open(p, encoding='utf-8', errors='surrogateescape') as f:
+                    text = f.read()
+                out = rewrite(text, src, dst, old, new)
+                if out != text:
+                    with open(p, 'w', encoding='utf-8', errors='surrogateescape') as f:
+                        f.write(out)
+            nfn = renamed(fn, old, new)
+            if nfn != fn:
+                os.rename(p, os.path.join(root, nfn))
+        for dn in dirs:
+            if rel == 'versions' and dn == 'store':
+                continue
+            ndn = renamed(dn, old, new)
+            if ndn != dn:
+                os.rename(os.path.join(root, dn), os.path.join(root, ndn))
+
+
 def record(j, new, dst, rewrite_value):
     """The job record of the variation: what describes how the object was made (not its chats, history or Prism)."""
     keep = ('mode', 'settings', 'tripo', 'provider', 'higgsfield', 'clean_image', 'high_file', 'low_file', 'hunyuan',
