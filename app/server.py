@@ -56,6 +56,7 @@ import archive  # noqa: E402
 import deletes  # noqa: E402
 import trash  # noqa: E402
 from run_prop import MATERIAL_PARAMS, material_values, painter_open, PAINTER_OPEN, TRIPO_HOSTS  # noqa: E402
+import run_prop  # noqa: E402
 
 APP_DIR = os.path.join(os.environ.get('LOCALAPPDATA', os.path.expanduser('~')), 'PropPipeline', 'app')
 CFG = os.path.join(os.path.dirname(APP_DIR), 'config.json')
@@ -435,6 +436,63 @@ def material_pictures(j):
         if not out and os.path.isfile(p):
             out.append(p)
     return [p for p in out if os.path.isfile(p)]
+
+
+PREVIEW_LOCKS = {}
+
+
+def material_preview(j, d):
+    """POST /api/jobs/<id>/matpreview {params}: the Designer material made by the real sbsrender at 1024 px (about
+    1.5 s) with the slider values not applied yet, for the 3D view. Nothing of the object changes: the maps go to
+    substance/material/preview/ and "Apply" still makes the real ones."""
+    if j['status'] in ('queued', 'tripo', 'pipeline'):
+        raise ValueError('It is running; the preview works when the run is over.')
+    if (j.get('settings') or {}).get('material', 'designer') != 'designer':
+        raise ValueError('The preview is for the Designer material.')
+    params = d.get('params') or {}
+    if not isinstance(params, dict):
+        raise ValueError('params must be an object')
+    try:
+        material_values(params)                                  # refuses unknown names and bad values
+    except SystemExit as e:
+        raise ValueError(str(e))
+    out, name = j['out_dir'], j['name']
+    sub = os.path.join(out, 'substance')
+    try:
+        with open(os.path.join(out, 'pair.json'), encoding='utf-8') as f:
+            basecolor = json.load(f)['basecolor']
+    except (OSError, ValueError, KeyError):
+        raise ValueError('This object has no baked maps to make a preview from.')
+    inputs = {'basecolor': basecolor, 'ao': os.path.join(sub, name + '_AO.png'), 'curvature': os.path.join(sub, name + '_Curvature.png')}
+    if not all(os.path.isfile(p) for p in inputs.values()):
+        raise ValueError('This object has no baked maps to make a preview from.')
+    sbs = run_prop.find_sbsrender(config())
+    if not (sbs and os.path.isfile(run_prop.SBSAR)):
+        raise ValueError('Substance Designer (sbsrender) is not on this computer.')
+    auto = {}
+    try:
+        with open(os.path.join(sub, 'material', name + '_auto.json'), encoding='utf-8') as f:
+            auto = json.load(f).get('values') or {}
+    except (OSError, ValueError, AttributeError):
+        pass
+    values = dict(auto)                                          # the same order as the real run: auto < saved < new
+    values.update(j.get('material') or {})
+    values.update(params)
+    lock = PREVIEW_LOCKS.setdefault(j['id'], threading.Lock())
+    if not lock.acquire(blocking=False):
+        raise ValueError('A preview is being made; try again in a moment.')
+    try:
+        dst = os.path.join(sub, 'material', 'preview')
+        os.makedirs(dst, exist_ok=True)
+        t = time.time()
+        try:
+            outs = run_prop._sbsrender(sbs, inputs, dst, name, 10, values)
+        except SystemExit as e:
+            raise ValueError(str(e)[:300])
+        return {'files': {k: os.path.relpath(v, out).replace('\\', '/') for k, v in outs.items()},
+                'seconds': round(time.time() - t, 2)}
+    finally:
+        lock.release()
 
 
 def shot_save(j, data):
@@ -3213,7 +3271,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, prism_review(d))
             if u.path == '/api/prism-projects':
                 return self._send(200, prism_projects(force=bool(d.get('force'))))
-            m = re.fullmatch(r'/api/jobs/([0-9a-f]{10})/(cancel|resume|rerun|open|delete|chat|confirm|prism|material|chatset|chatstop|unity|edit|export|reveal|takeover|candidates|pick|final|rig|notes|shot)', u.path)
+            m = re.fullmatch(r'/api/jobs/([0-9a-f]{10})/(cancel|resume|rerun|open|delete|chat|confirm|prism|material|chatset|chatstop|unity|edit|export|reveal|takeover|candidates|pick|final|rig|notes|shot|matpreview)', u.path)
             if m:
                 j = job(m.group(1))
                 if not j:
@@ -3225,6 +3283,8 @@ class Handler(BaseHTTPRequestHandler):
                 if act == 'notes':                    # notes on this prop
                     update(j, notes=notes.apply(j.get('notes'), d, shared.me()))
                     return self._send(200, {'ok': True, 'notes': j['notes']})
+                if act == 'matpreview':               # the Designer sliders, rendered small, before Apply
+                    return self._send(200, material_preview(j, d))
                 if act == 'shot':                     # a picture from the full 3D viewer, kept in the object's folder
                     return self._send(200, {'ok': True, 'file': shot_save(j, d.get('png'))})
                 if act == 'rig':                      # Claude rigs it in Blender (free)

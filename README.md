@@ -319,6 +319,12 @@ Objects not in Prism yet appear with a dashed "new" badge.
 - **Images**: renders, the low-poly sheet, the concept, the maps (and the four views, when used).
 - **Material**: sliders and colour pickers for the 15 material values (metal / non-metal thresholds, oxide, polish,
   roughness). Apply rebuilds the material in a few seconds, free.
+  - **Preview while you slide** (Designer material): a moment after a slider stops, the real Substance Designer
+    (`sbsrender`) makes the maps at 1024 px from the new values (about 1.5 s; 1.8 s from slider to screen measured on
+    tex4k) and the 3D view shows them; "Preview · 1.4 s" says it is on. One render at a time; the newest values always
+    get their turn. Nothing of the object changes (the maps go to `substance/material/preview/`): Apply still makes the
+    real maps at full size for Unity and Prism. Undo or Defaults takes the preview off. The full viewer's Wear and
+    Patina sliders preview the same way. Not for the Claude / Naci's silver materials (made in Painter).
 - **Prism**: versions with comment, author and date, whether this object changed since the last publish, and which
   version the Unity project has.
 - **Log**: warnings and the full log of the object.

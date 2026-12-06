@@ -586,6 +586,72 @@ class ApplyActions(AppTest):
         self.assertTrue(self.notes(j))
 
 
+class DesignerPreview(AppTest):
+    """The Designer sliders made small by the real sbsrender before Apply: same values as a real run, nothing of the
+    object changes, refused where it cannot work."""
+
+    def make(self, **kw):
+        j = make_job(**dict({'settings': {'material': 'designer', 'sizeLog2': 12}, 'material': {'oxide_amount': 0.5}}, **kw))
+        sub = os.path.join(j['out_dir'], 'substance')
+        os.makedirs(os.path.join(sub, 'material'))
+        for f in ('obj_BaseColor.png', 'obj_AO.png', 'obj_Curvature.png'):
+            with open(os.path.join(sub, f), 'wb') as fh:
+                fh.write(PNG)
+        with open(os.path.join(j['out_dir'], 'pair.json'), 'w', encoding='utf-8') as f:
+            json.dump({'basecolor': os.path.join(sub, 'obj_BaseColor.png')}, f)
+        with open(os.path.join(sub, 'material', 'obj_auto.json'), 'w', encoding='utf-8') as f:
+            json.dump({'values': {'sat_balance': [0.9, 0.95, 1.0], 'oxide_amount': 0.7, 'silver_bright': 0.97}}, f)
+        return j
+
+    def fake(self, sbs, inputs, dst, name, size, values):
+        self.calls.append((inputs, dst, size, values))
+        return {k: os.path.join(dst, '%s_%s.png' % (name, k)) for k in ('basecolor', 'roughness', 'metallic')}
+
+    def setUp(self):
+        super().setUp()
+        self.calls = []
+        for p in (mock.patch.object(server.run_prop, '_sbsrender', self.fake),
+                  mock.patch.object(server.run_prop, 'find_sbsrender', lambda cfg: __file__)):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_values_in_the_order_of_a_real_run(self):
+        j = self.make()
+        r = server.material_preview(j, {'params': {'polish_amount': 0.9, 'oxide_amount': 0.2}})
+        inputs, dst, size, values = self.calls[0]
+        self.assertEqual(size, 10)                                                 # 1024 px
+        self.assertEqual(values, {'sat_balance': [0.9, 0.95, 1.0], 'silver_bright': 0.97, 'oxide_amount': 0.2, 'polish_amount': 0.9})
+        self.assertEqual(dst, os.path.join(j['out_dir'], 'substance', 'material', 'preview'))
+        self.assertEqual(r['files']['basecolor'], 'substance/material/preview/obj_basecolor.png')
+        self.assertEqual(j['material'], {'oxide_amount': 0.5})                    # nothing saved
+        server.material_preview(j, {'params': {}})
+        self.assertEqual(self.calls[1][3]['oxide_amount'], 0.5)                    # the saved value over the automatic one
+
+    def test_refused_where_it_cannot_work(self):
+        j = self.make()
+        for bad in ({'nope': 1}, {'oxide_amount': 'x'}, {'oxide_color': [1, 2]}):
+            with self.assertRaises(ValueError, msg=bad):
+                server.material_preview(j, {'params': bad})
+        for kw in ({'status': 'pipeline'}, {'settings': {'material': 'painter'}}):
+            with self.assertRaises(ValueError, msg=kw):
+                server.material_preview(self.make(**kw), {'params': {}})
+        os.remove(os.path.join(j['out_dir'], 'substance', 'obj_AO.png'))
+        with self.assertRaises(ValueError):
+            server.material_preview(j, {'params': {}})
+        self.assertEqual(self.calls, [])
+
+    def test_one_at_a_time(self):
+        j = self.make()
+        server.PREVIEW_LOCKS.setdefault(j['id'], threading.Lock()).acquire()
+        try:
+            with self.assertRaises(ValueError):
+                server.material_preview(j, {'params': {}})
+        finally:
+            server.PREVIEW_LOCKS[j['id']].release()
+        server.material_preview(j, {'params': {}})
+        self.assertEqual(len(self.calls), 1)
+
+
 class ArchiveAndDelete(AppTest):
     """Archive: the app's list + Prism's omit list. Delete: Prism + Unity into the project's _deleted, the working
     folder to the Recycle Bin, the object out of the app here and on the other computers."""

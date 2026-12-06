@@ -130,7 +130,34 @@ function applyMode() {
   });
   wires(full && mode === 'wire');
 }
+// Designer slider preview: the maps sbsrender made from values not applied yet go on the model in place of its own
+// (base colour; grey roughness and metallic maps read through G and B, as glTF does); previewClear puts them back.
+const SAVED = new Map();               // material -> its own maps and factors while a preview is shown
+let PREVIEW_TEX = [], previewId = 0;
+function loadTex(url) { return new Promise((res, rej) => new THREE.TextureLoader().load(url, res, undefined, rej)); }
+async function previewMaps(urls) {
+  if (!model) return false;
+  const id = ++previewId, owner = model;
+  const [bc, r, mt] = await Promise.all([loadTex(urls.basecolor), loadTex(urls.roughness), loadTex(urls.metallic)]);
+  if (id !== previewId || model !== owner) { [bc, r, mt].forEach(t => t.dispose()); return false; }
+  bc.colorSpace = THREE.SRGBColorSpace;
+  [bc, r, mt].forEach(t => { t.flipY = false; t.needsUpdate = true; });        // glTF's UV orientation
+  MATS.forEach(m => {
+    if (!SAVED.has(m)) SAVED.set(m, {map: m.map, roughnessMap: m.roughnessMap, metalnessMap: m.metalnessMap, roughness: m.roughness, metalness: m.metalness});
+    m.map = bc; m.roughnessMap = r; m.metalnessMap = mt; m.roughness = 1; m.metalness = 1; m.needsUpdate = true;
+  });
+  PREVIEW_TEX.forEach(t => t.dispose()); PREVIEW_TEX = [bc, r, mt];
+  THUMBS.clear(); applyMode(); renderPane();
+  return true;
+}
+function previewClear() {
+  previewId++;
+  SAVED.forEach((s, m) => { Object.assign(m, s); m.needsUpdate = true; });
+  SAVED.clear(); PREVIEW_TEX.forEach(t => t.dispose()); PREVIEW_TEX = [];
+  if (model) { THUMBS.clear(); applyMode(); renderPane(); }
+}
 function drop() {
+  SAVED.clear(); PREVIEW_TEX.forEach(t => t.dispose()); PREVIEW_TEX = []; previewId++;
   if (!model) return;
   scene.remove(model);
   model.traverse(o => { if (o.isMesh && !o.userData.overlay && original.has(o) && o.material !== original.get(o)) o.material.dispose(); });
@@ -175,7 +202,7 @@ const kpx = px => !px ? '' : px >= 1024 ? Math.round(px / 1024) + 'K' : px + ' p
 function paintBg() {
   if (full) { scene.background = null; renderer.setClearColor(0x000000, 0); }
   else { const col = stage.classList.contains('light') ? 0xeeedeb : 0x1a1a1a; scene.background = new THREE.Color(col); renderer.setClearColor(col, 1); }
-  fv.dataset.bg = bgMode;
+  fv.dataset.look = bgMode;            // not data-bg: that is the attribute of the background buttons
   grid.material.opacity = bgMode === 'dark' ? 0.16 : 0.55;
 }
 function visuals() {
@@ -369,7 +396,11 @@ function sliderOut(input) {
 $('fvInsp').addEventListener('input', e => {
   const t = e.target, m = MATS[selMat];
   if (t.dataset.pk && m) { setMatVal(m, t.dataset.pk, +t.value); sliderOut(t); t.closest('.fvsl').classList.toggle('changed', Math.abs(+t.value - matBase(m, t.dataset.pk)) > 0.001); footSync(); }
-  else if (t.dataset.dk && info) { const k = t.dataset.dk; if (Math.abs(+t.value - info.mat[k]) > 0.001) desDraft[k] = +t.value; else delete desDraft[k]; sliderOut(t); t.closest('.fvsl').classList.toggle('changed', k in desDraft); footSync(); }
+  else if (t.dataset.dk && info) {
+    const k = t.dataset.dk; if (Math.abs(+t.value - info.mat[k]) > 0.001) desDraft[k] = +t.value; else delete desDraft[k];
+    sliderOut(t); t.closest('.fvsl').classList.toggle('changed', k in desDraft); footSync();
+    window.mpView.preview(info.id, Object.assign({}, desDraft));      // the real Designer, small: the model follows
+  }
   else if (t.dataset.lk) { LIGHT[t.dataset.lk] = +t.value; placeLight(); sliderOut(t); }
 });
 function footSync() { const f = $('fvMat').querySelector('.fvfoot'); if (f) f.outerHTML = matFoot(); }
@@ -377,10 +408,10 @@ $('fvInsp').addEventListener('click', async e => {
   const tb = e.target.closest('#fvTabs [data-p]'); if (tb) { showPane(tb.dataset.p); return; }
   const pl = e.target.closest('[data-m]'); if (pl) { selMat = +pl.dataset.m; mapView = null; applyMode(); shadeDraw(); renderMat(); return; }
   const mp = e.target.closest('[data-map]'); if (mp) { mapView = mapView === mp.dataset.map ? null : mp.dataset.map; applyMode(); shadeDraw(); renderMat(); return; }
-  const bg = e.target.closest('[data-bg]'); if (bg) { bgMode = bg.dataset.bg; localStorage.setItem('mp.fvbg', bgMode); paintBg(); renderLight(); return; }
+  const bg = e.target.closest('#fvLight [data-bg]'); if (bg) { bgMode = bg.dataset.bg; localStorage.setItem('mp.fvbg', bgMode); paintBg(); renderLight(); return; }
   if (e.target.closest('[data-lact="reset"]')) { Object.assign(LIGHT, LIGHT0); placeLight(); renderLight(); return; }
   const ma = e.target.closest('[data-mact]'); if (!ma || ma.disabled) return;
-  if (ma.dataset.mact === 'reset') { resetPreview(); desDraft = {}; renderMat(); return; }
+  if (ma.dataset.mact === 'reset') { if (Object.keys(desDraft).length) window.mpView.previewStop(); resetPreview(); desDraft = {}; renderMat(); return; }
   if (ma.dataset.mact === 'save' && info) {
     ma.disabled = true;
     try { await window.mpView.material(info.id, desDraft); desDraft = {}; toast('Saved. The maps are made again: the model reloads when they are ready.'); }
@@ -519,6 +550,7 @@ function open(on) {
   (on ? fvStage : stage).prepend(renderer.domElement);
   if (on) { infoKey = ''; infoSync(); speedDraw(); }
   else {
+    if (Object.keys(desDraft).length) window.mpView.previewStop();       // unsaved Designer values: the model goes back
     resetPreview(); Object.assign(LIGHT, LIGHT0); desDraft = {}; mapView = null; pin = null; menu(false);
     controls.autoRotateSpeed = 1.2; controls.mouseButtons.LEFT = THREE.MOUSE.ROTATE; tool = 'orbit';
     $('vSpin').classList.toggle('on', controls.autoRotate);
@@ -567,6 +599,8 @@ window.viewer = {
   },
   full: open,
   isFull: () => full,
+  previewMaps,
+  previewClear,
   info() { if (full) infoSync(); },
 };
 

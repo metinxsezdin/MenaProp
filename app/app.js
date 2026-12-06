@@ -1630,7 +1630,7 @@ function renderMaterial(j, force) {
   };
   pane.innerHTML = seg + (painted ? '<div class="warnbox">Hand-painted maps in use: Apply replaces them. <button class="link" data-edit="painter:revert">Back to Designer</button></div>' : '')
     + MAT_GROUPS.map(([title, rows]) => `<div class="mgroup"><h4>${esc(title)}</h4>${rows.filter(r => r[0] in MATP).map(row).join('')}</div>`).join('')
-    + `<div class="mbar"><span class="txt" id="matTxt"></span><button class="btn" data-mat="undo">Undo</button><button class="btn" data-mat="reset">Defaults</button><button class="btn pri" data-mat="apply">Apply</button></div>`;
+    + `<div class="mbar"><span class="txt" id="matTxt"></span><span class="mprev" id="matPrev" title="The 3D view shows these values, made small by Substance Designer; Apply makes the real maps"></span><button class="btn" data-mat="undo">Undo</button><button class="btn" data-mat="reset">Defaults</button><button class="btn pri" data-mat="apply">Apply</button></div>`;
   updateMatBar(j);
 }
 function updateMatBar(j) {
@@ -1647,7 +1647,41 @@ $('matpanel').addEventListener('input', e => {
   matDraft.values[k] = e.target.type === 'color' ? fromHex(e.target.value) : +e.target.value;
   const v = $('matpanel').querySelector(`[data-v="${k}"]`); if (v && e.target.type !== 'color') v.textContent = (+e.target.value).toFixed(2);
   updateMatBar(j);
+  matPreview(j.id, matChanges(j));
 });
+// ---- Designer preview: while the sliders move, the real sbsrender makes the maps small (about 1.5 s) and the 3D view
+// shows them; one render at a time, and the newest values always get their turn. Apply still makes the real maps.
+const MPREV = {busy: false, next: null, shown: '', h: 0, n: 0};
+function prevTxt(t) { const el = $('matPrev'); if (el) el.textContent = t; }
+function matPreview(id, params) {
+  clearTimeout(MPREV.h);
+  MPREV.h = setTimeout(() => { MPREV.next = {id, params}; matPreviewRun(); }, 200);
+}
+async function matPreviewRun() {
+  if (MPREV.busy || !MPREV.next) return;
+  const {id, params} = MPREV.next, key = id + JSON.stringify(params);
+  MPREV.next = null;
+  const j = current(); if (!j || j.id !== id || !window.viewer) return;
+  if (!Object.keys(params).length) { matPreviewStop(); return; }
+  if (key === MPREV.shown) return;
+  MPREV.busy = true; prevTxt('Preview…');
+  try {
+    const r = await api(`/api/jobs/${id}/matpreview`, {params});
+    const cur = current();
+    if (cur && cur.id === id && !MPREV.next) {
+      const n = ++MPREV.n, url = k => fileUrl(cur, r.files[k]) + '&p=' + n;
+      if (await window.viewer.previewMaps({basecolor: url('basecolor'), roughness: url('roughness'), metallic: url('metallic')})) {
+        MPREV.shown = key; prevTxt(`Preview · ${r.seconds.toFixed(1)} s`);
+      }
+    }
+  } catch (err) { prevTxt('No preview: ' + err.message); }
+  MPREV.busy = false;
+  if (MPREV.next) matPreviewRun();
+}
+function matPreviewStop() {
+  clearTimeout(MPREV.h); MPREV.next = null; MPREV.shown = ''; prevTxt('');
+  if (window.viewer) window.viewer.previewClear();
+}
 $('matpanel').addEventListener('click', async e => {
   const eb = e.target.closest('[data-engine]'), cj = current();
   if (e.target.closest('[data-redecide]') && cj) {
@@ -1660,9 +1694,10 @@ $('matpanel').addEventListener('click', async e => {
     return;
   }
   const b = e.target.closest('[data-mat]'), j = current(); if (!b || !j) return;
-  if (b.dataset.mat === 'undo') { matDraft = null; renderMaterial(j, true); return; }
+  if (b.dataset.mat === 'undo') { matDraft = null; matPreviewStop(); renderMaterial(j, true); return; }
   const body = b.dataset.mat === 'reset' ? {reset: true} : {params: matChanges(j)};
   if (b.dataset.mat === 'reset' && !await uiConfirm('Reset the material to its default values?')) return;
+  if (b.dataset.mat === 'reset') matPreviewStop();
   b.disabled = true;
   try { await api(`/api/jobs/${j.id}/material`, body); matDraft = null; keys.mat = null; stick = true; refresh(); }
   catch (err) { alert(err.message); b.disabled = false; }
@@ -1701,6 +1736,8 @@ window.mpView = {
   async engine(e) { const j = current(); if (j) await switchEngine(j, e); },
   async material(id, params) { await api(`/api/jobs/${id}/material`, {params}); matDraft = null; keys.mat = null; stick = true; refresh(); },
   shot: (id, png) => api(`/api/jobs/${id}/shot`, {png}),
+  preview: (id, params) => matPreview(id, params),       // the full viewer's Designer sliders
+  previewStop: () => matPreviewStop(),
   folder: id => api(`/api/jobs/${id}/open`, {}),
   prism() { const j = current(); if (j) openPrism(j); },
 };

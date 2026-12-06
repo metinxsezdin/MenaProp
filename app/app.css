@@ -1058,6 +1058,10 @@ input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-
 .card.confirm.mat .btns{flex-wrap:wrap}
 .card.confirm.mat .h small{margin-left:8px;font-weight:600;color:var(--muted)}
 
+/* ---------- Designer preview (the sliders rendered small before Apply) */
+.mbar .mprev{font-size:11px;color:var(--muted);white-space:nowrap;margin-right:6px}
+.mbar .mprev:empty{display:none}
+
 /* ---------- archive and delete */
 .item.arch>img,.item.arch>.ph,.tile.arch>img{opacity:.5;filter:grayscale(.6)}
 .item.arch .n{color:var(--muted)}
@@ -1069,10 +1073,10 @@ input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-
 .fview[hidden]{display:none}
 .fvbg{position:absolute;inset:-160px;background:#eadbd2 center/cover no-repeat;filter:blur(80px) saturate(1.15);opacity:.9}
 .fvvig{position:absolute;inset:0;pointer-events:none;background:radial-gradient(ellipse 65% 65% at 50% 50%,rgba(255,255,255,0) 55%,rgba(90,46,28,.12) 100%)}
-.fview[data-bg="light"]{background:linear-gradient(160deg,#f7f6f5,#e6e5e3)} .fview[data-bg="dark"]{background:#1a1a1a}
-.fview[data-bg="light"] .fvbg,.fview[data-bg="dark"] .fvbg{display:none}
-.fview[data-bg="dark"] .fvvig{background:radial-gradient(ellipse 65% 65% at 50% 50%,transparent 50%,rgba(0,0,0,.4) 100%)}
-.fview[data-bg="dark"] .fvstats{color:rgba(255,255,255,.65)} .fview[data-bg="dark"] .fvmsg{color:#bbb}
+.fview[data-look="light"]{background:linear-gradient(160deg,#f7f6f5,#e6e5e3)} .fview[data-look="dark"]{background:#1a1a1a}
+.fview[data-look="light"] .fvbg,.fview[data-look="dark"] .fvbg{display:none}
+.fview[data-look="dark"] .fvvig{background:radial-gradient(ellipse 65% 65% at 50% 50%,transparent 50%,rgba(0,0,0,.4) 100%)}
+.fview[data-look="dark"] .fvstats{color:rgba(255,255,255,.65)} .fview[data-look="dark"] .fvmsg{color:#bbb}
 .fvstage{position:absolute;inset:0}
 .fvstage canvas{display:block;width:100%;height:100%;outline:none;cursor:grab}
 .fvstage canvas:active{cursor:grabbing}
