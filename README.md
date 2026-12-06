@@ -442,6 +442,14 @@ candidates and scratch work are not copied. Each variation is its own Prism asse
 (`Props/Nav/compass1_worn`), then gets its material run (seconds, no credits). A copy takes as much disk as the
 original's folder (the dialog says how much, typically 300-400 MB at 4K).
 
+**Rename…** (⋯ menu of a finished or stopped object on this computer; `POST /api/jobs/<id>/rename`, `variants.rename_run`):
+renames the object in place — its name in the app, its run folder, the files and folders inside that start with the old
+name, and the paths and names inside its records (`pair.json`, `summary.json`, material records, the job record). Version
+store blobs (`versions/store/`) are named by hash and stay as they are. An object never sent to Prism gets the new name
+as the last part of its Prism asset path; an object already sent to Prism keeps its Prism asset and product names so
+existing Unity links do not break. Refused while the object is busy, when its working files are on another computer, or
+when a file in its folder is open in another program (nothing is changed if the folder cannot move).
+
 **Texture budget** (full viewer → Stats): the texel density of the textured main mesh (pixels per metre: map size ×
 √(UV area used / surface area)), the share of UV space used, and against a target (256 / 512 / 1024 / 2048 px/m,
 512 by default, remembered) the map size that is enough, with **Make it 1K / 2K / 4K** (a re-run at that size: the

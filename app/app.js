@@ -921,6 +921,7 @@ function renderHead(j) {
   const f = j.files || {}, canRerun = !running(j) && j.status !== 'queued';
   // only what applies right now: no greyed-out rows
   const items = ['<button data-act="open">Open folder</button>'];
+  if (canRerun && !j.away) items.push('<button data-act="rename" title="Rename this object, its folder and its files">Rename…</button>');
   if (canRerun && f.maps && PRISM) items.push(`<button data-act="export"${j.export_busy ? ' disabled' : ''}>${j.export_busy ? 'Exporting…' : 'Export to a folder…'}</button>`);
   if (j.export && j.export.folder) items.push('<button data-act="reveal">Open the last export</button>');
   if (canRerun && !j.away && (f.glb || f.maps)) items.push(`<button data-act="candidates"${j.cand_busy ? ' disabled' : ''}>${j.cand_busy ? 'Making candidates…' : 'Low-poly candidates…'}</button>`);
@@ -1236,6 +1237,16 @@ const onAct = async e => {
     return;
   }
   if (act === 'variants') { variantDialog(j); return; }
+  if (act === 'rename') {
+    const note = j.prism ? '\n\nAlready in Prism: its Prism asset and product names stay as they are so Unity links do not break.' : '';
+    const v = await uiPrompt(`Rename "${j.name}"\n\nLetters, digits and _ only (60 at most). Its folder and files are renamed too.${note}`, j.name, 'New name', 'Rename');
+    if (v === null) return;
+    const name = v.trim();
+    if (!name || name === j.name) return;
+    if (!/^[A-Za-z0-9_]{1,60}$/.test(name)) { alert('The asset name can only have letters, digits and _ (60 at most).'); return; }
+    try { await api(`/api/jobs/${j.id}/rename`, {name}); keys = {}; await refresh(); } catch (err) { alert(err.message); }
+    return;
+  }
   if (act === 'hfsource') { hfSourceDialog(j); return; }
   if (act === 'final') { try { await api(`/api/jobs/${j.id}/final`, {on: !j.final}); refresh(); } catch (err) { alert(err.message); } return; }
   if (act === 'export') { exportTo(j); return; }
@@ -1339,7 +1350,21 @@ function validate() {
 ['fName', 'fHighFile', 'fLowFile'].forEach(id => $(id).addEventListener('input', validate));
 let assetTouched = false;
 $('fAsset').addEventListener('input', () => { assetTouched = !!$('fAsset').value.trim(); });
-$('fName').addEventListener('input', () => { if (!assetTouched) $('fAsset').value = $('fName').value.trim() ? 'Props/' + $('fName').value.trim() : ''; });
+// highlight the name when filled in automatically from a Higgsfield project so people notice before pressing Start
+function hfNameHint(on) {
+  const row = $('nameRow');
+  row.classList.toggle('autofill', !!on);
+  let h = row.querySelector('.namehint');
+  if (on && !h) {
+    h = document.createElement('small');
+    h.className = 'namehint';
+    h.textContent = 'Filled in from the Higgsfield project — change it if you like';
+    row.appendChild(h);
+  }
+  if (h) h.hidden = !on;
+}
+$('fName').addEventListener('focus', () => hfNameHint(false));
+$('fName').addEventListener('input', () => { hfNameHint(false); if (!assetTouched) $('fAsset').value = $('fName').value.trim() ? 'Props/' + $('fName').value.trim() : ''; });
 // several images at once: one object per image, each held until its own approval (see new_job 'hold')
 let batch = [];
 const cleanName = s => s.replace(/\.[^.]+$/, '').replace(/[^A-Za-z0-9_]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 56) || 'object';
@@ -1364,7 +1389,7 @@ $('batch').addEventListener('click', e => {
   setMode(mode);
 });
 function resetNew() {
-  image = null; hfId = null; batch = []; assetTouched = false; CLEAN.crop = null; cleanReset(); $('fAsset').value = ''; $('fName').value = ''; $('fHighFile').value = ''; $('fLowFile').value = '';
+  image = null; hfId = null; batch = []; assetTouched = false; CLEAN.crop = null; cleanReset(); hfNameHint(false); $('fAsset').value = ''; $('fName').value = ''; $('fHighFile').value = ''; $('fLowFile').value = '';
   $('drop').querySelectorAll('img').forEach(x => x.remove()); $('file').value = '';
   $('dropBig').textContent = 'Drop your concept image here'; $('dropHint').textContent = 'One object per image · PNG, JPG or WebP · up to 20 MB';
 }
@@ -1611,7 +1636,7 @@ function takeFile(f) {
   if (f.size > 20 * 1024 * 1024) { $('err').textContent = 'The image is over the 20 MB limit.'; return; }
   const rd = new FileReader();
   rd.onload = () => {
-    image = rd.result; hfId = null; $('err').textContent = '';
+    image = rd.result; hfId = null; hfNameHint(false); $('err').textContent = '';
     const d = $('drop'); d.querySelectorAll('img').forEach(x => x.remove());
     const im = new Image(); im.src = image; im.alt = ''; d.prepend(im);
     $('dropBig').textContent = f.name; $('dropHint').textContent = 'Click or drop a new image to change it';
@@ -1775,7 +1800,7 @@ function hfPick(id) {
     const d = $('drop'); d.querySelectorAll('img').forEach(x => x.remove());
     const im = new Image(); im.src = `/hf/${encodeURIComponent(hfId)}?t=${TOKEN}`; im.alt = ''; d.prepend(im);
     $('dropBig').textContent = 'From Higgsfield: ' + [HFP.project.name].concat(HFP.path.map(f => f.name)).join(' / '); $('dropHint').textContent = 'Click or drop a new image to change it';
-    if (!$('fName').value) $('fName').value = HFP.project.name.replace(/[^A-Za-z0-9_]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 50).toLowerCase() + '_1';
+    if (!$('fName').value) { $('fName').value = HFP.project.name.replace(/[^A-Za-z0-9_]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 50).toLowerCase() + '_1'; hfNameHint(true); }
     $('hfp').hidden = true; validate();
     cleanOffer(`/hf/${encodeURIComponent(hfId)}?t=${TOKEN}`);
 }
