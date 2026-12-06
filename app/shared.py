@@ -115,6 +115,7 @@ def small_files(j):
     if j.get('image'):
         rel.append(j['image'].replace('\\', '/'))
     rel += [c['pic'] for c in j.get('candidates') or [] if c.get('pic')]
+    rel += [m['image'] for m in j.get('chat') or [] if isinstance(m.get('image'), str)]      # pictures shared in the chat
     rel += ['rig/' + p for p in (j.get('rig') or {}).get('pictures') or []]
     return [r for r in rel if os.path.isfile(os.path.join(d, r))]
 

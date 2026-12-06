@@ -1358,3 +1358,15 @@ input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-
 .cloud.big{width:34px;height:34px;border-radius:10px}.cloud.big .i{width:20px;height:20px}
 .cloud.big.off{border:1px dashed #d8d2ca}
 .tile .cloud{position:absolute;left:6px;bottom:30px;background:rgba(255,255,255,.85);border-radius:6px}
+
+/* ---- pictures in an object's chat */
+.attbtn{flex:none;display:flex;align-items:center;justify-content:center;width:30px;height:30px;border:0;border-radius:9px;background:none;color:var(--muted);cursor:pointer}
+.attbtn:hover{background:var(--hover,#f3f1ee);color:var(--ink)}
+.attchip{display:flex;align-items:center;gap:10px;margin:0 0 6px;padding:6px 8px;border:1px solid var(--line);border-radius:12px;background:var(--card,#fafaf9);font-size:12.5px}
+.attchip[hidden]{display:none}
+.attchip img{width:48px;height:48px;object-fit:cover;border-radius:8px}
+.attchip span{flex:1;display:flex;flex-direction:column;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.attchip small{color:var(--muted);font-size:11px}
+.attchip button{border:0;background:none;font-size:18px;color:var(--muted);cursor:pointer}
+.m.user .cimg{max-width:240px;max-height:240px;border-radius:12px;display:block;margin:0 0 4px auto;cursor:zoom-in;border:1px solid var(--line)}
+.card.confirm .rrow img{max-width:160px;max-height:160px;border-radius:10px}

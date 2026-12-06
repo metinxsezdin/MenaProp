@@ -12,7 +12,7 @@ async function api(path, body) {
   return d;
 }
 let MASTER = {chat: [], busy: false, thinking: null};
-let VIEWV = null, CMPV = null, HIST = {key: null, data: null, for: null};     // History tab: an old version in the 3D view, the list
+let VIEWV = null, CMPV = null, ATT = null, HIST = {key: null, data: null, for: null};     // History tab: an old version in the 3D view, the list
 let JOBS = [], sel = localStorage.getItem('mp.sel') || null, keys = {}, drafts = {}, stick = true, loaded = false;
 const running = j => j.status === 'tripo' || j.status === 'pipeline';
 const current = () => JOBS.find(j => j.id === sel);
@@ -28,6 +28,8 @@ function select(id) {
   keys = {}; stick = true; $('prismBox').innerHTML = '';
   const app = document.querySelector('.app'); app.classList.remove('swap'); void app.offsetWidth; app.classList.add('swap');      // the page eases in
   $('ta').value = drafts[draftKey(id)] || ''; autosize();
+  if (ATT) attSet(null);     // a picture waiting to be sent belongs to the object it was added to
+  $('attBtn').hidden = id === 'master';
   render();
   if (id && id !== 'new') setTimeout(() => $('ta').focus(), 30);
 }
@@ -584,6 +586,7 @@ function tripoCost(type, p, j) {        // the credits one paid request will tak
   if (type === 'start') return s.multiview ? PRICES.tripo_views + PRICES.tripo_model : s.approveModel ? PRICES.tripo_model_geo : PRICES.tripo_model;
   if (type === 'texture' || type === 'retexture') return tex;
   if (type === 'regenerate') return PRICES.tripo_model + (p.multiview ? PRICES.tripo_views : 0) + (p.texture_quality === 'detailed' ? PRICES.tripo_texture : 0);
+  if (type === 'new_object') return PRICES.tripo_model + (p.multiview ? PRICES.tripo_views : 0);      // its model + texture
   return 0;
 }
 function renderSpend(month) {
@@ -792,7 +795,7 @@ function renderMsgs(j) {
   // jobs from before the chat-centred UI have no result message: show their result right after the start
   if (!results.length && th === 'main' && j.files && (j.files.preview || j.files.maps)) out.push(resultCard(j, {text: 'Ready.', finished: j.finished}));
   for (const m of chat) {
-    if (m.role === 'user') out.push(`<div class="m user">${m.via === 'master' ? '<span class="who">From the main chat</span>' : ''}<div class="bub">${esc(m.text)}</div></div>`);
+    if (m.role === 'user') out.push(`<div class="m user">${m.via === 'master' ? '<span class="who">From the main chat</span>' : ''}${m.image ? `<img class="cimg" src="${fileUrl(j, m.image)}" data-zoom alt="">` : ''}${m.image && m.text === '(a picture)' ? '' : `<div class="bub">${esc(m.text)}</div>`}</div>`);
     else if (m.role === 'assistant') out.push(`<div class="m assistant"><span class="who">Claude</span>${toolsHtml(m.tools)}<div class="bub">${md(m.text)}</div></div>`);
     else if (m.role === 'note') {
       // notes that only repeat what a later row says add nothing
@@ -837,7 +840,7 @@ function renderMsgs(j) {
         out.push(`<div class="note">${m.state === 'approved' ? 'Approved' : 'Cancelled'}: ${esc(m.text)}</div>`);
         continue;
       }
-      out.push(`<div class="card confirm"><div class="h">${isPrism ? 'Send to Prism?' : 'Spends ' + (j.provider === 'hunyuan' ? 'Hunyuan' : 'Tripo') + ' credits' + (j.provider === 'hunyuan' ? '' : (x => x ? '<small>' + crd(x) + '</small>' : '')(tripoCost(a.type, p, j)))}</div><div>${esc(m.text)}</div>${det ? `<div class="det">${det}</div>` : ''}${m.pic ? `<div class="rrow wide"><img src="${fileUrl(j, m.pic)}" data-zoom alt=""></div>` : ''}
+      out.push(`<div class="card confirm"><div class="h">${isPrism ? 'Send to Prism?' : 'Spends ' + (j.provider === 'hunyuan' ? 'Hunyuan' : 'Tripo') + ' credits' + (j.provider === 'hunyuan' ? '' : (x => x ? '<small>' + crd(x) + '</small>' : '')(tripoCost(a.type, p, j)))}</div><div>${esc(m.text)}</div>${det ? `<div class="det">${det}</div>` : ''}${m.pic ? `<div class="rrow wide"><img src="${fileUrl(j, m.pic)}" data-zoom alt=""></div>` : ''}${m.image ? `<div class="rrow"><img src="${fileUrl(j, m.image)}" data-zoom alt=""><span class="det">${a.type === 'new_object' ? 'a new object of its own, from this picture' : 'the new model is made from this picture; the current one stays in the History'}</span></div>` : ''}
         <div class="btns"><button class="btn pri" data-confirm="${m.id}" data-accept="1" data-kind="${isPrism ? 'prism' : 'paid'}">Approve</button><button class="btn" data-confirm="${m.id}">Cancel</button></div></div>`);
     }
   }
@@ -1090,11 +1093,41 @@ $('form').addEventListener('submit', async e => {
     return;
   }
   const j = current(), text = $('ta').value.trim();
-  if (!j || !text) return;
+  if (!j || (!text && !ATT)) return;
   $('send').disabled = true;
-  try { await api(`/api/jobs/${j.id}/chat`, {text, thread: activeTh(j)}); $('ta').value = ''; drafts[draftKey(j.id)] = ''; autosize(); stick = true; refresh(); }
-  catch (err) { alert(err.message); $('send').disabled = false; }
+  try {
+    await api(`/api/jobs/${j.id}/chat`, Object.assign({text, thread: activeTh(j)}, ATT ? {image: ATT.data} : {}));
+    $('ta').value = ''; drafts[draftKey(j.id)] = ''; attSet(null); autosize(); stick = true; refresh();
+  } catch (err) { alert(err.message); $('send').disabled = false; }
 });
+// a picture with the message (the paperclip, Ctrl+V, or dropped on the chat): the object's Claude sees it, and can
+// make a new model from it (a revision, or a new object as a variation; both paid, after your OK)
+
+function attSet(a) {
+  ATT = a;
+  const c = $('attChip'); c.hidden = !a;
+  c.innerHTML = a ? `<img src="${a.data}" alt=""><span>${esc(a.name)}<small>sent with your message · Claude sees it</small></span><button type="button" data-attx title="Remove">×</button>` : '';
+}
+function attTake(file) {
+  if (!file || sel === 'master' || !current()) return;
+  if (!/^image\/(png|jpeg|webp)$/.test(file.type)) { alert('The picture must be PNG, JPG or WebP.'); return; }
+  if (file.size > 20 * 1024 * 1024) { alert('The picture is over the 20 MB limit.'); return; }
+  const rd = new FileReader();
+  rd.onload = () => { attSet({data: rd.result, name: file.name || 'pasted picture'}); $('ta').focus(); };
+  rd.readAsDataURL(file);
+}
+$('attBtn').onclick = () => $('attFile').click();
+$('attFile').onchange = e => { attTake(e.target.files[0]); e.target.value = ''; };
+$('attChip').addEventListener('click', e => { if (e.target.closest('[data-attx]')) attSet(null); });
+$('ta').addEventListener('paste', e => {
+  const it = [...(e.clipboardData || {}).items || []].find(x => x.kind === 'file' && /^image\//.test(x.type));
+  if (it) { e.preventDefault(); attTake(it.getAsFile()); }
+});
+['dragover', 'drop'].forEach(ev => $('thread').addEventListener(ev, e => {
+  if (!e.dataTransfer || ![...e.dataTransfer.types].includes('Files') || sel === 'master') return;
+  e.preventDefault();
+  if (ev === 'drop') attTake(e.dataTransfer.files[0]);
+}));
 $('sugs').addEventListener('click', e => { const b = e.target.closest('[data-sug]'); if (b) { $('ta').value = b.dataset.sug; autosize(); $('form').requestSubmit(); } });
 
 // buttons anywhere in the conversation / header (the header sits in the title row, outside the conversation card)

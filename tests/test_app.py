@@ -1284,7 +1284,7 @@ class ChatModule(unittest.TestCase):
         self.assertEqual(len(set(chat.PAID_TOOLS)), len(chat.PAID_TOOLS))
 
     def test_actions_and_paid(self):
-        self.assertEqual(set(chat.PAID), {'regenerate', 'retexture'})
+        self.assertEqual(set(chat.PAID), {'regenerate', 'retexture', 'new_object'})
         self.assertTrue(set(chat.PAID) <= set(chat.ACTIONS))
         self.assertEqual(chat.SCHEMA['properties']['actions']['items']['properties']['type']['enum'], list(chat.ACTIONS))
 

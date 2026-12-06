@@ -16,8 +16,8 @@ import parts
 import tripo_agent
 import versions
 
-ACTIONS = ('set_material', 'rerun', 'regenerate', 'retexture', 'publish_prism', 'add_part', 'remove_part', 'use_mesh')
-PAID = ('regenerate', 'retexture')
+ACTIONS = ('set_material', 'rerun', 'regenerate', 'retexture', 'publish_prism', 'add_part', 'remove_part', 'use_mesh', 'new_object')
+PAID = ('regenerate', 'retexture', 'new_object')
 
 SCHEMA = {
     'type': 'object',
@@ -146,7 +146,14 @@ Actions:
   "texture_quality": "standard" | "detailed"(4K, costs more), "multiview": true (Tripo objects only: Tripo first
   draws front / left / back / right views of the concept and builds the model from the four; one extra paid image
   job)}. Use when the shape itself is wrong; add multiview when the DEPTH is wrong (flat, squashed or too thin from
-  the side), because a single front image leaves the depth to a guess.
+  the side), because a single front image leaves the depth to a guess. With "image": "<a picture shared in this
+  chat, its path in the object's folder, e.g. chat/images/20261206-231500.png>" the new model is made from THAT picture
+  (a revision: it becomes the object's concept image; the earlier model stays in the History).
+- new_object  (PAID, Tripo credits: a new object of its own): a variation or a new design from a picture shared in this
+  chat, made next to this object (same Prism folder, same settings). params {"image": "<its path in the object's
+  folder>", "name": "<new object name: letters, digits, _>", "multiview": true|false}. Use when the user wants another
+  object from the picture rather than replacing this one. Ask which they mean when it is not clear (a revision of this
+  object = regenerate with image; a separate variation = new_object).
 - retexture  (PAID, Tripo credits; ONLY for model_source Tripo, never offer it otherwise): keep the shape, make a new texture. params {"texture_quality": ...,
   "texture_prompt": optional English description of the wanted colours/materials; without it the concept image is
   used}. Use when the colours/pattern of the generated texture are wrong (not for oxide/shine: that is set_material, free).

@@ -237,3 +237,70 @@ class TextureSize(AppTest):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class PicturesInTheChat(Clean):
+    """A picture in an object's chat (2026-12-06): saved in its folder, shown, read by Claude; from it a new model of this
+    object (a revision: regenerate with image) or a new object (a variation: new_object), both paid after the OK."""
+    setUpClass, tearDownClass, req = test_app.Http.__dict__['setUpClass'], test_app.Http.__dict__['tearDownClass'], test_app.Http.req
+
+    def setUp(self):
+        super().setUp()
+        test_app._QuietServer.errors = []
+
+    def test_a_picture_with_a_message(self):
+        j = finished(make_job(prism_asset='Props/Nav/obj'))
+        asked = []
+        with mock.patch.object(server, 'chat_turn', lambda job, text, **kw: asked.append(text)), \
+                mock.patch.object(server.threading, 'Thread', lambda target, args=(), kwargs=None, daemon=None:
+                                  type('T', (), {'start': lambda self: target(*args, **(kwargs or {}))})()):
+            s, _, d = self.req('POST', '/api/jobs/%s/chat' % j['id'], {'text': '', 'image': test_app.PNG_URL})
+        self.assertEqual(s, 200, d)
+        m = [x for x in j['chat'] if x['role'] == 'user'][-1]
+        self.assertTrue(m['image'].startswith('chat/images/') and m['image'].endswith('.png'))
+        self.assertTrue(os.path.isfile(os.path.join(j['out_dir'], m['image'])))
+        self.assertIn(m['image'], asked[0])                                    # Claude is told where it is
+        self.assertIn('new_object', asked[0])
+        s, _, d = self.req('POST', '/api/jobs/%s/chat' % j['id'], {'text': '', 'image': 'data:text/plain;base64,aGk='})
+        self.assertEqual(s, 400)
+
+    def picture(self, j):
+        p = os.path.join(j['out_dir'], 'chat', 'images', 'new.png')
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, 'wb') as f:
+            f.write(tiny_png())
+        return 'chat/images/new.png'
+
+    def test_a_revision_from_the_picture(self):
+        j = finished(make_job())
+        img = self.picture(j)
+        server.apply_actions(j, [{'type': 'regenerate', 'params': {'image': img}}])
+        card = [m for m in j['chat'] if m['role'] == 'confirm'][-1]
+        self.assertEqual((card['action']['params']['image'], card['image']), (img, img))
+        self.assertIn('from the picture you shared', card['text'])
+        os.makedirs(os.path.join(j['out_dir'], 'multiview'))
+        open(os.path.join(j['out_dir'], 'multiview', 'front.jpeg'), 'w').close()
+        server.revision_image(j, img)
+        self.assertEqual((j['image'], j['image_history']), (img, ['input/obj.png']))
+        self.assertFalse(os.path.isdir(os.path.join(j['out_dir'], 'multiview')))          # new views for the new picture
+        self.assertTrue(any(d.startswith('multiview_before_') for d in os.listdir(j['out_dir'])))
+        server.apply_actions(j, [{'type': 'regenerate', 'params': {'image': '../../outside.png'}}])
+        self.assertIn('Could not apply (regenerate)', self.notes(j)[-1])
+
+    def test_a_variation_from_the_picture(self):
+        j = finished(make_job(prism_asset='Props/Nav/obj', settings={'faceLimit': 8000, 'highFaces': 1000000, 'sizeLog2': 11, 'material': 'painter'}))
+        img = self.picture(j)
+        server.apply_actions(j, [{'type': 'new_object', 'params': {'image': img, 'name': 'obj_b'}}])
+        card = [m for m in j['chat'] if m['role'] == 'confirm'][-1]
+        self.assertEqual(card['action'], {'type': 'new_object', 'params': {'image': img, 'name': 'obj_b', 'multiview': False}})
+        s, _, d = self.req('POST', '/api/jobs/%s/confirm' % j['id'], {'msg_id': card['id'], 'accept': True})
+        self.assertEqual(s, 200, d)
+        n = server.job(d['id'])
+        self.assertEqual((n['name'], n['mode'], n['prism_asset'], n['settings']['faceLimit'], n['settings']['material']),
+                         ('obj_b', 'tripo', 'Props/Nav/obj_b', 8000, 'painter'))
+        self.assertEqual(n['variant_of']['name'], 'obj')
+        with open(os.path.join(n['out_dir'], n['image']), 'rb') as f:
+            self.assertEqual(f.read(), tiny_png())                              # the picture from the chat
+        self.assertEqual(card['state'], 'approved')
+        server.apply_actions(j, [{'type': 'new_object', 'params': {'image': img, 'name': 'obj_b'}}])    # the name is taken
+        self.assertIn('Could not apply (new_object)', self.notes(j)[-1])

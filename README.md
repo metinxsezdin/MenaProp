@@ -278,6 +278,18 @@ was moved and offers **Undo**. One move takes everything along, all or nothing (
 - Tried on 2026-12-06 on copies of the test Prism project and of the Unity project's compass1 files (move, Prism read
   back with all versions, undo). Not tried: with the Unity editor open on the real project, on the shared drive.
 
+## Pictures in an object's chat: a revision or a variation from them
+
+The paperclip in the composer (or Ctrl+V, or dropping a picture on the chat) sends a PNG / JPG / WebP with the message.
+It is kept in the object's folder (`chat/images/<time>.<ext>`, shared with the object when it is in the cloud), shown in
+the conversation, and the object's Claude is told where it is and reads it. From it Claude can propose, as a paid
+card (nothing runs before Approve):
+- **a revision** (`regenerate` with `params.image`): a new HD model of THIS object from the picture; the picture becomes
+  its concept image (the earlier one stays in the folder, `image_history`), four views made from the earlier image are
+  moved to `multiview_before_<time>/`, and the earlier result stays in the History;
+- **a variation** (`new_object`): a new object of its own from the picture, next to this one (same Prism folder, same
+  face limit, texture size and material choice), which then runs like any new object (its own model, texture question).
+
 ## Conversations (tabs) and what the chats know of each other
 
 An object can have several conversations, as tabs above its chat ("Main" is the first; **+** adds one, a double-click

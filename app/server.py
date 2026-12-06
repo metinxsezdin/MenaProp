@@ -2650,6 +2650,8 @@ def worker():
                     paid = j.pop('paid_request')
                     if paid.get('action') == 'regenerate' and j.get('low_pick'):
                         update(j, low_pick=None, picked=None)     # the picked low belonged to the model being replaced
+                    if paid.get('action') == 'regenerate' and paid.get('image') and paid['image'] != j.get('image'):
+                        revision_image(j, paid['image'])      # a revision from a picture shared in the chat
                     run_pipeline(j, run_hunyuan(j, fresh=True) if hy else run_tripo(j, paid=paid))
                 elif want == 'material':
                     run_pipeline(j, material_only=True)
@@ -2754,6 +2756,52 @@ def transcript_write(j, th):
             f.write('\n'.join(lines))
     except OSError:
         pass
+
+
+CHAT_IMAGE_RE = r'data:image/(png|jpeg|webp);base64,(.+)'
+
+
+def chat_image_save(j, data):
+    """A picture sent with a chat message (pasted, dropped or attached) -> chat/images/<time>.<ext> in the object's
+    folder; returns that path (relative)."""
+    m = re.fullmatch(CHAT_IMAGE_RE, str(data or ''), re.S)
+    if not m:
+        raise ValueError('The picture must be PNG, JPG or WebP.')
+    raw = base64.b64decode(m.group(2))
+    if len(raw) > 20 * 1024 * 1024:
+        raise ValueError('The picture is over the 20 MB limit.')
+    d = os.path.join(j['out_dir'], 'chat', 'images')
+    os.makedirs(d, exist_ok=True)
+    base = time.strftime('%Y%m%d-%H%M%S')
+    name, n = '%s.%s' % (base, m.group(1).replace('jpeg', 'jpg')), 1
+    while os.path.exists(os.path.join(d, name)):
+        n += 1
+        name = '%s_%d.%s' % (base, n, m.group(1).replace('jpeg', 'jpg'))
+    with open(os.path.join(d, name), 'wb') as f:
+        f.write(raw)
+    return 'chat/images/' + name
+
+
+def object_image(j, rel):
+    """A picture inside the object's folder (one shared in the chat, the concept, ...): its normalised relative path."""
+    rel = str(rel or '').replace('\\', '/').strip('/')
+    p = os.path.realpath(os.path.join(j['out_dir'], rel))
+    if not rel or not p.startswith(os.path.realpath(j['out_dir']) + os.sep) or not os.path.isfile(p) \
+            or os.path.splitext(p)[1].lower() not in ('.png', '.jpg', '.jpeg', '.webp'):
+        raise ValueError('That picture is not in this object\'s folder: %s' % rel)
+    return os.path.relpath(p, os.path.realpath(j['out_dir'])).replace('\\', '/')
+
+
+def revision_image(j, rel):
+    """A revision: the picture shared in the chat becomes the object's concept image for the new model. The earlier
+    concept stays in the folder (listed in image_history); four views made from it are moved aside so new ones are made."""
+    rel = object_image(j, rel)
+    vd = os.path.join(j['out_dir'], 'multiview')
+    if os.path.isdir(vd) and os.listdir(vd):
+        os.replace(vd, os.path.join(j['out_dir'], 'multiview_before_%s' % time.strftime('%Y%m%d-%H%M%S')))
+    update(j, image=rel, image_history=(j.get('image_history') or []) + [j.get('image')], views_told=False)
+    change_note(j, 'New model from a picture in the chat', 'you')
+    log(j, 'Revision: the new model is made from %s (the earlier concept stays in the folder)' % rel)
 
 
 def chat_add(j, role, text, **extra):
@@ -2925,6 +2973,16 @@ def apply_actions(j, actions):
                 name = os.path.basename(os.path.dirname(os.path.dirname(req['project'])))
                 text = a.get('summary') or 'Send to Prism: %s · %s · %s' % (name, req['asset_path'], req['product'])
                 chat_add(j, 'confirm', text, action={'type': kind, 'params': req}, state='pending')
+            elif kind == 'new_object':                    # a variation from a picture: a new object of its own (paid)
+                img = object_image(j, params.get('image'))
+                name = str(params.get('name') or '').strip()
+                if not re.fullmatch(r'[A-Za-z0-9_]{1,60}', name):
+                    raise ValueError('the new object needs a name of letters, digits and _ (60 at most)')
+                if any(x['name'].lower() == name.lower() for x in JOBS):
+                    raise ValueError('there is already an object called %s' % name)
+                p = {'image': img, 'name': name, 'multiview': bool(params.get('multiview'))}
+                text = a.get('summary') or 'New object %s from the picture (Tripo)' % name
+                chat_add(j, 'confirm', text, action={'type': kind, 'params': p}, state='pending', image=img)
             elif kind in chat.PAID:
                 if j['mode'] != 'tripo':
                     chat_note(j, 'This job was made from your own files; there is no Tripo step.')
@@ -2938,8 +2996,12 @@ def apply_actions(j, actions):
                 if kind == 'retexture' and not (j.get('tripo') or {}).get('hd_model_id'):
                     chat_note(j, 'Retexturing needs an HD model first.')
                     continue
-                text = a.get('summary') or ('Make a new HD model' if kind == 'regenerate' else 'Make a new texture')
-                chat_add(j, 'confirm', text, action={'type': kind, 'params': p}, state='pending')
+                extra = {}
+                if kind == 'regenerate' and params.get('image'):     # a revision from a picture shared in the chat
+                    p['image'] = extra['image'] = object_image(j, params['image'])
+                text = a.get('summary') or ('Make a new HD model' + (' from the picture you shared' if p.get('image') else '')
+                                            if kind == 'regenerate' else 'Make a new texture')
+                chat_add(j, 'confirm', text, action={'type': kind, 'params': p}, state='pending', **extra)
             elif kind in ('add_part', 'remove_part', 'use_mesh'):
                 parts_act(j, dict(params, action=kind), 'claude', label=a.get('summary'))
         except (SystemExit, ValueError, TypeError) as e:
@@ -4557,7 +4619,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(200, {'ok': True})
                 if act == 'chat':
                     text = str(d.get('text', '')).strip()
-                    if not text or len(text) > 4000:
+                    if (not text and not d.get('image')) or len(text) > 4000:
                         raise ValueError('The message is empty or too long.')
                     if j['id'] in CHAT_BUSY:
                         raise ValueError('Claude is still replying to the previous message.')
@@ -4570,10 +4632,18 @@ class Handler(BaseHTTPRequestHandler):
                             text, j.get, lambda k, v: update(j, **{k: v}), lambda s: chat_add(j, 'note', s, th=th),
                             lambda: thread_clear(j, th)):
                         return self._send(200, {'ok': True})
+                    img = chat_image_save(j, d['image']) if d.get('image') else None
                     CHAT_BUSY.add(j['id'])
-                    chat_add(j, 'user', text, th=th)
+                    chat_add(j, 'user', text or '(a picture)', th=th, **({'image': img} if img else {}))
                     update(j, chat_busy_th=th)
-                    threading.Thread(target=chat_turn, args=(j, text), kwargs={'th': th}, daemon=True).start()
+                    ask = text
+                    if img:                               # Claude reads the picture from the object's folder
+                        ask = (text or 'Look at this picture.') + (
+                            '\n\n[The user attached a picture: %s (in the object\'s folder: %s). Look at it with Read before you '
+                            'answer. A new model from it: "regenerate" with params.image = "%s" (a revision of this object), or '
+                            '"new_object" (a variation: a new object of its own); both are paid and wait for the user\'s OK.]'
+                            % (os.path.join(j['out_dir'], img), img, img))
+                    threading.Thread(target=chat_turn, args=(j, ask), kwargs={'th': th}, daemon=True).start()
                     return self._send(200, {'ok': True})
                 if act == 'threads':                  # the object's conversations (tabs): add, rename, delete
                     return self._send(200, threads_act(j, d))
@@ -4619,6 +4689,24 @@ class Handler(BaseHTTPRequestHandler):
                         started = schedule(j, 'prism')
                         chat_note(j, 'Approved, Prism publish %s.' % ('is starting' if started else 'will start when this job finishes'))
                         return self._send(200, {'ok': True})
+                    if kind == 'new_object':          # a variation from a picture: the new object starts (its own Tripo)
+                        p = msg['action'].get('params') or {}
+                        src = os.path.join(j['out_dir'], object_image(j, p.get('image')))
+                        ext = os.path.splitext(src)[1].lower().lstrip('.').replace('jpg', 'jpeg')
+                        with open(src, 'rb') as f:
+                            data = 'data:image/%s;base64,%s' % (ext, base64.b64encode(f.read()).decode())
+                        folder = '/'.join(prism_defaults(j)['asset_path'].split('/')[:-1])
+                        s = j.get('settings') or {}
+                        new = new_job({'mode': 'tripo', 'name': p.get('name'), 'image': data,
+                                       'prism_asset': (folder + '/' + p.get('name')) if folder else p.get('name'),
+                                       'faceLimit': s.get('faceLimit', 5000), 'sizeLog2': s.get('sizeLog2', 12),
+                                       'material': s.get('material', 'auto'), 'multiview': bool(p.get('multiview')),
+                                       'provider': 'tripo'})
+                        update(new, variant_of={'id': j['id'], 'name': j['name'], 'label': 'from a picture in the chat'})
+                        msg['state'] = 'approved'
+                        update(j)
+                        chat_note(j, 'Approved: %s is starting (its own Tripo job), next to this object.' % new['name'])
+                        return self._send(200, {'ok': True, 'id': new['id']})
                     if j.get('paid_request'):
                         raise ValueError('An approved paid job is already waiting for this object.')
                     n = int(j.get('tripo_attempt') or 1) + 1
