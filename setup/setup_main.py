@@ -1,7 +1,8 @@
 # MenaProp-Setup.exe (2026-12-05): our own installer, one window in the app's look. Built by setup/build_setup.ps1.
 # It carries the whole program as payload.zip, unpacks it to %LOCALAPPDATA%\Programs\MenaProp (no administrator rights),
 # adds the Start menu and desktop shortcuts and the Installed-apps entry, then opens MenaProp on the first-run
-# checklist, so installing and setting up are one flow. Running a newer Setup over an installation updates it.
+# checklist, so installing and setting up are one flow. Its page is one quiet screen (2026-12-06); the rack of tools is
+# only in MenaProp itself. Running a newer Setup over an installation updates it.
 #   From source, for the look only (no payload):  python setup/setup_main.py
 import os
 import subprocess
@@ -78,9 +79,9 @@ def main():
     import webview
     winctl.prepare()
     api = Api()
-    api._window = webview.create_window('MenaProp Setup', os.path.join(RES, 'setup.html'), width=1152, height=720,
-                                       min_size=(900, 563), background_color='#FAFAF9', frameless=True, easy_drag=False,
-                                       js_api=api)
+    api._window = webview.create_window('MenaProp Setup', os.path.join(RES, 'setup.html'), width=640, height=460,
+                                       min_size=(640, 460), resizable=False, background_color='#FAF9F7', frameless=True,
+                                       easy_drag=False, js_api=api)
     api._window.events.shown += lambda: winctl.round_corners(api._window)
     probe = os.environ.get('MP_SETUP_SELFTEST')          # a file path: open, report what the page shows, close
     if probe:
@@ -88,10 +89,12 @@ def main():
             import json
             import time
             time.sleep(4)
-            js = ("JSON.stringify({title: document.getElementById('h').textContent, note: document.getElementById('note').textContent,"
-                  " button: document.getElementById('runText').textContent, enabled: !document.getElementById('run').disabled,"
-                  " modules: document.querySelectorAll('.mod').length, intro: !document.getElementById('intro').hidden, frame_buttons: document.body.classList.contains('win') ? document.querySelectorAll('#winctl button').length : 0,"
-                  " drag_bar: document.querySelector('header').classList.contains('pywebview-drag-region'), bridge: !!(window.pywebview && window.pywebview.api.install)})")
+            js = ("JSON.stringify({title: document.getElementById('h').textContent, version: document.getElementById('ver').textContent,"
+                  " note: document.getElementById('note').textContent, button: document.getElementById('runText').textContent,"
+                  " enabled: !document.getElementById('run').disabled, rack: !!document.querySelector('.mod, .bay'),"
+                  " frame_buttons: document.body.classList.contains('win') ? [...document.querySelectorAll('#winctl button')].filter(b => b.offsetWidth).length : 0,"
+                  " drag_bar: document.querySelector('header').classList.contains('pywebview-drag-region'), bridge: !!(window.pywebview && window.pywebview.api.install),"
+                  " size: [innerWidth, innerHeight]})")
             try:
                 out = api._window.evaluate_js(js)
             except Exception as e:  # noqa: BLE001

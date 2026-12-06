@@ -4,85 +4,106 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MenaProp Setup</title>
-<link rel="stylesheet" href="onboard.css">
+<style>
+/* MenaProp-Setup.exe (2026-12-06): one quiet page. Logo, what MenaProp is, one button, a progress bar.
+   The tools themselves are set up afterwards on MenaProp's first-run screen (the patch bay), not here. */
+@font-face{font-family:"Manrope";src:url(fonts/Manrope.ttf) format("truetype");font-weight:200 800;font-display:swap}
+:root{--ink:#1f1d1b;--coral:#e86a3e;--mute:#8a8a86;--line:#ece7e3;--ok:#4f7a50;--bad:#c4452d}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{margin:0;height:100%;overflow:hidden}
+body{display:flex;flex-direction:column;font:13px/1.45 "Manrope","Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;color:var(--ink);
+  background:radial-gradient(70% 60% at 50% 0%,#fbeee7 0,transparent 70%),#faf9f7;user-select:none}
+header{display:flex;align-items:center;gap:10px;height:44px;padding:0 0 0 16px;flex:none}
+header .t{font-size:12px;font-weight:600;color:var(--mute)}
+header .sp{flex:1}
+.winctl{display:none;align-self:stretch}
+body.win .winctl{display:flex}
+.winctl button{width:44px;border:0;background:none;color:var(--mute);display:grid;place-items:center;cursor:default}
+.winctl button svg{width:12px;height:12px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.winctl button:hover{background:rgba(0,0,0,.05);color:var(--ink)}
+.winctl button.x:hover{background:#e5484d;color:#fff}
+.winctl [data-w=max],.wingrip{display:none!important}
+main{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:0 48px 36px;text-align:center}
+.logo{width:76px;height:76px;margin-bottom:18px;animation:pop .7s cubic-bezier(.2,.8,.2,1) backwards}
+h1{margin:0;font-size:32px;font-weight:650;letter-spacing:-.8px;line-height:1.1}
+.sub{margin:8px 0 0;font-size:14px;color:var(--mute)}
+.ver{margin:14px 0 0;font-size:12px;color:var(--mute);min-height:1.45em}
+.act{margin-top:28px;width:min(360px,100%);min-height:86px;display:flex;flex-direction:column;align-items:center;gap:12px}
+.btn{display:inline-flex;align-items:center;gap:12px;height:46px;padding:0 26px;border:0;border-radius:23px;background:var(--coral);color:#fff;
+  font:inherit;font-size:14px;font-weight:700;cursor:pointer;transition:filter .2s,transform .1s}
+.btn:hover{filter:brightness(1.06)}.btn:active{transform:scale(.97)}
+.btn:disabled{background:#d9d4cf;cursor:default;filter:none;transform:none}
+.btn svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+.where{font-size:11.5px;color:var(--mute);max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bar{width:100%;height:6px;border-radius:3px;background:var(--line);overflow:hidden}
+.bar i{display:block;height:100%;width:0;border-radius:3px;background:var(--coral);transition:width .25s ease}
+.lbl{font-size:12px;color:var(--mute);font-variant-numeric:tabular-nums}
+.done{display:flex;align-items:center;gap:10px;font-size:14px;font-weight:650;color:var(--ok)}
+.done svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}
+.err{font-size:12px;color:var(--bad);max-width:100%}
+.col{width:100%;display:flex;flex-direction:column;gap:10px;align-items:center}
+main>*:not(.logo){animation:rise .55s cubic-bezier(.2,.8,.2,1) backwards}
+h1{animation-delay:.12s}.sub{animation-delay:.2s}.ver{animation-delay:.26s}.act{animation-delay:.34s}
+@keyframes pop{from{opacity:0;transform:scale(.7) rotate(-14deg)}}
+@keyframes rise{from{opacity:0;transform:translateY(10px)}}
+</style>
 </head>
 <body>
-<!-- MenaProp-Setup.exe: the same rack as the first-run screen, before power-on. Switching it on installs the program
-     (setup_main.py), then MenaProp opens on the live rack. Drawn by app/onboard.js in MP_SETUP mode. -->
-<main class="bay off" id="bay">
-  <header class="ph">
-    <div class="logo" id="logo"><img src="logos/menaprop.png" alt="MenaProp" draggable="false"></div>
-    <span class="vtag mono" id="powerText"></span>
-    <div class="titles"><h1 id="h">Install MenaProp</h1><p id="sub"></p></div>
-    <div class="runarea">
-      <button class="link" id="skip" hidden></button>
-      <span class="note" id="note"></span>
-      <button class="run" id="run" disabled><span id="runIcon"></span><span id="runText">Install</span></button>
-      <div class="winctl" id="winctl"></div>
+<header><span class="t">MenaProp Setup</span><span class="sp"></span><div class="winctl" id="winctl"></div></header>
+<main>
+  <img class="logo" src="logos/menaprop.png" alt="" draggable="false">
+  <h1 id="h">MenaProp</h1>
+  <p class="sub">One concept image in, a game-ready 3D prop out.</p>
+  <p class="ver" id="ver"></p>
+  <div class="act">
+    <div id="idle"><button class="btn" id="run" disabled><span id="runText">Install</span><svg viewBox="0 0 24 24"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></button></div>
+    <div class="where" id="note"></div>
+    <div class="col" id="busy" hidden><div class="bar"><i id="fill"></i></div><div class="lbl" id="lbl">Preparing</div></div>
+    <div class="col" id="fin" hidden>
+      <div class="done"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m8 12.5 2.8 2.8L16.5 9.5"/></svg>MenaProp is installed</div>
+      <div class="lbl">Opening it to set up your tools…</div>
     </div>
-  </header>
-  <div class="field" id="field"></div>
-  <!-- the first thing every Setup shows: what MenaProp is; when MenaProp is already installed, also which version
-       is replaced (2026-12-06: it used to be skipped for updates, so most people never saw it). -->
-  <section class="intro" id="intro" hidden>
-    <img class="ilogo" src="logos/menaprop.png" alt="">
-    <h1>MenaProp</h1>
-    <p class="isub">One concept image in, a game-ready 3D prop out.</p>
-    <p class="iver" id="introVer"></p>
-    <button class="run" id="introGo"><span>Continue</span><svg class="i" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></button>
-  </section>
+    <div class="err" id="err" hidden></div>
+  </div>
 </main>
 <script>
-const TOKEN = '';
-const I = {info: null, state: 'idle', pct: 0, label: '', error: ''};        // idle / busy / done
-window.MP_SETUP = {
-  state: {required: [], optional: [], version: ''},
-  header() {
-    const i = I.info, upd = !!(i && i.installed), same = upd && i.installed === i.version;
-    let h = upd ? 'Update MenaProp' : 'Install MenaProp';
-    let sub = !i ? '' : upd ? (same ? `Version ${i.version} is already installed. Installing again repairs it.`
-      : `Version ${i.installed} is installed. This replaces it with ${i.version}; your objects and settings stay.`)
-      : 'Installs for your Windows account in under a minute. No administrator rights are needed.';
-    let note = i ? i.target : '', cls = '', btn = upd ? (same ? 'Install again' : 'Update') : 'Install', on = !!(i && i.payload);
-    if (i && !i.payload) { note = 'This Setup was started from source and has no program inside.'; cls = 'bad'; }
-    if (I.state === 'busy') { h = upd ? 'Updating' : 'Installing'; note = `${I.label} · ${I.pct}%`; btn = I.pct + '%'; on = false; }
-    if (I.state === 'done') { h = 'MenaProp is installed'; sub = 'Opening the rack to patch your tools…'; note = 'Installed'; cls = 'ok'; btn = 'Opening…'; on = false; }
-    if (I.error) { note = I.error; cls = 'bad'; }
-    document.getElementById('powerText').textContent = i ? 'v' + i.version : '';
-    return {h, sub, note, cls, btn, icon: 'power', on};
-  },
-  async run() {
-    if (I.state !== 'idle') return;
-    I.state = 'busy'; I.error = ''; I.pct = 0; I.label = 'Preparing'; window.MP_REDRAW();
-    await window.pywebview.api.install();
-  },
-};
-function onProgress(pct, label) { I.pct = pct; I.label = label; window.MP_REDRAW(); }
-function onDone(error) {
-  if (error) { I.state = 'idle'; I.error = error; return window.MP_REDRAW(); }
-  I.state = 'done'; I.pct = 100;
-  document.getElementById('bay').classList.remove('off');
-  window.MP_REDRAW();
+const $ = id => document.getElementById(id);
+let INFO = null, busy = false;
+function show(state) {                      // idle / busy / done
+  $('idle').hidden = $('note').hidden = state !== 'idle';
+  $('busy').hidden = state !== 'busy'; $('fin').hidden = state !== 'done';
+}
+function onInfo(i) {
+  INFO = i;
+  const same = i.installed && i.installed === i.version;
+  $('ver').textContent = !i.installed ? 'Version ' + i.version
+    : same ? `Version ${i.version} is installed. Installing again repairs it.`
+    : `Version ${i.installed} is installed. This updates it to ${i.version}; your objects and settings stay.`;
+  $('runText').textContent = !i.installed ? 'Install' : same ? 'Install again' : 'Update';
+  $('note').textContent = i.payload ? 'For your Windows account, in ' + i.target + ' · no administrator rights'
+    : 'This Setup was started from source and has no program inside.';
+  $('run').disabled = !i.payload;
+  if (i.in_use) { $('err').hidden = false; $('err').textContent = 'MenaProp is open: it is closed when the installation starts.'; }
+}
+function onProgress(pct, label) {           // called by setup_main.py
+  $('fill').style.width = pct + '%';
+  $('lbl').textContent = (label || 'Installing') + ' · ' + pct + '%';
+}
+function onDone(error) {                    // called by setup_main.py
+  busy = false;
+  if (error) { show('idle'); $('err').hidden = false; $('err').textContent = error; $('runText').textContent = 'Try again'; return; }
+  $('fill').style.width = '100%'; show('done');
   setTimeout(() => window.pywebview.api.launch(), 1400);
 }
-const showIntro = on => { document.getElementById('intro').hidden = !on; document.getElementById('bay').classList.toggle('intro-on', on); };
-document.getElementById('introGo').onclick = () => {              // the intro lifts away, then the rack assembles
-  const el = document.getElementById('intro');
-  el.classList.add('out');
-  setTimeout(() => { el.classList.remove('out'); showIntro(false); window.MP_ENTER(); }, 380);
+$('run').onclick = async () => {
+  if (busy || !INFO || !INFO.payload) return;
+  busy = true; $('err').hidden = true; onProgress(0, 'Preparing'); show('busy');
+  await window.pywebview.api.install();
 };
-window.addEventListener('pywebviewready', async () => {
-  I.info = await window.pywebview.api.info();
-  const i = I.info;
-  document.getElementById('introVer').textContent = !i.installed ? 'Version ' + i.version
-    : i.installed === i.version ? `Version ${i.version} is installed. Continue to install it again.`
-    : `Version ${i.installed} is installed. Continue to update it to ${i.version}; your objects and settings stay.`;
-  showIntro(true);
-  window.MP_REDRAW();
-});
-setTimeout(() => { if (!window.pywebview) showIntro(true); }, 1200);          // opened as a plain page (preview)
+window.addEventListener('pywebviewready', async () => onInfo(await window.pywebview.api.info()));
+show('idle');
 </script>
-<script src="onboard.js"></script>
 <script src="winctl.js"></script>
 </body>
 </html>
