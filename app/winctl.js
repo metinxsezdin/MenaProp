@@ -1,4 +1,4 @@
-// The page's own window buttons (minimise, maximise, close) and resize corner, for the frameless app window.
+// The page's own window buttons (minimise, maximise, close) and edge / corner resize zones, for the frameless app window.
 // They appear only inside the app window (window.pywebview); in a plain browser the page has none.
 // Dragging: elements with class "pywebview-drag-region" move the window (only the bar itself, not the buttons in it).
 (function () {
@@ -11,8 +11,6 @@
   // the bar that holds the buttons moves the window, except where something in it is clickable
   const bar = host.closest('header');
   [bar, ...bar.querySelectorAll('*')].forEach(el => { if (!el.closest('button,input,select,a,label,.bellpop,.winctl')) el.classList.add('pywebview-drag-region'); });
-  const grip = document.createElement('i');
-  grip.className = 'wingrip'; document.body.appendChild(grip);
   const api = () => window.pywebview && window.pywebview.api;
   const on = () => { if (api() && api().win_close) document.body.classList.add('win'); };
   window.addEventListener('pywebviewready', on); on();
@@ -25,23 +23,45 @@
     else toggleMax();
   });
   document.addEventListener('dblclick', e => { if (api() && e.target.classList && e.target.classList.contains('pywebview-drag-region')) toggleMax(); });
-  // resize corner: the window follows the pointer; one request at a time so they never pile up
-  let drag = null, busy = false, want = null;
-  grip.addEventListener('pointerdown', async e => {
-    if (!api()) return;
-    e.preventDefault(); grip.setPointerCapture(e.pointerId);
-    const [w, h] = await api().win_rect();
-    const k = w / window.innerWidth || 1;                       // window units per page pixel (display scaling)
-    drag = {x: e.screenX, y: e.screenY, w, h, k};
+  // resize from all four edges and corners: one request at a time so calls never pile up
+  let drag = null, busy = false, want = null, seq = 0;
+  const end = () => { seq++; drag = null; };
+  ['n', 's', 'e', 'w', 'nw', 'ne', 'sw', 'se'].forEach(edge => {
+    const el = document.createElement('i');
+    el.className = 'winrz' + (edge === 'se' ? ' wingrip' : '');
+    el.dataset.edge = edge;
+    document.body.appendChild(el);
+    el.addEventListener('pointerdown', async e => {
+      if (e.button !== 0 || !api() || document.body.classList.contains('maxed')) return;
+      e.preventDefault(); el.setPointerCapture(e.pointerId);
+      const id = ++seq;
+      const [x, y, w, h] = api().win_bounds ? await api().win_bounds() : [0, 0, ...(await api().win_rect())];
+      if (id !== seq) return;                                     // pointer already released while reading bounds
+      const k = w / window.innerWidth || 1;                       // window units per page pixel (display scaling)
+      drag = {edge, mx: e.screenX, my: e.screenY, x, y, w, h, k};
+    });
+    el.addEventListener('pointermove', async e => {
+      if (!drag) return;
+      const dx = Math.round((e.screenX - drag.mx) * drag.k);      // round once so opposite edge stays exact
+      const dy = Math.round((e.screenY - drag.my) * drag.k);
+      let {x, y, w, h, edge: ed} = drag;
+      if (ed.includes('e')) w += dx;
+      if (ed.includes('w')) { x += dx; w -= dx; }
+      if (ed.includes('s')) h += dy;
+      if (ed.includes('n')) { y += dy; h -= dy; }
+      want = [x, y, w, h, ed];
+      if (busy) return;
+      busy = true;
+      while (want) {
+        const [nx, ny, nw, nh, ne] = want; want = null;
+        try {
+          if (api().win_set_bounds) await api().win_set_bounds(nx, ny, nw, nh, ne);
+          else await api().win_resize(nw, nh);
+        } catch (err) { /* next move retries */ }
+      }
+      busy = false;
+    });
+    el.addEventListener('pointerup', end);
+    el.addEventListener('pointercancel', end);
   });
-  grip.addEventListener('pointermove', async e => {
-    if (!drag) return;
-    want = [drag.w + (e.screenX - drag.x) * drag.k, drag.h + (e.screenY - drag.y) * drag.k];
-    if (busy) return;
-    busy = true;
-    while (want) { const [w, h] = want; want = null; try { await api().win_resize(Math.round(w), Math.round(h)); } catch (x) { /* next move retries */ } }
-    busy = false;
-  });
-  const end = () => { drag = null; };
-  grip.addEventListener('pointerup', end); grip.addEventListener('pointercancel', end);
 })();

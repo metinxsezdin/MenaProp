@@ -548,6 +548,9 @@ missing, the app starts a new Claude session and gives it the written conversati
 
 ## The window
 
+The frameless window resizes from all four edges and all four corners (disabled while maximised; minimum size 900 × 620,
+where the top bar, columns and dialogs stay compact and scrollable).
+
 **Left: the library.** It shows the Prism project: asset folders, assets, products and versions (read in the
 background; about 10-20 s on the network drive, refreshed every 5 minutes, after a publish, and with the ↻ button).
 An asset made with this app opens its object; other assets open an asset page with "New object for this asset".
