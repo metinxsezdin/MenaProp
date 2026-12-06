@@ -595,6 +595,15 @@ The open PCs are listed on the project drive (`companion_pcs.json`, every 5 minu
 the bottom with the PC it is on and the other open ones to switch to. The page can be added to the iPad's home screen
 (a web app manifest). Tests: `tests/test_new_tools.py` class Companion.
 
+**Phone and iPad layout** (`body.remote` only; the desktop window is unchanged): on narrow screens (up to 820 px: phones
+and iPad split view), the page shows one full-height column at a time with a fixed bottom tab bar (**Objects**, **Chat**
+with a dot when the current object has a pending approval card, and **3D**), moves the PC switcher bar under the top bar
+so it does not overlap the tabs, and respects iPhone safe areas (`viewport-fit=cover`). On iPad landscape (821 to
+1099 px), Objects and Chat stay side by side and the **3D** button in the object's header opens the 3D panel as a
+full-screen sheet with a Close button. Touch targets are at least 44 × 44 px, inputs use 16 px text so iOS does not zoom
+on focus, hover-only actions and double-click-only controls are replaced with single-tap controls (tooltips are hidden),
+and `visualViewport` keeps the chat composer in view above the on-screen keyboard.
+
 ## The window
 
 The frameless window resizes from all four edges and all four corners (disabled while maximised; minimum size 900 × 620,

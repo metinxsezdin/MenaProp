@@ -1559,7 +1559,79 @@ input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-
 .compdlg .cdevs div,.compdlg .cpc{display:flex;align-items:center;gap:8px;padding:4px 0}
 .compdlg .cdevs small{color:var(--muted);margin-right:auto}
 .compdlg .cpc i{width:8px;height:8px;border-radius:50%;background:#ccc}.compdlg .cpc i.on{background:#5aa463}
-#remoteBar{position:fixed;left:50%;bottom:10px;z-index:90;transform:translateX(-50%);display:flex;align-items:center;gap:10px;padding:6px 12px;border-radius:99px;background:#1f1d1b;color:#fff;font-size:12px;box-shadow:0 8px 24px rgba(0,0,0,.2)}
+#remoteBar{position:fixed;left:50%;bottom:calc(10px + env(safe-area-inset-bottom));z-index:90;transform:translateX(-50%);display:flex;align-items:center;gap:10px;padding:6px 12px;border-radius:99px;background:#1f1d1b;color:#fff;font-size:12px;box-shadow:0 8px 24px rgba(0,0,0,.2)}
 #remoteBar select{height:28px;border-radius:8px;border:0;font:inherit;font-size:12px}
 body.remote #newBtn,body.remote #compOpen,body.remote .sharerow,body.remote #winctl,body.remote .winrz,body.remote .wingrip,
 body.remote #chead [data-act="menu"],body.remote [data-act="prismform"]{display:none!important}
+
+/* ---- companion page on phones and iPads (body.remote only; desktop PC window stays untouched) */
+body.remote .app{height:100vh;height:100dvh;height:var(--vvh,100dvh);
+  padding:max(12px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) max(12px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left))}
+/* iOS zooms the page on focus when any form control is smaller than 16px */
+body.remote input,body.remote textarea,body.remote select{font-size:16px!important}
+/* touch tap targets: at least 44 x 44 px */
+body.remote .rbtn,body.remote .lsearch button,body.remote .inp button,body.remote .attbtn,body.remote .attchip button{min-width:44px;min-height:44px;width:44px;height:44px}
+body.remote .btn,body.remote .hbtn,body.remote .cta,body.remote .sugs button,body.remote .lfilt button,
+body.remote .ctab,body.remote .cbar button,body.remote .cbar select,body.remote .cbar .dd,
+body.remote .vtabs button,body.remote .vbar button,body.remote .vopen,body.remote .nfil button,
+body.remote .nkinds button,body.remote .nacts button,body.remote .cpill,body.remote #remoteBar select{min-height:44px;min-width:44px}
+body.remote .btn,body.remote .hbtn,body.remote .sugs button{display:inline-flex;align-items:center;justify-content:center;padding:8px 16px}
+body.remote .item,body.remote .fold,body.remote #masterBtn,body.remote #appNotesBtn{min-height:44px;height:auto;padding-top:6px;padding-bottom:6px}
+body.remote .lq{min-height:44px}
+body.remote .nchk{width:44px;height:44px;border-radius:12px;font-size:16px}
+body.remote .ctab .x,body.remote .ctab .ren{display:inline-grid;place-items:center;min-width:30px;min-height:30px;border-radius:50%;opacity:1;font-size:14px;color:var(--muted)}
+/* no hover on touch: show needed row actions, hide hover-only chrome and tooltips */
+body.remote .nacts{opacity:1}
+body.remote .uitip,body.remote .revb,body.remote .item .pin:not(.on),body.remote .tile .pin:not(.on),
+body.remote .item .unrec,body.remote .tile .unrec,body.remote .look i{display:none!important}
+/* keyboard open (detected via visualViewport): drop floating bars so the composer sits right above the keyboard */
+body.remote.kb #remoteBar,body.remote.kb #remoteTabs{display:none!important}
+body.remote .dlgwin{max-height:calc(var(--vvh,100dvh) - 24px)}
+
+/* bottom tab bar and 3D sheet header (shown only at the widths that need them) */
+#remoteTabs{display:none}
+#viewSheetBar{display:none;align-items:center;gap:10px;padding:0 2px 10px;flex:none}
+#viewSheetBar b{flex:1;font-size:16px;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* iPad landscape (821-1099px): keep Objects + Chat columns, open the 3D panel as a full-screen sheet */
+@media (min-width:821px) and (max-width:1099px){
+  body.remote .cols{grid-template-columns:240px minmax(0,1fr)}
+  body.remote .app.noside .cols{grid-template-columns:minmax(0,1fr)}
+  body.remote .only-narrow{display:inline-flex}
+  body.remote .view{display:none}
+  body.remote .view.open{display:flex;position:fixed;inset:0;z-index:50;border-radius:0;background:#ececec;
+    padding:max(12px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) max(12px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left))}
+  body.remote .view.open #viewSheetBar{display:flex}
+}
+
+/* phones and iPad portrait split view (max-width 820px): one full-height column at a time + bottom tab bar */
+@media (max-width:820px){
+  body.remote .app{gap:8px;padding-bottom:calc(66px + env(safe-area-inset-bottom))}
+  body.remote.kb .app{padding-bottom:8px}
+  body.remote #menuBtn,body.remote .swrap,body.remote .brand span,body.remote .only-narrow{display:none!important}
+  body.remote .topbar{gap:8px}
+  body.remote .logo{width:36px;height:36px}
+  body.remote .cpill{padding:0 12px;gap:8px}
+  /* move #remoteBar into the top bar area so it never overlaps the bottom tab bar */
+  body.remote #remoteBar{position:static;transform:none;width:100%;border-radius:14px;padding:6px 10px;justify-content:space-between;box-shadow:none;flex:none}
+  body.remote #remoteBar select{max-width:48%}
+  body.remote .cols{grid-template-columns:minmax(0,1fr)!important}
+  body.remote .side,body.remote .chat,body.remote .view{display:none!important;border-radius:18px}
+  body.remote .titlerow{display:none}
+  body.remote[data-rtab="side"] .side{display:flex!important}
+  body.remote[data-rtab="chat"] .chat{display:flex!important}
+  body.remote[data-rtab="chat"] .titlerow{display:flex}
+  body.remote[data-rtab="view"] .view{display:flex!important;position:static}
+  body.remote .titlerow,body.remote .chead{min-height:38px;gap:8px}
+  body.remote .chead .n,body.remote .ptitle{font-size:20px}
+  body.remote .chead img,body.remote .chead .ph.mst{width:36px!important;height:36px!important;border-radius:10px!important}
+  body.remote .view .stage{height:clamp(220px,36vh,340px)}
+  body.remote .dlg{padding:12px}
+  body.remote #remoteTabs{position:fixed;left:0;right:0;bottom:0;z-index:45;display:flex;align-items:stretch;gap:4px;
+    padding:6px max(10px,env(safe-area-inset-right)) calc(6px + env(safe-area-inset-bottom)) max(10px,env(safe-area-inset-left));
+    background:rgba(255,255,255,.94);border-top:1px solid var(--line);-webkit-backdrop-filter:blur(18px);backdrop-filter:blur(18px)}
+  #remoteTabs button{position:relative;flex:1;min-height:48px;border:0;border-radius:14px;background:none;color:var(--muted);
+    display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-size:11.5px;font-weight:600}
+  #remoteTabs button.on{background:var(--tint);color:var(--acc)}
+  #remoteTabs .rdot{position:absolute;top:7px;left:calc(50% + 10px);width:8px;height:8px;border-radius:50%;background:var(--acc)}
+}
