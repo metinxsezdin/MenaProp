@@ -250,7 +250,10 @@ def manifest(logo_png):
             bg.alpha_composite(logo.resize((k, k), Image.LANCZOS), ((n - k) // 2, (n - k) // 2))
             icons.append({'src': png(bg), 'sizes': '%dx%d' % (n, n), 'type': 'image/png', 'purpose': 'maskable'})
         _MANIFEST.update({'id': '/', 'name': 'MenaProp', 'short_name': 'MenaProp', 'description': 'MenaProp companion',
-                          'start_url': '/', 'scope': '/', 'display': 'standalone',
+                          'start_url': '/', 'scope': '/', 'display': 'fullscreen',
+                          # full screen: the page under the whole screen, the system bars only when swiped in (Android
+                          # has no transparent status bar for web apps; this is the closest); standalone where not
+                          'display_override': ['fullscreen', 'standalone'],
                           'background_color': '#ececec', 'theme_color': '#ececec', 'icons': icons})
     return _MANIFEST
 

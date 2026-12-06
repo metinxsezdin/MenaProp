@@ -5,8 +5,8 @@
    "version": "0.32.1",
    "tips": [
     {
-     "title": "Full viewer on a phone",
-     "text": "On a phone the full viewer has one flat background that the top and bottom system bars continue (dark when the dark background is on).",
+     "title": "Full screen on the phone",
+     "text": "Installed on a phone, the companion page opens full screen: the system bars appear only when you swipe from the edge. Install it again once (remove the icon, then Install app) for this to take effect.",
      "how": "Open an object's full viewer on the phone."
     }
    ]

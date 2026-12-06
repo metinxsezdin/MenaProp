@@ -1707,3 +1707,4 @@ body.remote .nhint{display:none}                                 /* keyboard hin
 /* the full viewer on a companion phone: one flat background the system bars (theme colour #ececec) continue */
 body.remote .fview:not([data-look="dark"]){background:#ececec!important}
 body.remote .fview:not([data-look="dark"]) .fvbg,body.remote .fview:not([data-look="dark"]) .fvvig{display:none}
+body.remote .fview{top:env(safe-area-inset-top);bottom:env(safe-area-inset-bottom);left:env(safe-area-inset-left);right:env(safe-area-inset-right)}   /* full screen app: clear of the camera notch */

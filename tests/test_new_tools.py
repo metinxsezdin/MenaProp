@@ -1056,7 +1056,8 @@ class Companion(Clean):
         st, m, hd = self.req('GET', '/manifest.json')
         self.assertEqual(st, 200)
         self.assertIn('manifest', hd.get('Content-Type', ''))
-        self.assertEqual((m['display'], m['start_url'], m['scope']), ('standalone', '/', '/'))
+        self.assertEqual((m['display'], m['start_url'], m['scope']), ('fullscreen', '/', '/'))
+        self.assertEqual(m['display_override'], ['fullscreen', 'standalone'])
         sizes = {(i['sizes'], i['purpose']) for i in m['icons']}
         self.assertTrue({('192x192', 'any'), ('512x512', 'any'), ('512x512', 'maskable')} <= sizes)
         self.assertTrue(all(i['src'].startswith('data:image/png;base64,') for i in m['icons']))   # no fetch of its own
