@@ -88,7 +88,7 @@ def magick(*args):
 
 SBSAR = os.path.join(HERE, 'designer', 'prop_material.sbsar')
 # graph inputs of prop_material.sbsar (Designer named them by creation order; see designer/build_prop_material.py)
-SBSAR_INPUTS = {'basecolor': 'input', 'ao': 'input_1', 'curvature': 'input_2'}
+SBSAR_INPUTS = {'basecolor': 'input', 'ao': 'input_1', 'curvature': 'input_2', 'grunge': 'input_3'}
 # exposed material parameters (designer/build_prop_material.py) with their defaults and meaning.
 # Scalars that are float4 in the graph are given as one number; colours as [r, g, b] (sRGB 0..1).
 MATERIAL_PARAMS = {
@@ -113,8 +113,18 @@ MATERIAL_PARAMS = {
     'rough_oxide':    (0.68, 'roughness of oxide'),
     'rough_polish':   (0.14, 'roughness of polished edges'),
     'metal_oxide':    (0.6, 'metallic value of oxide'),
+    # grunge (2026-12-07, Naci: slider-driven edge / cavity grunge like his smart material's Oxide_Cavities mask)
+    'grunge_amount':  (0.5, 'how much a noise breaks the oxide in the recesses into patches (0 = even oxide everywhere)'),
+    'grunge_contrast': (0.5, 'soft cloudy patches (0) to sharp spots (1)'),
+    'grunge_scale':   (0.5, 'size of the patches: 0 = big, 1 = fine'),
+    'grunge_seed':    (1.0, 'another random pattern (1..100)'),
+    'edge_wear':      (0.3, 'chips in the polished edges where the noise is dark (0 = clean edges)'),
+    'dirt_amount':    (0.0, 'light dirt over the whole surface where the noise is bright (0 = none)'),
+    'dirt_color':     ([0.16, 0.13, 0.10], 'colour of the surface dirt'),
 }
-FLOAT1 = {'silver_amount', 'oxide_amount', 'polish_amount', 'nonmetal_tint_amount'}
+FLOAT1 = {'silver_amount', 'oxide_amount', 'polish_amount', 'nonmetal_tint_amount', 'grunge_amount', 'edge_wear', 'dirt_amount'}
+# not values of the graph: they choose the noise texture run_prop makes (grunge_png) and its contrast levels
+NOISE_PARAMS = {'grunge_scale', 'grunge_seed'}
 # set by auto_material per prop, not offered to the user: min/median of the base colour per channel, so the prop's own
 # metal tint counts as grey when the graph measures colourfulness (the generator's silver is never neutral)
 HIDDEN_PARAMS = {'sat_balance': [1.0, 1.0, 1.0]}
@@ -127,6 +137,21 @@ def material_values(params):
     for k, v in (params or {}).items():
         if k not in MATERIAL_PARAMS and k not in HIDDEN_PARAMS:
             raise SystemExit('unknown material parameter: %s' % k)
+        if k in NOISE_PARAMS:
+            try:
+                float(v)
+            except (TypeError, ValueError):
+                raise SystemExit('%s must be a number' % k)
+            continue
+        if k == 'grunge_contrast':                 # one slider -> the noise levels' in-low / in-high around the middle
+            try:
+                c = min(max(float(v), 0.0), 1.0)
+            except (TypeError, ValueError):
+                raise SystemExit('grunge_contrast must be a number')
+            half = 0.5 * (1.0 - 0.94 * c)
+            out.append('grunge_low@%s' % ','.join(['%.4f' % (0.5 - half)] * 4))
+            out.append('grunge_high@%s' % ','.join(['%.4f' % (0.5 + half)] * 4))
+            continue
         default = MATERIAL_PARAMS[k][0] if k in MATERIAL_PARAMS else HIDDEN_PARAMS[k]
         if isinstance(default, list):
             if not (isinstance(v, (list, tuple)) and len(v) == 3):
@@ -180,8 +205,49 @@ def _concept_image(out_dir):
     return None
 
 
+def grunge_png(folder, scale=0.5, seed=1):
+    """A tileable grunge noise (fractal value noise, 1024 px, grey) for the material's grunge input; made once per
+    scale and seed and kept in the folder. scale 0 = big patches, 1 = fine spots."""
+    scale = min(max(float(scale), 0.0), 1.0)
+    seed = int(min(max(float(seed), 1), 100))
+    path = os.path.join(folder, '_grunge_s%03d_r%03d.png' % (round(scale * 100), seed))
+    if os.path.isfile(path):
+        return path
+    import numpy as np
+    from PIL import Image
+    n, rnd = 1024, np.random.default_rng(seed)
+    cells = int(round(3 + scale * 29))          # noise cells across the texture at the first octave
+    img, amp, total = np.zeros((n, n)), 1.0, 0.0
+    for octave in range(6):
+        c = cells * 2 ** octave
+        if c > n // 2:
+            break
+        grid = rnd.random((c, c))
+        t = np.arange(n) * c / n
+        i0 = np.floor(t).astype(int) % c
+        i1 = (i0 + 1) % c                           # wraps: the noise tiles
+        f = t - np.floor(t)
+        f = f * f * (3 - 2 * f)
+        rows = grid[i0][:, i0] * (1 - f)[None, :] + grid[i0][:, i1] * f[None, :]
+        rows2 = grid[i1][:, i0] * (1 - f)[None, :] + grid[i1][:, i1] * f[None, :]
+        img += amp * (rows * (1 - f)[:, None] + rows2 * f[:, None])
+        total += amp
+        amp *= 0.5
+    img /= total
+    img = (img - img.min()) / max(img.max() - img.min(), 1e-6)
+    Image.fromarray((img * 255).astype('uint8'), 'L').save(path)
+    return path
+
+
 def _sbsrender(sbsrender, inputs, out_dir, name, size, values):
     """One render of the three material maps; returns {map: file} or raises."""
+    if 'grunge' not in inputs:                         # the grunge noise, next to the bake maps
+        v = values or {}
+        inputs = dict(inputs, grunge=grunge_png(os.path.dirname(os.path.abspath(inputs['ao'])),
+                                               v.get('grunge_scale', MATERIAL_PARAMS['grunge_scale'][0]),
+                                               v.get('grunge_seed', MATERIAL_PARAMS['grunge_seed'][0])))
+        values = dict(v)
+        values.setdefault('grunge_contrast', MATERIAL_PARAMS['grunge_contrast'][0])
     cmd = [sbsrender, 'render', '--input', SBSAR, '--input-graph', 'pkg://PropMaterial',
            '--set-value', '$outputsize@%d,%d' % (size, size), '--output-path', out_dir,
            '--output-name', name + '_{outputNodeName}', '--output-format', 'png']

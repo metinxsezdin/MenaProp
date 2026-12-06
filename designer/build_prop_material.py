@@ -147,8 +147,23 @@ cavity = node('blur', 'cavity_mask', 600, 400, intensity=('float', 0.6))
 link(cav_raw, cavity, 'input1')
 edges = levels(cv, 'edges_mask', 400, 600, 0.55, 0.75)
 expose(edges, 'levelinlow', 'edge_low')                 # lower = more of the raised parts count as edges
-cav_metal = blend(cavity, metal, 'cavity_on_metal', 800, 300, MULTIPLY)
-edge_metal = blend(edges, metal, 'edges_on_metal', 800, 600, MULTIPLY)
+cav_clean = blend(cavity, metal, 'cavity_on_metal', 800, 300, MULTIPLY)
+edge_clean = blend(edges, metal, 'edges_on_metal', 800, 600, MULTIPLY)
+# grunge (2026-12-07, Naci: slider-driven edge / cavity grunge, like the mask builder grunge in his smart material's
+# Oxide_Cavities layer): a tileable noise made per prop by run_prop (its spot size is grunge_scale), its contrast by
+# levels (run_prop turns grunge_contrast into grunge_low / grunge_high). The noise breaks the oxide in the hollows up
+# into patches (grunge_amount), chips the polished edges (edge_wear) and can lay light dirt over the surface
+# (dirt_amount, off by default).
+gr_in = node('input_grayscale', 'grunge', 0, 800)
+gr = levels(gr_in, 'grunge_levels', 200, 800, 0.35, 0.65)
+expose(gr, 'levelinlow', 'grunge_low')
+expose(gr, 'levelinhigh', 'grunge_high')
+cav_patchy = blend(gr, cav_clean, 'cavity_patchy', 950, 250, MULTIPLY)
+cav_metal = blend(cav_patchy, cav_clean, 'cavity_grunge', 1050, 300, COPY, None, 0.5)
+expose(cav_metal, 'opacitymult', 'grunge_amount')        # 0 = even oxide in every hollow, 1 = only in the noise's patches
+edge_chipped = blend(gr, edge_clean, 'edges_chipped', 950, 650, MULTIPLY)
+edge_metal = blend(edge_chipped, edge_clean, 'edges_wear', 1050, 600, COPY, None, 0.3)
+expose(edge_metal, 'opacitymult', 'edge_wear')           # 0 = clean polished edges, 1 = chipped where the noise is dark
 
 # base colour
 silver = levels(bc, 'silver_lift', 400, -200, 0.15, 0.75, 0.45, 0.95)
@@ -159,8 +174,11 @@ oxide = value('oxide_colour', 1000, 100, 'oxide_color', rgb=(0.11, 0.095, 0.08))
 bc2 = blend(oxide, bc1, 'oxide_in_cavities', 1200, 0, COPY, cav_metal, 0.85)
 expose(bc2, 'opacitymult', 'oxide_amount')
 polish = value('polished_colour', 1200, 200, 'polish_color', rgb=(0.96, 0.96, 0.94))
-bc3 = blend(polish, bc2, 'polished_edges', 1400, 100, COPY, edge_metal, 0.5)
-expose(bc3, 'opacitymult', 'polish_amount')
+bc3p = blend(polish, bc2, 'polished_edges', 1400, 100, COPY, edge_metal, 0.5)
+expose(bc3p, 'opacitymult', 'polish_amount')
+dirt = value('dirt_colour', 1400, 250, 'dirt_color', rgb=(0.16, 0.13, 0.10))
+bc3 = blend(dirt, bc3p, 'surface_dirt', 1550, 150, COPY, gr, 0.0)
+expose(bc3, 'opacitymult', 'dirt_amount')                # light dirt over the surface where the noise is bright
 # free recolour of the non-metal parts: tinted = luminance / nonmetal_tint_norm * nonmetal_tint. run_prop sets
 # nonmetal_tint_norm to the luminance of the tint colour, so the original luminance is kept (highlights clip to white).
 lum_rgb = blend(uniform('tint_white', 1250, 350, rgb=(1.0, 1.0, 1.0)), uniform('tint_black', 1250, 450, rgb=(0.0, 0.0, 0.0)),

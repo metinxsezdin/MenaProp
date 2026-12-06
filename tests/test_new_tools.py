@@ -1256,3 +1256,32 @@ class IdMap(Clean):
             self.assertEqual(job.id_map, 'C:/x/obj_id.png')
             job2 = pf.job_from_dict({'mesh': 'a.fbx', 'out_dir': 'out', 'name': 'obj'})
             self.assertEqual(job2.id_map, '')
+
+
+class Grunge(Clean):
+    """The Designer material's grunge: a tileable noise made per scale / seed, one contrast slider for two levels."""
+
+    def test_noise_is_tileable_cached_and_seeded(self):
+        import numpy as np
+        from PIL import Image
+        import run_prop
+        d = os.path.join(server.APP_DIR, 'gr')
+        os.makedirs(d, exist_ok=True)
+        p = run_prop.grunge_png(d, 0.5, 1)
+        self.assertEqual(run_prop.grunge_png(d, 0.5, 1), p)                       # made once
+        a = np.asarray(Image.open(p), dtype=float)
+        self.assertEqual(a.shape, (1024, 1024))
+        self.assertLess(abs(a[0] - a[-1]).mean(), 12)                             # the edges meet: it tiles
+        self.assertLess(abs(a[:, 0] - a[:, -1]).mean(), 12)
+        self.assertGreater(a.std(), 20)                                           # not flat
+        q = np.asarray(Image.open(run_prop.grunge_png(d, 0.5, 2)), dtype=float)
+        self.assertGreater(abs(a - q).mean(), 10)                                 # another seed, another pattern
+
+    def test_contrast_becomes_levels_and_noise_values_are_not_sent(self):
+        import run_prop
+        out = run_prop.material_values({'grunge_contrast': 1.0, 'grunge_scale': 0.3, 'grunge_seed': 7, 'edge_wear': 0.5})
+        self.assertIn('grunge_low@0.4700,0.4700,0.4700,0.4700', out)
+        self.assertIn('grunge_high@0.5300,0.5300,0.5300,0.5300', out)
+        self.assertIn('edge_wear@0.5000', out)
+        self.assertFalse([x for x in out if x.startswith(('grunge_scale', 'grunge_seed'))])
+        self.assertEqual(run_prop.SBSAR_INPUTS['grunge'], 'input_3')
