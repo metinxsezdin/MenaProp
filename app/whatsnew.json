@@ -8,6 +8,12 @@
      "title": "Quieter phone page",
      "text": "On a phone the top and bottom system bars take the page's grey, and the credits fit next to the bell.",
      "how": "Open the companion page on the phone."
+    },
+    {
+     "title": "Companion on another PC",
+     "text": "A new PC of the team needs only its own address and tunnel token: the Cloudflare Access team name and AUD tag come from the project drive, and the next free address (mp2, mp3…) is suggested.",
+     "target": "#bellBtn",
+     "how": "Bell menu, Companion (iPad)…"
     }
    ]
   },

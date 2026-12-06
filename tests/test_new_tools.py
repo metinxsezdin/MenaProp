@@ -1068,6 +1068,30 @@ class Companion(Clean):
         self.assertIn('rel="manifest" href="/manifest.json" crossorigin="use-credentials"', page)
         self.assertEqual(self.req('GET', '/manifest.json', access=False)[0], 403)        # still behind Access
 
+    def test_a_new_pc_gets_the_team_s_access_settings_from_the_drive(self):
+        import tempfile
+        drive = tempfile.mkdtemp(dir=server.APP_DIR)
+        with mock.patch.dict(server.SHARE, {'on': True, 'dir': drive}):
+            server.settings_set(companion={})
+            server.companion_act({'action': 'set', 'host': 'mp1.example.com', 'team': 'mteam', 'aud': 'a' * 64,
+                                  'token': 'eyJ' + 'b' * 60, 'on': False})
+            with open(os.path.join(drive, 'companion_team.json'), encoding='utf-8') as f:
+                shared_text = f.read()
+            self.assertIn('mteam', shared_text)
+            self.assertNotIn('eyJ' + 'b' * 60, shared_text)                     # never the tunnel token
+            with open(os.path.join(drive, 'companion_pcs.json'), 'w', encoding='utf-8') as f:
+                json.dump({'pcs': [{'machine': 'PC-A', 'host': 'mp1.example.com', 't': 0}]}, f)
+            server.settings_set(companion={})                                    # another PC: nothing of its own
+            c = server.companion_settings()
+            self.assertEqual((c['team'], c['aud'], c['team_from_drive']), ('mteam', 'a' * 64, True))
+            pub = server.companion_public()
+            self.assertEqual(pub['suggest_host'], 'mp2.example.com')
+            self.assertTrue(pub['team_from_drive'])
+            server.settings_set(companion={'team': 'other', 'aud': 'c' * 64})    # its own values win
+            self.assertEqual(server.companion_settings()['team'], 'other')
+        server.settings_set(companion={})
+        self.assertNotIn('team', server.companion_settings())                     # sharing off: nothing from a drive
+
     def test_pairing_codes_are_one_time_and_limited(self):
         self.assertEqual(self.req('POST', '/api/pair', {'code': '123456'})[0], 400)       # no code open
         code = self.remote.pair_start()['code']

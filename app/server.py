@@ -4935,8 +4935,59 @@ CLOUDFLARED_DL = 'https://github.com/cloudflare/cloudflared/releases/download/'
 
 
 def companion_settings():
+    """This PC's companion settings; the team's Access name and AUD tag come from the project drive when this PC has
+    none of its own (companion_team.json, written by the PC that set them), so a new PC needs only its address and token."""
     c = settings_get().get('companion')
-    return c if isinstance(c, dict) else {}
+    c = dict(c) if isinstance(c, dict) else {}
+    if not (c.get('team') and c.get('aud')):
+        t = companion_team()
+        if t:
+            c['team'] = c.get('team') or t['team']
+            c['aud'] = c.get('aud') or t['aud']
+            c['team_from_drive'] = True
+    return c
+
+
+def companion_team_path():
+    return os.path.join(SHARE['dir'], 'companion_team.json') if SHARE['on'] and SHARE['dir'] else None
+
+
+def companion_team(write=None):
+    """The team's Cloudflare Access name and AUD tag on the project drive (not secrets: names, no keys or tokens)."""
+    p = companion_team_path()
+    if not p:
+        return None
+    if write:
+        try:
+            tmp = p + '.%s.tmp' % uuid.uuid4().hex[:6]
+            with open(tmp, 'w', encoding='utf-8') as f:
+                json.dump({'team': write['team'], 'aud': write['aud'], 'by': shared.me(), 't': int(time.time())}, f, indent=1)
+            os.replace(tmp, p)
+        except OSError:
+            pass
+        return write
+    try:
+        with open(p, encoding='utf-8') as f:
+            d = json.load(f)
+    except (OSError, ValueError):
+        return None
+    t, a = str(d.get('team') or ''), str(d.get('aud') or '')
+    if re.fullmatch(r'[a-z0-9-]{1,63}', t) and re.fullmatch(r'[0-9a-f]{32,128}', a):
+        return {'team': t, 'aud': a}
+    return None
+
+
+def companion_suggest_host():
+    """The next free mpN address under the domain the team's other PCs use (mp1.example.com -> mp2.example.com)."""
+    hosts = [x.get('host') or '' for x in companion_pcs()]
+    m = next((re.fullmatch(r'mp(\d+)\.(.+)', h) for h in hosts if re.fullmatch(r'mp\d+\..+', h)), None)
+    if not m:
+        return ''
+    used = {int(re.fullmatch(r'mp(\d+)\..+', h).group(1)) for h in hosts if re.fullmatch(r'mp\d+\..+', h)}
+    n = 1
+    while n in used:
+        n += 1
+    return 'mp%d.%s' % (n, m.group(2))
 
 
 def devices_path():
@@ -4999,6 +5050,8 @@ def companion_pcs_cached():
 def companion_start():
     """Run the tunnel when the companion is on and everything for it is there (at start and after a change)."""
     c = companion_settings()
+    if c.get('team') and c.get('aud') and not c.get('team_from_drive') and companion_team_path()             and not os.path.isfile(companion_team_path()):
+        companion_team(write={'team': c['team'], 'aud': c['aud']})     # set before this was shared: share it now
     if not c.get('on'):
         remote.tunnel_stop()
         return
@@ -5040,7 +5093,8 @@ def install_cloudflared():
 def companion_public():
     c = companion_settings()
     return {'on': bool(c.get('on')), 'host': c.get('host') or '', 'token_set': bool(c.get('token')), 'port': COMPANION_PORT[0],
-            'team': c.get('team') or '', 'aud': c.get('aud') or '',
+            'team': c.get('team') or '', 'aud': c.get('aud') or '', 'team_from_drive': bool(c.get('team_from_drive')),
+            'suggest_host': '' if c.get('host') else companion_suggest_host(),
             'cloudflared': os.path.isfile(CLOUDFLARED), 'install': machine.INSTALLS.get('cloudflared'),
             'tunnel': {k: remote.TUNNEL[k] for k in ('state', 'error')}, 'devices': remote.public(devices_path()),
             'shared': bool(SHARE['on'] and SHARE['dir']), 'pcs': companion_pcs()}
@@ -5066,6 +5120,9 @@ def companion_act(d):
             if a2 and not re.fullmatch(r'[0-9a-f]{32,128}', a2):
                 raise ValueError('The AUD tag is the long hex text on the Access application page.')
             c['aud'] = a2
+        c.pop('team_from_drive', None)
+        if c.get('team') and c.get('aud') and ('team' in d or 'aud' in d):
+            companion_team(write={'team': c['team'], 'aud': c['aud']})   # the team's other PCs get them from the drive
         if 'on' in d:
             c['on'] = bool(d.get('on'))
         settings_set(companion=c)

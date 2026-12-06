@@ -605,6 +605,10 @@ Three locks:
   wait for their OK there), App notes, results, thumbnails and the 3D view. New objects, setup, updates, deleting,
   renaming, folders, Prism forms and the companion settings answer 403.
 
+**A new PC of the team** needs only its address and its tunnel token: the team's Access name and AUD tag are kept on
+the project drive (`companion_team.json`, written by the PC that set them; names only, no keys or tokens) and filled in
+by themselves, and the dialog suggests the next free address (`mp1` taken -> `mp2.<domain>`).
+
 The open PCs are listed on the project drive (`companion_pcs.json`, every 5 minutes); a companion page shows a bar at
 the bottom with the PC it is on and the other open ones to switch to. The page can be added to the iPad's home screen
 (a web app manifest). Tests: `tests/test_new_tools.py` class Companion.
