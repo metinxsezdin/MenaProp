@@ -1708,3 +1708,10 @@ body.remote .nhint{display:none}                                 /* keyboard hin
 body.remote .fview:not([data-look="dark"]){background:#ececec!important}
 body.remote .fview:not([data-look="dark"]) .fvbg,body.remote .fview:not([data-look="dark"]) .fvvig{display:none}
 body.remote .fview{top:env(safe-area-inset-top);bottom:env(safe-area-inset-bottom);left:env(safe-area-inset-left);right:env(safe-area-inset-right)}   /* full screen app: clear of the camera notch */
+/* inside the MenaProp Android app (android/): it draws under transparent system bars and tells the page their sizes
+   as --sai-top/right/bottom/left (env(safe-area-inset-*) is not reliable in a WebView), so keep clear of them */
+html.mpapp body.remote .app{padding:max(12px,var(--sai-top,0px)) max(12px,var(--sai-right,0px)) max(12px,var(--sai-bottom,0px)) max(12px,var(--sai-left,0px))}
+html.mpapp body.remote .view.open{padding:max(12px,var(--sai-top,0px)) max(12px,var(--sai-right,0px)) max(12px,var(--sai-bottom,0px)) max(12px,var(--sai-left,0px))}
+html.mpapp body.remote #remoteTabs{padding-bottom:calc(6px + var(--sai-bottom,0px))}
+html.mpapp body.remote .fview{top:var(--sai-top,0px);bottom:var(--sai-bottom,0px);left:var(--sai-left,0px);right:var(--sai-right,0px)}
+html.mpapp body.remote .dlg{padding-top:calc(24px + var(--sai-top,0px));padding-bottom:calc(24px + var(--sai-bottom,0px))}
