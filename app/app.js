@@ -2978,8 +2978,10 @@ if (REMOTE) {
     themeMeta.content = dark ? '#1a1a1a' : '#ececec';
   }).observe(fvEl, {attributes: true, attributeFilter: ['hidden', 'data-look', 'class']});
   // iPhone notch / home-indicator safe areas, enabled for companion devices only so desktop index.html stays unchanged
+  // only in the installed app: in a normal Chrome tab viewport-fit=cover is reported to break Android's install sheet
   const vp = document.querySelector('meta[name="viewport"]');
-  if (vp && !/viewport-fit/.test(vp.content)) vp.content += ', viewport-fit=cover';
+  const installed = matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches;
+  if (vp && installed && !/viewport-fit/.test(vp.content)) vp.content += ', viewport-fit=cover';
   // narrow-screen bottom tab bar (Objects / Chat / 3D)
   const nav = document.createElement('nav');
   nav.id = 'remoteTabs';
