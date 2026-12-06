@@ -5,9 +5,12 @@
 #       files/...                   the small results: concept image, renders, preview model, low-poly FBX, Unity maps
 #       session/<session id>.jsonl  Claude Code's own conversation file: with it Claude remembers the chat elsewhere
 #       busy.json                   which computer is working on the object right now (a chat turn or a job)
-# What never goes there: sign-ins and keys, the per-machine config, the heavy working files (HD model, Painter
-# project, bakes). An object opened on another computer is therefore "partial": you can read and continue its chat,
-# see the results, send it to Prism or export it; the pipeline steps need the computer that made it.
+#       full/...                    the whole working folder (HD model, Painter project, bakes, history), mirrored
+#                                   after every change by the computer that has the object (backup.json says when)
+# What never goes there: sign-ins and keys, the per-machine config. An object opened on another computer is
+# "partial": you can read and continue its chat, see the results, send it to Prism or export it; "Work on it here"
+# takes the working files from full/ (the backup, 2026-12-06: the home computer need not be on) and makes this
+# computer its home.
 # No locking exists on a synced drive: one file per object, the newer record wins, and busy.json tells the others.
 # Standard library only. server.py owns the job list; this module only reads and writes the shared folder.
 import glob
@@ -312,8 +315,48 @@ def handover(sdir):
     return _json(os.path.join(sdir, 'handover.json'))
 
 
-def take_over(sdir, out_dir):
-    """New home: bring the working files in, then remove them from the drive. Returns how many files came."""
+def backup(j, sdir, upd):
+    """The object's whole working folder, mirrored into <sdir>/full on the drive (only files that changed are copied;
+    files that are gone here go there too). backup.json says when, for which record ('upd' = the object's 'updated'),
+    from which computer, and that it is complete. While it runs, backup.json says running. Returns (files, bytes)."""
+    base, info = os.path.join(sdir, 'full'), os.path.join(sdir, 'backup.json')
+    _write(info, {'running': True, 'from': me(), 't': time.time(), 'upd': (_json(info) or {}).get('upd')})
+    keep, n, size = set(), 0, 0
+    for r in working_files(j['out_dir']):
+        src = os.path.join(j['out_dir'], r)
+        if not _copy_newer(src, os.path.join(base, r)) and not os.path.isfile(os.path.join(base, r)):
+            raise OSError('could not copy %s' % r)
+        keep.add(os.path.normcase(r))
+        n += 1
+        size += os.path.getsize(src)
+    for dirpath, _dirs, files in os.walk(base):            # mirror: what was removed here goes from the copy too
+        for f in files:
+            p = os.path.join(dirpath, f)
+            if os.path.normcase(os.path.relpath(p, base)) not in keep:
+                try:
+                    os.remove(p)
+                except OSError:
+                    pass
+    _write(info, {'complete': True, 'from': me(), 't': time.time(), 'upd': upd, 'files': n, 'bytes': size})
+    return n, size
+
+
+def backup_info(sdir):
+    """{complete, from, t, upd, files, bytes} of the last backup, or {running, ...}, or None."""
+    return _json(os.path.join(sdir, 'backup.json'))
+
+
+def _write(path, data):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + '.part'
+    with open(tmp, 'w', encoding='utf-8') as f:
+        json.dump(data, f)
+    os.replace(tmp, path)
+
+
+def take_over(sdir, out_dir, keep=False):
+    """New home: bring the working files in, then remove them from the drive (keep=True: they stay there as the
+    object's backup). Returns how many files came."""
     base, n = os.path.join(sdir, 'full'), 0
     for dirpath, _dirs, files in os.walk(base):
         for f in files:
@@ -325,7 +368,8 @@ def take_over(sdir, out_dir):
             if not os.path.isfile(dst) or os.path.getsize(dst) != os.path.getsize(src):
                 raise OSError('could not copy %s' % os.path.relpath(src, base))
             n += 1
-    shutil.rmtree(base, ignore_errors=True)
+    if not keep:
+        shutil.rmtree(base, ignore_errors=True)
     try:
         os.remove(os.path.join(sdir, 'handover.json'))
     except OSError:

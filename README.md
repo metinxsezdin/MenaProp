@@ -443,9 +443,16 @@ missing, the app starts a new Claude session and gives it the written conversati
 
 - Every object has one **home**: the computer with its working files (HD model, Painter project, bakes). On the other
   computers you can read and continue the chat, look at the result, send it to Prism and export it; the library marks
-  such objects with a small screen. To change it elsewhere, use **Work on it here** in the object's menu: the home
-  computer (MenaProp must be open there) copies the working files to the drive, the asking computer brings them in
-  and becomes the home, and the files leave the drive again. One home at a time, so the files never fork.
+  such objects with a small screen. To change it elsewhere, use **Work on it here** in the object's menu: the files
+  come from the object's **backup** on the drive and the asking computer becomes the home. One home at a time, so the
+  files never fork.
+- **Backup of the working files** (2026-12-06): the home computer mirrors the object's whole working folder (HD model,
+  Painter project, bakes, history; not old attempts) into `<object id>\full\` after every change, never while a job or
+  chat turn runs, one object at a time, at most every 2 minutes per object; only changed files are copied, and files
+  removed at home go from the copy too. `backup.json` says when, from which computer and for which record. So the home
+  computer does not have to be on for **Work on it here**, and the team's project drive always holds a full copy
+  (about 300-400 MB per object at 4K). The object's header says "backed up 2 min ago" / "backing up to the drive…".
+  An object without a backup yet: the home computer is asked to hand it over as before (it needs MenaProp open).
 - No locking exists on a synced drive. One file per object, the newer record wins, and while one computer runs a job or
   a chat turn on an object the others refuse to chat on it ("in use on ...").
 - "Remove from list" hides the object on this computer only; it stays on the drive for the others.

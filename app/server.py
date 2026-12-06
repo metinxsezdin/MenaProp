@@ -3805,8 +3805,68 @@ def partial_guard(j):
         raise ValueError(PARTIAL_MSG % j['home'])
 
 
+# ---- backup of the working files on the drive (2026-12-06, "B"): the computer that has an object mirrors its whole
+# working folder into <object>/full on the drive after every change (not while it runs), one object at a time, at most
+# every 2 minutes per object. Another computer then takes the object from there, also when the home computer is off.
+BACKUP = {'busy': None, 'last': {}, 'info': {}}
+BACKUP_EVERY = 120
+
+
+def backup_due(j, sdir):
+    info = shared.backup_info(sdir) or {}
+    BACKUP['info'][j['id']] = info
+    if BACKUP['busy'] or info.get('running') and time.time() - (info.get('t') or 0) < 3600:
+        return False
+    return info.get('upd') != j.get('updated') and time.time() - BACKUP['last'].get(j['id'], 0) > BACKUP_EVERY
+
+
+def backup_run(j, sdir, upd):
+    jid = j['id']
+    try:
+        n, size = shared.backup(j, sdir, upd)
+        BACKUP['info'][jid] = shared.backup_info(sdir) or {}
+    except OSError as e:
+        BACKUP['info'][jid] = {'error': str(e)[:200], 't': time.time()}
+    finally:
+        BACKUP['busy'] = None
+        BACKUP['last'][jid] = time.time()
+
+
+def backup_public(j):
+    """What the app shows about the object's backup on the drive."""
+    i = BACKUP['info'].get(j['id']) or {}
+    if not SHARE['on'] or away(j):
+        return None
+    if BACKUP['busy'] == j['id'] or i.get('running'):
+        return {'state': 'running'}
+    if i.get('error'):
+        return {'state': 'error', 'error': i['error']}
+    if i.get('complete'):
+        return {'state': 'ok' if i.get('upd') == j.get('updated') else 'behind', 't': int((i.get('t') or 0) * 1000),
+                'files': i.get('files'), 'bytes': i.get('bytes')}
+    return {'state': 'none'}
+
+
+def takeover_from_backup(j, sdir, info):
+    try:
+        shared.set_busy(sdir, 'taking over')
+        n = shared.take_over(sdir, j['out_dir'], keep=True)
+        old = j.get('home')
+        update(j, home=shared.me(), takeover=None)
+        when = time.strftime('%d %b %H:%M', time.localtime(info.get('t') or 0))
+        log(j, 'Taken from the backup on the drive (%d files, backed up %s on %s)' % (n, when, info.get('from') or old))
+        chat_note(j, 'This object is on this computer now, from its backup on the drive (made %s on %s).' % (when, info.get('from') or old))
+    except OSError as e:
+        update(j, takeover=None)
+        chat_note(j, 'Taking the object from the backup failed: %s' % str(e)[:200])
+    finally:
+        shared.clear_busy(sdir)
+        SHARE_WAKE.set()
+
+
 def takeover_ask(j):
-    """POST /api/jobs/<id>/takeover: ask the object's home computer for its working files."""
+    """POST /api/jobs/<id>/takeover: the working files come from the object's backup on the drive when there is a
+    complete one (the home computer need not be on); without one, the home computer is asked to hand them over."""
     sdir = share_dir(j)
     if not sdir:
         raise ValueError('Turn on "Share on the project drive" first.')
@@ -3815,9 +3875,14 @@ def takeover_ask(j):
     b = shared.busy_elsewhere(sdir)
     if b:
         raise ValueError('This object is in use on %s right now (%s). Ask again when it is done.' % (b['who'], b['what']))
+    info = shared.backup_info(sdir) or {}
+    if info.get('complete') and os.path.isdir(os.path.join(sdir, 'full')):
+        update(j, takeover={'from': 'backup', 't': now_ms()})
+        threading.Thread(target=takeover_from_backup, args=(j, sdir, info), daemon=True).start()
+        return 'Taking it from its backup on the drive (%.0f MB): it works here in a moment.' % ((info.get('bytes') or 0) / 1e6)
     shared.ask(sdir)
     SHARE_WAKE.set()
-    return 'Asked %s. It hands the object over as soon as MenaProp is open there.' % j['home']
+    return 'No backup on the drive yet: asked %s. It hands the object over as soon as MenaProp is open there.' % j['home']
 
 
 def share_local_dir(name):
@@ -3934,11 +3999,15 @@ def share_sync():
                     chat_note(j, 'Handed over to %s: the working files are there now.' % w['who'])
                     shared.clear_busy(sdir)
                 elif h and h.get('to') == shared.me() and j.get('home') == shared.me():
-                    n = shared.take_over(sdir, j['out_dir'])          # it is ours now: bring the working files in
+                    n = shared.take_over(sdir, j['out_dir'], keep=True)   # it is ours now: bring the working files in
                     log(j, 'Taken over from %s (%d files)' % (h.get('from'), n))
                     chat_note(j, 'This object is on this computer now (from %s).' % h.get('from'))
                     update(j, takeover=None)
                 SHARE['want'][jid] = (shared.want(sdir) or {}).get('who')
+            # backup of the working files: after a change, not while it runs, one object at a time
+            if jid in remote and not working and not away(j) and backup_due(j, sdir) and not j.get('takeover'):
+                BACKUP['busy'] = jid
+                threading.Thread(target=backup_run, args=(j, sdir, j.get('updated')), daemon=True).start()
             upd = j.get('updated') or 0
             if SHARE['pushed'].get(jid) != upd and upd >= SHARE['remote_upd'].get(jid, 0) and not (away(j) and jid not in remote):
                 with LOCK:
@@ -4088,6 +4157,7 @@ def public(j):
                    'file': 'parts/' + x['file']} for x in pl]
     d['files'] = files
     d['edit'] = edit_state(j)
+    d['backup'] = backup_public(j)
     return d
 
 

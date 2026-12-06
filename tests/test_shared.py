@@ -183,11 +183,61 @@ class ServerSharingTests(unittest.TestCase):
         self.assertIn('Share on the project drive', str(e.exception))
         drive = os.path.join(self.tmp, 'drive'); os.makedirs(drive)
         with mock.patch.dict(server.SHARE, {'on': True, 'dir': drive}):
-            self.assertIn('Asked PC-A / x', server.takeover_ask(j))
+            self.assertIn('asked PC-A / x', server.takeover_ask(j))                 # no backup on the drive yet
             self.assertEqual(shared.want(os.path.join(drive, j['id']))['who'], shared.me())
             j['home'] = shared.me()
             with self.assertRaises(ValueError):
                 server.takeover_ask(j)
+
+    def test_taken_from_the_backup_when_the_home_computer_is_off(self):
+        """B (2026-12-06): the home computer keeps a backup of the working files on the drive; another computer takes
+        the object from it without asking anyone, and the backup stays."""
+        drive = os.path.join(self.tmp, 'drive'); os.makedirs(drive)
+        home = make_job(self.tmp)
+        sdir = os.path.join(drive, home['id'])
+        with mock.patch.object(shared, 'me', lambda: 'PC-A / x'):
+            n, size = shared.backup(home, sdir, home['updated'])
+        self.assertEqual((n, shared.backup_info(sdir)['complete'], shared.backup_info(sdir)['upd']), (4, True, 2000))
+        os.remove(os.path.join(home['out_dir'], 'substance', 'lamp1_Normal.png'))      # removed at home: gone from the copy
+        with mock.patch.object(shared, 'me', lambda: 'PC-A / x'):
+            shared.backup(home, sdir, 2500)
+        self.assertFalse(os.path.exists(os.path.join(sdir, 'full', 'substance', 'lamp1_Normal.png')))
+        self.assertEqual(shared.backup_info(sdir)['upd'], 2500)
+
+        there = os.path.join(self.tmp, 'pc_b', 'lamp1_tripo')
+        os.makedirs(there)
+        b = dict(home, out_dir=there, home='PC-A / x', chat=[])                 # the partial object on computer B
+
+        class Now:
+            def __init__(self, target, args=(), daemon=None):
+                self.t, self.a = target, args
+
+            def start(self):
+                self.t(*self.a)
+        with mock.patch.dict(server.SHARE, {'on': True, 'dir': drive}), mock.patch.object(server.threading, 'Thread', Now), \
+                mock.patch.object(server, 'update', lambda j, **kw: j.update(kw)), mock.patch.object(server, 'log', lambda *a: None), \
+                mock.patch.object(server, 'chat_note', lambda j, t: j['chat'].append({'role': 'note', 'text': t})):
+            note = server.takeover_ask(b)
+        self.assertIn('from its backup', note)
+        self.assertEqual(b['home'], shared.me())
+        self.assertTrue(os.path.isfile(os.path.join(there, 'source', 'lamp1_high_src.glb')))
+        self.assertTrue(os.path.isdir(os.path.join(sdir, 'full')))                       # the backup stays on the drive
+        self.assertIn('from its backup on the drive', b['chat'][-1]['text'])
+
+    def test_backup_is_due_after_a_change_and_not_too_often(self):
+        drive = os.path.join(self.tmp, 'drive'); os.makedirs(drive)
+        j = make_job(self.tmp)
+        sdir = os.path.join(drive, j['id'])
+        with mock.patch.dict(server.BACKUP, {'busy': None, 'last': {}, 'info': {}}):
+            self.assertTrue(server.backup_due(j, sdir))                                  # never backed up
+            server.backup_run(j, sdir, j['updated'])
+            self.assertFalse(server.backup_due(j, sdir))                                 # up to date
+            j['updated'] = 9999
+            self.assertFalse(server.backup_due(j, sdir))                                 # changed, but just backed up
+            server.BACKUP['last'][j['id']] = 0
+            self.assertTrue(server.backup_due(j, sdir))
+            with mock.patch.dict(server.SHARE, {'on': True, 'dir': drive}):
+                self.assertEqual(server.backup_public(j)['state'], 'behind')
 
     def test_chat_without_the_conversation_file_gets_the_written_history(self):
         j = make_job(self.tmp)

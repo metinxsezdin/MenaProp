@@ -33,6 +33,12 @@ function select(id) {
 }
 
 // ---------------- left: objects
+function backupText(j) {             // the working files' backup on the project drive (server backup_public)
+  const b = j.backup; if (!b || b.state === 'none') return '';
+  if (b.state === 'running') return ' · backing up to the drive…';
+  if (b.state === 'error') return ' · backup to the drive failed';
+  return b.state === 'ok' ? ` · backed up ${ago(b.t)}` : ` · backup from ${ago(b.t)}, a newer one soon`;
+}
 function statusText(j) {
   if (j.chat_thinking) return 'Claude ' + j.chat_thinking + '…';
   if ((j.chat || []).some(m => m.role === 'confirm' && m.state === 'pending')) return 'Waiting for your approval';
@@ -893,7 +899,7 @@ function renderHead(j) {
   if (!running(j)) items.push('<button data-act="delete" title="Only from this computer’s list: its files, Prism and Unity stay">Remove from list</button>');
   if (!running(j)) items.push('<button class="danger" data-act="deleteall" title="Prism, Unity and the app; asks for its name first">Delete everywhere…</button>');
   return `${f.input ? `<img src="${fileUrl(j, f.input)}" alt="">` : ''}
-    <div><div class="n">${esc(j.name)}${arch ? ' <span class="archtag" title="Hidden in the list and in Prism">Archived</span>' : ''}</div><div class="s">${esc(statusText(j))}${j.busy_on ? ` · in use on ${esc(j.busy_on.who)} (${esc(j.busy_on.what)})` : j.away ? ` · working files on ${esc(j.home)}${j.asked ? ' · asked to bring them here' : ''}` : j.asked ? ` · ${esc(j.asked)} asked for it` : ''}</div></div>
+    <div><div class="n">${esc(j.name)}${arch ? ' <span class="archtag" title="Hidden in the list and in Prism">Archived</span>' : ''}</div><div class="s">${esc(statusText(j))}${j.busy_on ? ` · in use on ${esc(j.busy_on.who)} (${esc(j.busy_on.what)})` : j.takeover && j.takeover.from === 'backup' ? ' · bringing its files from the drive backup…' : j.away ? ` · working files on ${esc(j.home)}${j.asked ? ' · asked to bring them here' : ''}` : j.asked ? ` · ${esc(j.asked)} asked for it` : ''}${backupText(j)}</div></div>
     <span class="sp"></span>
     ${f.glb ? '<button class="hbtn only-narrow" data-act="view3d">3D</button>' : ''}
     ${canRerun && f.maps ? `<button class="hbtn star${j.final ? ' on' : ''}" data-act="final" title="${j.final ? 'Final: approved. Click to take the mark off (its files stay).' : 'Mark as final: approved; its files are copied to the _final folder'}"><svg class="i" viewBox="0 0 24 24"><path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z"/></svg></button>` : ''}
@@ -1110,7 +1116,7 @@ const onAct = async e => {
   $('menu') && $('menu').classList.remove('on');
   if (act === 'gallery') { showTab('img'); $('view').classList.add('open'); return; }
   if (act === 'takeover') {
-    if (!await uiConfirm(`Work on "${j.name}" on this computer?\n\nIts working files (HD model, Painter project, bakes) are on ${j.home}. That computer copies them to the project drive and this one brings them in; it needs MenaProp open there and can take a few minutes. After that, ${j.home} can only read and chat until it takes the object back.`, 'Bring it here')) return;
+    if (!await uiConfirm(`Work on "${j.name}" on this computer?\n\nIts working files (HD model, Painter project, bakes) come from its backup on the project drive, which ${j.home} keeps up to date after every change: ${j.home} does not need to be on. (An object without a backup yet: ${j.home} is asked to hand it over and needs MenaProp open.) It can take a minute or two. After that, ${j.home} can only read and chat until it takes the object back.`, 'Bring it here')) return;
     try { const r = await api(`/api/jobs/${j.id}/takeover`, {}); stick = true; refresh(); if (r.note) alert(r.note); } catch (err) { alert(err.message); }
     return;
   }
