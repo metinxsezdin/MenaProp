@@ -1409,11 +1409,18 @@ async function hfLoadImages(more, force) {
 }
 $('hfBtn').onclick = () => { hfTarget(null); $('hfp').hidden = false; $('hfGateBtn').textContent = 'Connect Higgsfield'; if (!HF_DIRECT) return; if (HFP.projects === null || !HFP.projects.length) hfLoadProjects(false); else { hfRenderProjects(); hfOpenLast(); } };
 $('hfGateBtn').onclick = () => $('hfConnect').onclick();
+$('hfLink').addEventListener('click', async e => {         // the sign-in link, when no browser opened
+  const b = e.target.closest('[data-hfcopy]'); if (!b) return;
+  const inp = $('hfLink').querySelector('input');
+  try { await navigator.clipboard.writeText(inp.value); } catch (x) { inp.select(); document.execCommand('copy'); }
+  b.textContent = 'Copied';
+});
 $('hfClose').onclick = () => { $('hfp').hidden = true; hfTarget(null); };
 let HF_DIRECT = null;
 function hfDirect(on) {
   if (on === HF_DIRECT) return;
   const was = HF_DIRECT; HF_DIRECT = on;
+  if (on) $('hfLink').hidden = true;
   const b = $('hfConnect'); b.hidden = false;
   b.textContent = on ? 'Disconnect' : 'Connect Higgsfield'; b.hidden = !on; $('hfReload').hidden = !on;
   $('hfState').textContent = on ? 'Connected' : 'Not connected'; document.querySelector('#hfp .hffoot').hidden = !on;
@@ -1425,7 +1432,10 @@ function hfDirect(on) {
 $('hfConnect').onclick = async () => {
   try {
     if (HF_DIRECT) { if (await uiConfirm('Disconnect Higgsfield from MenaProp on this computer?')) await api('/api/higgsfield/disconnect', {}); }
-    else { await api('/api/higgsfield/connect', {}); $('hfGateBtn').textContent = 'Approve in your browser…'; }
+    else {
+      const r = await api('/api/higgsfield/connect', {}); $('hfGateBtn').textContent = 'Approve in your browser…';
+      if (r.url) { $('hfLink').hidden = false; $('hfLink').querySelector('input').value = r.url; $('hfLink').querySelector('button').textContent = 'Copy'; }
+    }
     refresh();
   } catch (e) { alert(e.message); }
 };

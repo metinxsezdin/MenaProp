@@ -71,6 +71,41 @@ class SetupTests(unittest.TestCase):
         self.assertEqual(rows['claude']['state'], 'missing')
         self.assertNotIn('tripo-connect', [a['id'] for a in rows['generator']['actions']])
 
+    def prism_project(self):
+        root = tempfile.mkdtemp(prefix='menaprop_pp_')
+        pj = os.path.join(root, 'Nameless_Gate', '00_Pipeline', 'pipeline.json')
+        os.makedirs(os.path.dirname(pj))
+        with open(pj, 'w') as f:
+            f.write('{}')
+        return root, pj
+
+    def test_prism_needs_a_project(self):
+        root, pj = self.prism_project()
+        with mock.patch.object(machine, 'find_prism', lambda: 'C:/Program Files/Prism Pipeline/v2.1.4.3'):
+            row = {r['id']: r for r in server.setup_state()['optional']}['prism']
+            self.assertEqual((row['state'], [a['id'] for a in row['actions']]), ('off', ['prism-pick', 'later:prism']))
+            for picked in (pj, os.path.dirname(pj), os.path.join(root, 'Nameless_Gate')):    # the file, 00_Pipeline, the project
+                self.assertEqual(os.path.normcase(machine.prism_project_file(picked)), os.path.normcase(pj))
+            with mock.patch.object(server, 'prism_library', lambda **k: None):
+                d = server.setup_act({'id': 'prism-set', 'value': os.path.join(root, 'Nameless_Gate')}, 0)
+            row = {r['id']: r for r in d['optional']}['prism']
+            self.assertEqual((row['state'], row['detail']), ('ready', 'Nameless_Gate'))
+            self.assertEqual(os.path.normcase(server.settings_get()['prism_project']), os.path.normcase(pj))
+            with self.assertRaises(ValueError):
+                server.setup_act({'id': 'prism-set', 'value': root}, 0)                      # not a project
+
+    def test_prism_choices_from_prism_and_the_drives(self):
+        root, pj = self.prism_project()
+        with mock.patch.object(server, 'prism_projects', lambda force=False: {'projects': [{'config': pj}, {'config': 'X:/gone/00_Pipeline/pipeline.json'}]}), \
+                mock.patch.object(machine, 'find_prism_projects', lambda: [pj]):
+            d = server.setup_act({'id': 'prism-projects'}, 0)
+        self.assertEqual([(c['name'], os.path.normcase(c['path'])) for c in d['prism_choices']], [('Nameless_Gate', os.path.normcase(pj))])
+
+    def test_higgsfield_link_comes_back(self):
+        with mock.patch.object(server.higgsfield_mcp, 'connect_url', lambda port: 'https://example.invalid/auth?state=x'):
+            d = server.setup_act({'id': 'higgsfield'}, 8766)
+        self.assertEqual(d['link'], {'tool': 'higgsfield', 'url': 'https://example.invalid/auth?state=x'})
+
     def test_later_is_remembered(self):
         d = server.setup_act({'id': 'later:higgsfield'}, 0)
         self.assertEqual({r['id']: r['state'] for r in d['optional']}['higgsfield'], 'later')

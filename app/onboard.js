@@ -81,7 +81,7 @@ function toolState(t, R) {
   if (r.state === 'installing')                   // ImageMagick being downloaded and installed (its detail says how far)
     return {ok, name, status: 'Installing…', acts: [], detail: r.detail, wait: true};
   const status = ok ? 'Patched' : r.state === 'checking' ? 'Checking…' : pending[t.id] ? 'Patching…'
-    : t.opt ? 'Later' : (NOT[t.id] || (/^Found/.test(r.detail) ? 'Start it once' : 'Not found'));
+    : t.opt ? (r.actions.some(a => a.id === 'prism-pick') ? 'No project yet' : 'Later') : (NOT[t.id] || (/^Found/.test(r.detail) ? 'Start it once' : 'Not found'));
   const acts = r.actions.filter(a => !a.id.startsWith('later:') && a.id !== 'recheck');
   if (!ok && /^Found/.test(r.detail)) acts.push({id: 'recheck', label: 'Check again', primary: true});
   return {ok, name, status, acts, detail: r.detail, wait: !ok && !!pending[t.id]};
@@ -163,7 +163,46 @@ async function act(body) {
   let ok = true;
   try { S = await api(body); } catch (e) { err = e.message; ok = false; }
   busy = false; draw();
+  if (ok && S.link) linkBox(S.link);
   return ok;
+}
+// a sign-in page the app opened in the browser: its link to copy, when no browser came up
+function linkBox(l) {
+  let el = document.getElementById('linkBox');
+  if (!el) { el = document.createElement('div'); el.id = 'linkBox'; el.className = 'obox'; document.body.appendChild(el); }
+  el.innerHTML = `<b>${l.tool === 'higgsfield' ? 'Higgsfield' : 'Sign-in'}: the page opened in your browser</b>
+    <small>Did it not open? Copy the link and open it in a browser on this computer (it comes back to this app).</small>
+    <div class="orow"><input readonly value="${esc(l.url)}"><button class="act pri" data-copy>Copy</button><button class="act" data-oclose>×</button></div>`;
+  el.onclick = async e => {
+    if (e.target.closest('[data-oclose]')) { el.remove(); return; }
+    if (e.target.closest('[data-copy]')) {
+      const inp = el.querySelector('input');
+      try { await navigator.clipboard.writeText(inp.value); } catch (x) { inp.select(); document.execCommand('copy'); }
+      e.target.textContent = 'Copied';
+    }
+  };
+}
+// "Pick project…" for Prism: the projects Prism opened lately and the ones on the drives, or a folder of your own
+async function prismPick() {
+  let el = document.getElementById('prismBox');
+  if (!el) { el = document.createElement('div'); el.id = 'prismBox'; el.className = 'obox'; document.body.appendChild(el); }
+  el.innerHTML = '<b>Prism project</b><small>Looking at Prism\'s recent projects and your drives…</small>';
+  let list = [];
+  try { list = (await api({id: 'prism-projects'})).prism_choices || []; } catch (e) { el.innerHTML = `<b>Prism project</b><small>${esc(e.message)}</small>`; }
+  el.innerHTML = `<b>Prism project</b><small>${list.length ? 'The team\'s project (usually on the shared drive):' : 'None was found. Pick its folder (the one with 00_Pipeline in it).'}</small>
+    <div class="olist">${list.map((p, i) => `<button data-pp="${i}" title="${esc(p.path)}"><b>${esc(p.name)}</b><small>${esc(p.where)}</small></button>`).join('')}</div>
+    <div class="orow"><input id="ppPath" placeholder="or a folder: G:\\My Drive\\Project" spellcheck="false"><button class="act" data-ppbrowse>Browse…</button><button class="act pri" data-ppuse>Use</button><button class="act" data-oclose>×</button></div><small class="oerr"></small>`;
+  const use = async v => {
+    if (!v) return;
+    try { S = await api({id: 'prism-set', value: v}); el.remove(); sig = ''; draw(); }
+    catch (e) { el.querySelector('.oerr').textContent = e.message; }
+  };
+  el.onclick = async e => {
+    if (e.target.closest('[data-oclose]')) { el.remove(); return; }
+    const b = e.target.closest('[data-pp]'); if (b) return use(list[+b.dataset.pp].path);
+    if (e.target.closest('[data-ppbrowse]')) { const p = await picker('pick_folder'); if (p) el.querySelector('#ppPath').value = p; return; }
+    if (e.target.closest('[data-ppuse]')) return use(el.querySelector('#ppPath').value.trim());
+  };
 }
 async function picker(kind) {                     // Windows' own file / folder picker when the app window offers it
   try {
@@ -174,7 +213,8 @@ async function picker(kind) {                     // Windows' own file / folder 
 }
 async function runAction(id, toolId) {
   const tool = TOOLS.find(t => t.id === toolId);
-  if (id === 'hunyuan-key') { ask = {act: id, tool: toolId, label: 'Hunyuan key', hint: 'Tencent Cloud Token Hub key', secret: true}; return draw(); }
+  if (id === 'prism-pick') return prismPick();
+  if (id === 'hunyuan-key') { ask ={act: id, tool: toolId, label: 'Hunyuan key', hint: 'Tencent Cloud Token Hub key', secret: true}; return draw(); }
   if (id === 'unity-pick' || id.startsWith('locate:')) {
     const p = await picker(id === 'unity-pick' ? 'pick_folder' : 'pick_file');
     if (p === undefined) {

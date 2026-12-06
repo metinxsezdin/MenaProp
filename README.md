@@ -68,7 +68,13 @@ anyway; the "Open setup" chip in the bell menu brings the screen back while some
 
 Required: Blender, Substance 3D Painter (start it once after installing), Substance 3D Designer, ImageMagick, Claude
 Code signed in with a claude.ai plan, and a model generator (Tripo through Claude Code, or a Hunyuan key).
-Optional: Prism, Unity, Higgsfield. The checks are in `app/machine.py`; they write
+Optional: Prism, Unity, Higgsfield. **Prism** is ready when Prism is installed *and* the team's project is picked:
+"Pick project…" lists the projects Prism opened lately on this computer and the ones found on the drives
+(`<drive>\<project>\00_Pipeline\pipeline.json`, also one folder deeper such as `G:\My Drive\<project>`; each drive
+gets 8 s at most), or takes a folder typed / browsed (the project folder, its 00_Pipeline folder or its
+pipeline.json). A new user has not opened the project in Prism yet, so the drive scan is what finds it.
+**Higgsfield** "Connect" opens the sign-in page in the browser and also shows its link with **Copy**, for when no browser
+came up; the link must be opened on this computer (it comes back to this app), and it works once. The checks are in `app/machine.py`; they write
 `%LOCALAPPDATA%\PropPipeline\config.json` and put the job hook into Painter's startup folder.
 
 **Without Prism** the app works on its own objects: the library shows only what was made here, and the object's main

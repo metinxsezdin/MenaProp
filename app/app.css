@@ -1304,3 +1304,10 @@ input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-
 .vrow .vl{font-size:13px}.vrow .vl small{color:var(--muted);font-size:11px}
 .vrow .vn{font:12px "IBM Plex Mono",Consolas,monospace;padding:5px 7px;border:1px solid var(--line);border-radius:7px;min-width:0}
 .vrow:has(input:checked){border-color:var(--acc)}
+
+/* ---- Higgsfield sign-in link to copy (picker gate) */
+.hflink{display:flex;flex-direction:column;align-items:center;gap:6px;width:min(560px,90%)}
+.hflink small{color:var(--muted);font-size:12px;text-align:center}
+.hflink>div{display:flex;gap:6px;width:100%}
+.hflink input{flex:1;min-width:0;padding:7px 10px;border:1px solid var(--line);border-radius:10px;font:12px "IBM Plex Mono",Consolas,monospace;background:var(--card,#fafaf9)}
+.hflink[hidden]{display:none}

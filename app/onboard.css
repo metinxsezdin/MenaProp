@@ -194,3 +194,15 @@ body.win:not(.maxed) .wingrip{display:block}
 /* nine tools on the shelf */
 .out{width:140px}
 .intro .iver{margin:-18px 0 30px;font-size:13px;color:#8a8a86;min-height:1em}
+
+/* ---- boxes over the rack: a sign-in link to copy, the Prism project chooser (2026-12-06) */
+.obox{position:fixed;left:50%;bottom:28px;transform:translateX(-50%);z-index:40;width:min(640px,92vw);display:flex;flex-direction:column;gap:8px;padding:14px 16px;border-radius:16px;background:#fff;color:var(--ink);box-shadow:0 14px 44px rgba(0,0,0,.22);font-size:12.5px}
+.obox>b{font-size:13.5px}.obox>small{color:#7a7a7a;line-height:1.4}
+.obox .orow{display:flex;gap:6px;align-items:center}
+.obox input{flex:1;min-width:0;padding:7px 10px;border:1px solid #e2e2e2;border-radius:10px;font:12px "IBM Plex Mono",Consolas,monospace;background:#fafaf9}
+.obox .olist{display:flex;flex-direction:column;gap:4px;max-height:40vh;overflow:auto}
+.obox .olist button{display:flex;flex-direction:column;align-items:flex-start;gap:1px;padding:8px 10px;border:1px solid #ececec;border-radius:10px;background:#fff;text-align:left;cursor:pointer;font:inherit}
+.obox .olist button:hover{border-color:var(--acc,#e86a3e)}
+.obox .olist small{color:#8a8a8a;font-size:11px}
+.obox .oerr{color:#c0392b}
+#prismBox{bottom:auto;top:50%;transform:translate(-50%,-50%)}

@@ -3544,9 +3544,34 @@ def setup_state(recheck=False):
         machine.refresh_slow(force=True)
         UNITY_CACHE['data'] = None
     data = machine.checklist(ROOT, hunyuan3d.configured(), unity_status(), higgsfield_mcp.connected(),
-                             s.get('setup_later') or [])
+                             s.get('setup_later') or [], s.get('prism_project') or '')
     data.update(version=VERSION, onboarded=bool(s.get('onboarded')))
     return data
+
+
+def prism_choices():
+    """Prism projects to offer: the ones Prism opened lately on this computer and the ones found on the drives
+    (a new user has not opened the team's project in Prism yet). [{path, name, where}]"""
+    seen, out = set(), []
+    recent = (prism_projects(force=True) or {}).get('projects') or []
+    for p in [x.get('config') if isinstance(x, dict) else x for x in recent] + machine.find_prism_projects():
+        f = machine.prism_project_file(p)
+        if f and os.path.normcase(f) not in seen:
+            seen.add(os.path.normcase(f))
+            root = os.path.dirname(os.path.dirname(f))
+            out.append({'path': f, 'name': os.path.basename(root), 'where': os.path.dirname(root)})
+    return out
+
+
+def prism_project_set(path):
+    """Use this Prism project (its pipeline.json, its folder or its 00_Pipeline folder) for the library and publishing."""
+    f = machine.prism_project_file(path)
+    if not f:
+        raise ValueError('That is not a Prism project: pick the project folder (the one with 00_Pipeline in it) or its pipeline.json.')
+    settings_set(prism_project=f)
+    PRISM_CACHE['data'] = None
+    prism_library(project=f)
+    return f
 
 
 def setup_act(d, port):
@@ -3581,7 +3606,15 @@ def setup_act(d, port):
             raise ValueError('Pick the folder that holds Assets and ProjectSettings.')
         unity_set(d.get('value'))
     elif a == 'higgsfield':
-        webbrowser.open(higgsfield_mcp.connect_url(port))
+        # the sign-in page opens in the browser; the link also comes back, to copy when no browser opened
+        url = higgsfield_mcp.connect_url(port)
+        webbrowser.open(url)
+        return dict(setup_state(), link={'tool': 'higgsfield', 'url': url})
+    elif a == 'prism-projects':                 # the choices for "Pick project…": Prism's recent ones + the drives
+        return dict(setup_state(), prism_choices=prism_choices())
+    elif a == 'prism-set':
+        prism_project_set(d.get('value'))
+        return setup_state(recheck=True)
     elif a == 'done':
         settings_set(onboarded=True)
     else:
@@ -4098,9 +4131,10 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == '/api/master/chatstop':
                 chat_stop('master')
                 return self._send(200, {'ok': True})
-            if u.path == '/api/higgsfield/connect':
-                webbrowser.open(higgsfield_mcp.connect_url(self.server.server_address[1]))
-                return self._send(200, {'ok': True})
+            if u.path == '/api/higgsfield/connect':     # opens the sign-in page; the link comes back to copy as well
+                url = higgsfield_mcp.connect_url(self.server.server_address[1])
+                webbrowser.open(url)
+                return self._send(200, {'ok': True, 'url': url})
             if u.path == '/api/higgsfield/disconnect':
                 higgsfield_mcp.disconnect()
                 with HF_LOCK:                      # nothing of the account stays readable after disconnecting

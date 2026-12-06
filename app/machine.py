@@ -171,6 +171,47 @@ def find_prism():
     return next((r for r in roots if r and os.path.isfile(os.path.join(r, 'Scripts', 'PrismCore.py'))), '')
 
 
+def prism_project_file(path):
+    """The pipeline.json of a Prism project from what the user picked: the file itself, the project folder, its
+    00_Pipeline folder, or any file inside 00_Pipeline. '' when it is not a Prism project."""
+    p = os.path.normpath(str(path or '').strip().strip('"'))
+    if not p or p == '.':
+        return ''
+    cands = [p] if p.lower().endswith('pipeline.json') else []
+    d = p if os.path.isdir(p) else os.path.dirname(p)
+    cands += [os.path.join(d, '00_Pipeline', 'pipeline.json'), os.path.join(d, 'pipeline.json')]
+    if os.path.basename(d).lower() != '00_pipeline':
+        cands.append(os.path.join(os.path.dirname(d), '00_Pipeline', 'pipeline.json'))
+    return next((c for c in cands if os.path.basename(os.path.dirname(c)).lower() == '00_pipeline' and os.path.isfile(c)), '')
+
+
+def find_prism_projects(timeout=8.0):
+    """Prism projects on this computer's drives (the shared drive too): <drive>/<project>/00_Pipeline/pipeline.json,
+    also one folder deeper (Google Drive: G:/My Drive/<project>, G:/Shared drives/<project>). Each drive is looked at in
+    its own thread; a slow or sleeping network drive is given up after `timeout` seconds."""
+    import string
+    found, lock = [], threading.Lock()
+
+    def look(root):
+        pats = [os.path.join(root, '*', '00_Pipeline', 'pipeline.json'), os.path.join(root, '*', '*', '00_Pipeline', 'pipeline.json')]
+        hits = [h for pat in pats for h in glob.glob(pat)]
+        with lock:
+            found.extend(hits)
+    ts = []
+    for letter in string.ascii_uppercase:
+        root = letter + ':\\'
+        if letter in 'AB' or not os.path.exists(root):
+            continue
+        t = threading.Thread(target=look, args=(root,), daemon=True)
+        t.start()
+        ts.append(t)
+    end = time.time() + timeout
+    for t in ts:
+        t.join(max(0.0, end - time.time()))
+    with lock:
+        return sorted({os.path.normpath(h) for h in found if '$recycle' not in h.lower()})
+
+
 def find_git():
     p = shutil.which('git') or shutil.which('bash')
     if p:
@@ -590,7 +631,7 @@ def _act(aid, label, primary=False):
     return {'id': aid, 'label': label, 'primary': primary}
 
 
-def checklist(root, hunyuan_ready, unity, higgsfield, skipped):
+def checklist(root, hunyuan_ready, unity, higgsfield, skipped, prism_project=''):
     """The first-run rows. state: ready / missing / checking; optional rows: ready / off (not set up) / later."""
     cfg = read_config()
     if not cfg.get('runs') or 'sbsrender' not in cfg or 'zbrush' not in cfg:   # first start, or an older config
@@ -669,10 +710,18 @@ def checklist(root, hunyuan_ready, unity, higgsfield, skipped):
                         'Connect your Tripo account, or use a Hunyuan key.',
                         acts + [_act('hunyuan-key', 'Hunyuan key')], why))
     opt = []
-    pr = find_prism()
-    opt.append(_row('prism', 'Prism', 'ready' if pr else ('later' if 'prism' in skipped else 'off'),
-                    os.path.basename(pr) if pr else 'Publishes props to a team project.',
-                    [] if pr else [_act('link:prism', 'Get Prism', True), _act('later:prism', 'Later')], 'Team library'))
+    # Prism: installed, and the team's project picked (its pipeline.json, usually on the shared drive)
+    pr, pp = find_prism(), prism_project if prism_project and os.path.isfile(prism_project) else ''
+    later = 'later' if 'prism' in skipped else 'off'
+    if not pr:
+        opt.append(_row('prism', 'Prism', later, 'Publishes props to a team project.',
+                        [_act('link:prism', 'Get Prism', True), _act('later:prism', 'Later')], 'Team library'))
+    elif not pp:
+        opt.append(_row('prism', 'Prism', later, 'Found (%s). Pick the team\'s Prism project.' % os.path.basename(pr),
+                        [_act('prism-pick', 'Pick project…', True), _act('later:prism', 'Later')], 'Team library'))
+    else:
+        opt.append(_row('prism', 'Prism', 'ready', os.path.basename(os.path.dirname(os.path.dirname(pp))),
+                        [_act('prism-pick', 'Change project…')], 'Team library'))
     opt.append(_row('unity', 'Unity', 'ready' if unity.get('ok') else ('later' if 'unity' in skipped else 'off'),
                     unity.get('project') if unity.get('ok') else 'Point to your Unity project folder.',
                     [] if unity.get('ok') else [_act('unity-pick', 'Connect', True), _act('later:unity', 'Later')],
