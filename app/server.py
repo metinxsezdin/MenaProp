@@ -2505,6 +2505,21 @@ def parts_act(j, d, by, label=None):
         chat_note(j, 'Using the changed low-poly: colour bake, Painter bake, material and maps again (free, a few minutes).')
         return {'ok': True, 'queued': True}
     version_baseline(j)                                  # how it was before, when there is no history yet
+    if a == 'add_part' and d.get('upload'):              # "Add part…" in the History tab: a file from this computer
+        m = re.match(r'data:[^;,]*;base64,(.+)', str(d['upload']), re.S)
+        ext = os.path.splitext(str(d.get('filename') or ''))[1].lower()
+        if not m or ext not in ('.glb', '.fbx', '.obj'):
+            raise ValueError('Pick a .glb, .fbx or .obj file.')
+        data = base64.b64decode(m.group(1))
+        if len(data) > parts.MAX_BYTES:
+            raise ValueError('The file is over 200 MB.')
+        if not re.fullmatch(r'[A-Za-z0-9_]{1,40}', str(d.get('name') or '')):
+            raise ValueError('A part name has letters, digits and _ only (up to 40), e.g. "glass".')
+        rel = os.path.join('work', '_upload_%s%s' % (d['name'], ext))
+        os.makedirs(os.path.join(out, 'work'), exist_ok=True)
+        with open(os.path.join(out, rel), 'wb') as fh:
+            fh.write(data)
+        d = dict(d, file=rel)
     if a == 'add_part':
         f, name = str(d.get('file') or ''), str(d.get('name') or '')
         kind = d.get('kind') or ('glass' if re.search(r'glass|cam', name, re.I) else 'own')   # "glass", "cam": glass
@@ -2679,7 +2694,7 @@ def chat_turn(j, text, full=None, model=None):
         reply, actions, session, meta = chat.run_turn(view, said, MATERIAL_PARAMS, progress, opts)
         if session:
             update(j, chat_session=session)
-        update(j, chat_usage=usage_add(j, meta))
+        update(j, chat_usage=usage_add(j, meta), chat_rev=chat.CAP_REV)    # the update notes were told (chat.update_notes)
         chat_add(j, 'assistant', reply or '(empty reply)', tools=trace[-40:], model=meta.get('model'))
         rig_register(j, started)
         apply_actions(j, actions)

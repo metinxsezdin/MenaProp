@@ -219,6 +219,29 @@ def state_block(j, material_now):
     return '[App state, not from the user: %s]' % json.dumps(st, ensure_ascii=False)
 
 
+# What the app learned to do that an object's earlier conversation does not know. A conversation older than CAP_REV
+# (job['chat_rev'], set after every turn) gets the newer notes inside its next message: instructions in the system
+# prompt alone lost against long old replies saying "the 3D view cannot show it" (Lantern_1, 2026-12-06).
+CAPABILITIES = [
+    (1, 'Substance Designer (sbsrender) works on this computer; "sbsrender is not on this computer" in the Designer '
+        'preview was a bug of the app, fixed.'),
+    (2, 'You can now change the model so that the app shows it: add or remove a separate part with its own material '
+        '(glass, a light, a plain piece) with the actions add_part / remove_part (a .glb, .fbx or .obj file in this '
+        'folder, e.g. a glass you made earlier; the app shows it in the 3D view and sends it to Unity and Prism), and '
+        'give a changed low-poly with use_mesh. Every change becomes a version in the History tab. No pipeline or '
+        'program code has to change for that, and a merged file left next to the results is NOT in the app.'),
+]
+CAP_REV = max(r for r, _ in CAPABILITIES)
+
+
+def update_notes(j):
+    """The notes an existing conversation has not been told yet (none for a new conversation)."""
+    if not j.get('chat_session'):
+        return []
+    rev = j.get('chat_rev') or 0
+    return [t for r, t in CAPABILITIES if r > rev]
+
+
 def run_turn(j, text, material_params, on_progress, opts=None, timeout_s=1800):
     """One chat turn. Returns (reply, actions, session_id, meta). opts: see _claude."""
     exe = tripo_agent.find_claude()
@@ -226,6 +249,10 @@ def run_turn(j, text, material_params, on_progress, opts=None, timeout_s=1800):
         raise RuntimeError('Claude Code not found')
     material_now = dict({k: v[0] for k, v in material_params.items()}, **(j.get('material') or {}))
     msg = text if (opts or {}).get('raw') else state_block(j, material_now) + '\n\n' + text
+    notes = update_notes(j)
+    if notes and not (opts or {}).get('raw'):
+        msg = ('[App update since your earlier replies in this conversation (from the app, not from the user). '
+               'Earlier replies that say otherwise are outdated: do not repeat them. %s]\n\n' % ' '.join(notes)) + msg
     out, session, meta = _claude(exe, msg, system_prompt(material_params), SCHEMA, j['out_dir'], j.get('chat_session'),
                                  on_progress, opts, timeout_s)
     actions = [a for a in (out.get('actions') or []) if isinstance(a, dict) and a.get('type') in ACTIONS]

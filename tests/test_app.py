@@ -641,6 +641,33 @@ class VersionsAndParts(AppTest):
         self.assertEqual(seen, {'rel': 'work/cam.fbx', 'kind': 'glass', 'name': 'cam'})      # no kind given, named glass
         self.assertEqual([(p['name'], p['kind']) for p in server.public(j)['parts']], [('cam', 'glass')])
 
+    def test_add_part_from_a_file_of_this_computer(self):
+        j = self.done_job()
+        up = 'data:application/octet-stream;base64,' + base64.b64encode(self.GLB).decode()
+        server.parts_act(j, {'action': 'add_part', 'name': 'glass', 'kind': 'glass', 'upload': up, 'filename': 'Lantern_1_glass.glb'}, 'you')
+        self.assertEqual([(p['name'], p['kind'], p['by']) for p in server.public(j)['parts']], [('glass', 'glass', 'you')])
+        for bad in ({'upload': up, 'filename': 'x.png', 'name': 'a'}, {'upload': 'not data', 'filename': 'x.glb', 'name': 'a'},
+                    {'upload': up, 'filename': 'x.glb', 'name': 'bad name'}):
+            with self.assertRaises(ValueError, msg=bad):
+                server.parts_act(j, dict(bad, action='add_part'), 'you')
+
+    def test_an_old_conversation_is_told_what_changed(self):
+        j = self.done_job(chat_session='s1')
+        notes = chat.update_notes(j)
+        self.assertEqual(len(notes), chat.CAP_REV)
+        self.assertIn('add_part', notes[-1])
+        self.assertEqual(chat.update_notes(dict(j, chat_rev=chat.CAP_REV)), [])
+        self.assertEqual(chat.update_notes(dict(j, chat_session=None)), [])                  # a new conversation knows it
+        seen = {}
+
+        def fake(exe, msg, *a, **k):
+            seen['msg'] = msg
+            return {'reply': 'ok'}, 's1', {}
+        with mock.patch.object(chat, '_claude', fake), mock.patch.object(chat.tripo_agent, 'find_claude', lambda: 'claude'):
+            chat.run_turn(j, 'artık yapabiliyorsun', run_prop.MATERIAL_PARAMS, None)
+        self.assertTrue(seen['msg'].startswith('[App update since your earlier replies'))
+        self.assertIn('artık yapabiliyorsun', seen['msg'])
+
     def test_a_changed_low_from_the_chat(self):
         j = self.done_job()
         os.makedirs(os.path.join(j['out_dir'], 'work'))

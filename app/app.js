@@ -1651,7 +1651,8 @@ function renderHistory(j) {
   const k = j.id + JSON.stringify(d) + JSON.stringify(parts) + (VIEWV ? VIEWV.n : '') + busy;
   if (keys.hist === k) return;
   keys.hist = k;
-  const ph = parts.length ? `<div class="hsec">Separate parts <small>own material, not baked; in the 3D view, Unity and Prism</small></div>
+  const done = !!(j.files || {}).glb;
+  const ph = (parts.length || done) ? `<div class="hsec">Separate parts <small>own material, not baked; in the 3D view, Unity and Prism</small>${done ? `<button class="link hadd" data-padd${busy ? ' disabled' : ''} title="A glass, a light, a plain piece… as .glb, .fbx or .obj, in the same place and scale as the low-poly. Or ask the object's Claude to make one.">Add part…</button>` : ''}</div>
     <div class="hparts">${parts.map(p => `<div class="hpart"><b>${esc(p.name)}</b><small>${esc(p.kind || '')}${p.label && p.label !== p.name ? ' · ' + esc(p.label) : ''} · ${esc(BY[p.by] || p.by || '')}</small><button class="link" data-premove="${esc(p.name)}"${busy ? ' disabled' : ''}>Remove</button></div>`).join('')}</div>` : '';
   let body;
   if (!d) body = '<div class="empty">Reading the history…</div>';
@@ -1685,12 +1686,53 @@ $('histpanel').addEventListener('click', async e => {
       viewOld(null); stick = true; await refresh();
     } else if (b.dataset.hpin) {
       HIST.data = await api(`/api/jobs/${j.id}/versions`, {action: 'pin', n: +b.dataset.hpin, on: b.dataset.on === '1'}); HIST.for = j.id; keys.hist = null; renderHistory(j);
+    } else if ('padd' in b.dataset) {
+      partDialog(j);
     } else if (b.dataset.premove) {
       if (!await uiConfirm(`Remove the part "${b.dataset.premove}"?\n\nIt leaves the 3D view, Unity and Prism; it stays in the earlier versions.`, 'Remove')) return;
       await api(`/api/jobs/${j.id}/parts`, {action: 'remove_part', name: b.dataset.premove}); stick = true; await refresh();
     }
   } catch (err) { alert(err.message); keys.hist = null; renderHistory(j); }
 });
+// "Add part…": a separate part from a file of this computer (the same as the object's Claude does with add_part)
+function partDialog(j) {
+  if (document.getElementById('partDlg')) return;
+  const el = document.createElement('div');
+  el.className = 'dlg'; el.id = 'partDlg';
+  el.innerHTML = `<div class="dlgwin pdlg" role="dialog" aria-modal="true"><p class="dt">Add a separate part</p>
+    <p class="pdesc">A piece with its own material that is not baked: a glass, a light, a plain piece. It must be in the same place and scale as the low-poly (made from <b>${esc(j.name)}_low.fbx</b> in Blender). It shows in the 3D view and goes to Unity and Prism as its own mesh.</p>
+    <label class="tfile pfile"><input type="file" accept=".glb,.fbx,.obj" hidden><b>Choose a .glb, .fbx or .obj file</b><small id="pFileName">or drop it here</small></label>
+    <div class="prow"><label class="f">Name<input id="pName" maxlength="40" placeholder="glass" autocomplete="off"></label>
+      <label class="f">Kind<select id="pKind" data-native><option value="glass">Glass (clear, see-through)</option><option value="emissive">Light (glowing)</option><option value="colour">Plain colour</option><option value="own">Its own material</option></select></label></div>
+    <p class="err" id="pErr"></p>
+    <div class="tfoot"><span class="sp"></span><button class="btn" data-pclose>Cancel</button><button class="btn pri" data-pok disabled>Add</button></div></div>`;
+  document.body.appendChild(el);
+  let file = null;
+  const take = f => {
+    if (!f || !/\.(glb|fbx|obj)$/i.test(f.name)) { el.querySelector('#pErr').textContent = 'Pick a .glb, .fbx or .obj file.'; return; }
+    file = f; el.querySelector('#pFileName').textContent = f.name + ' · ' + (f.size / 1048576).toFixed(1) + ' MB';
+    const nm = el.querySelector('#pName');
+    if (!nm.value) nm.value = f.name.replace(/\.[^.]+$/, '').replace(/^.*?_(?=glass|cam)/i, '').replace(/[^A-Za-z0-9_]+/g, '_').slice(0, 40) || 'part';
+    if (/glass|cam/i.test(f.name)) el.querySelector('#pKind').value = 'glass';
+    el.querySelector('[data-pok]').disabled = false;
+  };
+  el.addEventListener('change', e => { if (e.target.type === 'file') take(e.target.files[0]); });
+  el.addEventListener('dragover', e => e.preventDefault());
+  el.addEventListener('drop', e => { e.preventDefault(); take(e.dataTransfer.files[0]); });
+  el.addEventListener('keydown', e => { if (e.key === 'Escape') el.remove(); });
+  el.addEventListener('click', async e => {
+    if (e.target === el || e.target.closest('[data-pclose]')) { el.remove(); return; }
+    const ok = e.target.closest('[data-pok]'); if (!ok || !file) return;
+    const name = el.querySelector('#pName').value.trim();
+    if (!/^[A-Za-z0-9_]{1,40}$/.test(name)) { el.querySelector('#pErr').textContent = 'The name: letters, digits and _ only (e.g. glass).'; return; }
+    ok.disabled = true; ok.textContent = 'Adding…';
+    const data = await new Promise(res => { const r = new FileReader(); r.onload = () => res(r.result); r.readAsDataURL(file); });
+    try {
+      await api(`/api/jobs/${j.id}/parts`, {action: 'add_part', name, kind: el.querySelector('#pKind').value, upload: data, filename: file.name, label: 'Part added: ' + name});
+      el.remove(); stick = true; await refresh(); toast(`<span>Part <b>${esc(name)}</b> added · a new version is in the History</span>`, 5000);
+    } catch (err) { el.querySelector('#pErr').textContent = err.message; ok.disabled = false; ok.textContent = 'Add'; }
+  });
+}
 ['vOld', 'fvOld'].forEach(id => $(id).addEventListener('click', e => { if (e.target.closest('[data-vlatest]')) viewOld(null); }));
 function renderGallery(j) {
   let h = '<div class="empty">Select an object</div>';
