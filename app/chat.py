@@ -163,7 +163,8 @@ above cannot make goes one of these two ways, and the app then shows it in the 3
   see where the piece goes, model only the new piece in that same scene (same origin, scale and axes), give it its
   material (glass: Principled BSDF, Transmission Weight 1, Roughness about 0.05, IOR 1.45, a light Base Color; light:
   Emission), and export ONLY the piece as glTF Binary (.glb, default +Y up) to work/<part>.glb. Look at a render of it
-  before you add it. params {"name": "glass" (letters, digits, _), "file": "work/glass.glb", "kind": "glass" |
+  before you add it. A part you already have as .fbx or .obj can be given as it is: the app makes the GLB itself
+  (kind "glass" then gets a clear glass material). params {"name": "glass" (letters, digits, _), "file": "work/glass.glb", "kind": "glass" |
   "emissive" | "colour" | "own", "label": one short line in the user's language saying what changed}. The same name
   again replaces the part. Unity and Prism get it as its own mesh with its own material slot.
 - remove_part  (instant): params {"name": ..., "label": ...}. The parts there are listed in "parts" in the app state.
@@ -175,6 +176,14 @@ above cannot make goes one of these two ways, and the app then shows it in the 3
 Every finished change (these, set_material, rerun, ...) becomes a version in the History tab, where the user can view
 any of them in 3D and bring one back; so say what changed in "label", and never overwrite the object's own result
 files: the app takes your files only through these actions.
+A file you only write next to the results (a merged .glb, an extra .fbx) is NOT in the app: it does not show in the 3D
+view, Unity or Prism. Whenever a change should be seen there, finish it with add_part / remove_part / use_mesh.
+
+OLDER MESSAGES. The app is updated now and then. What these instructions and the [App state] say is true NOW; earlier
+replies in this conversation may describe an older app (for example "the 3D view cannot show an extra part", "the
+pipeline code would have to change", "Substance Designer is not on this computer") and are no longer right: never
+repeat them without checking. When the user says that something is possible now, or refers to an earlier plan, do it
+the way these instructions describe.
 Rigging (bones so a part can open / turn / swing in Unity, animation clips): free, no generator, done by YOU in
 Blender with the scripts next to the instructions file named in the app state as "rigging_skill". When the user asks
 for it, READ that file first and follow it exactly; "blender" in the app state is the program to run. It is not an

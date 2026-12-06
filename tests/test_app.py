@@ -623,6 +623,24 @@ class VersionsAndParts(AppTest):
         self.assertEqual(server.public(j)['parts'], [])
         self.assertEqual(server.versions.load(j['out_dir'])[-1]['label'], 'Cam kaldırıldı')
 
+    def test_a_part_given_as_fbx_is_made_into_a_glb(self):
+        j = self.done_job()
+        os.makedirs(os.path.join(j['out_dir'], 'work'))
+        with open(os.path.join(j['out_dir'], 'work', 'cam.fbx'), 'w') as f:
+            f.write('fbx')
+        seen = {}
+
+        def fake(job, rel, kind, name):
+            seen.update(rel=rel, kind=kind, name=name)
+            dst = os.path.join(job['out_dir'], 'work', '_part_%s.glb' % name)
+            with open(dst, 'wb') as f:
+                f.write(self.GLB)
+            return os.path.relpath(dst, job['out_dir'])
+        with mock.patch.object(server, 'part_to_glb', fake):
+            server.apply_actions(j, [{'type': 'add_part', 'params': {'name': 'cam', 'file': 'work/cam.fbx'}}])
+        self.assertEqual(seen, {'rel': 'work/cam.fbx', 'kind': 'glass', 'name': 'cam'})      # no kind given, named glass
+        self.assertEqual([(p['name'], p['kind']) for p in server.public(j)['parts']], [('cam', 'glass')])
+
     def test_a_changed_low_from_the_chat(self):
         j = self.done_job()
         os.makedirs(os.path.join(j['out_dir'], 'work'))

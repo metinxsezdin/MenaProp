@@ -1156,7 +1156,8 @@ function cleanReset() { CLEAN.meta = null; CLEAN.concept = null; CLEAN.original 
 async function cleanOffer(src) {
   cleanReset();
   if (batch.length > 1) return;                    // BEN2 needs no Higgsfield: the bar comes without it too
-  if (await bgCheck(src)) return;
+  // a plain background still gets the bar, a short one: BEN2 is free and also crops and centres the prop
+  CLEAN.plain = await bgCheck(src);
   CLEAN.original = src;
   cleanDraw('offer');
   if (!CLEAN.models) { try { const r = await api('/api/clean', {action: 'price'}); CLEAN.models = r.models; CLEAN.model = r.default; cleanDraw('offer'); } catch (e) { /* prices stay unknown */ } }
@@ -1166,9 +1167,10 @@ function cleanDraw(state, extra) {
   const ms = CLEAN.models || [{id: 'ben2', label: 'Cut out (BEN2)', credits: 0, free: true}];
   const cur = ms.find(m => m.id === CLEAN.model) || ms[0];
   const opt = m => m.free ? `${esc(m.label)} · free, keeps the image${m.ready === false ? ' (first time: a one-time download)' : ''}` : `Redraw: ${esc(m.label)}${m.credits != null ? ' · ≈ ' + m.credits + ' credits' : ''}`;
-  if (state === 'offer') bar.innerHTML = `<div class="ct"><b>This image has a background.</b> A clean prop image on white usually gives Tripo a better model.</div>
-    <div class="cr"><select id="cleanModel" data-native>${ms.map(m => `<option value="${m.id}"${m.id === CLEAN.model ? ' selected' : ''}>${opt(m)}</option>`).join('')}</select>
-    <button class="btn pri" id="cleanGo">${cur.free ? 'Cut it out' : 'Make a clean image'}</button><button class="link" id="cleanNo">Keep this one</button></div>`;
+  if (state === 'offer') bar.innerHTML = (CLEAN.plain ? `<div class="ct">The background looks plain already. You can still cut the prop out (it is also cropped and centred).</div>`
+      : `<div class="ct"><b>This image has a background.</b> A clean prop image on white usually gives Tripo a better model.</div>`)
+    + `<div class="cr"><select id="cleanModel" data-native>${ms.map(m => `<option value="${m.id}"${m.id === CLEAN.model ? ' selected' : ''}>${opt(m)}</option>`).join('')}</select>
+    <button class="btn${CLEAN.plain ? '' : ' pri'}" id="cleanGo">${cur.free ? (CLEAN.plain ? 'Cut it out anyway' : 'Cut it out') : 'Make a clean image'}</button><button class="link" id="cleanNo">${CLEAN.plain ? 'Not needed' : 'Keep this one'}</button></div>`;
   if (state === 'busy') bar.innerHTML = `<div class="ct"><span class="spin"></span> ${cur.free ? 'BEN2 is cutting the prop out… (seconds on the graphics card, about 20 s without one)' : esc(cur.label) + ' is making the clean image… (about a minute)'}</div>`;
   if (state === 'download') bar.innerHTML = `<div class="ct"><span class="spin"></span> Downloading the BEN2 model, once: ${extra}</div>`;
   if (state === 'pick') bar.innerHTML = `<div class="ct"><b>Which image should Tripo use?</b> ${esc(extra.label)}${extra.model === 'ben2' ? ` · free · ${(+extra.seconds || 0).toFixed(1)} s on the ${extra.device === 'GPU' ? 'graphics card' : 'processor'}` : extra.credits != null ? ' · ≈ ' + extra.credits + ' Higgsfield credits' : ''}</div>
@@ -1198,7 +1200,7 @@ $('cleanBar').addEventListener('change', e => {
   if (e.target.id !== 'cleanModel') return;
   CLEAN.model = e.target.value;
   const m = (CLEAN.models || []).find(x => x.id === CLEAN.model) || {}, b = $('cleanGo');
-  if (b) b.textContent = m.free ? 'Cut it out' : 'Make a clean image';
+  if (b) b.textContent = m.free ? (CLEAN.plain ? 'Cut it out anyway' : 'Cut it out') : 'Make a clean image';
 });
 $('cleanBar').addEventListener('click', async e => {
   const t = e.target.closest('button, figure'); if (!t || CLEAN.busy) return;

@@ -2460,6 +2460,28 @@ def apply_actions(j, actions):
             chat_note(j, 'Could not apply (%s): %s' % (kind, e))
 
 
+def part_to_glb(j, rel, kind, name):
+    """A part file given as FBX / OBJ (inside the object's folder) -> work/_part_<name>.glb, its path in the folder."""
+    out = j['out_dir']
+    src = os.path.realpath(os.path.join(out, rel))
+    if not src.startswith(os.path.realpath(out) + os.sep) or not os.path.isfile(src):
+        raise ValueError('The part file must be a file inside this object\'s folder.')
+    if not re.fullmatch(r'[A-Za-z0-9_]{1,40}', name):
+        raise ValueError('A part name has letters, digits and _ only (up to 40), e.g. "glass".')
+    dst = os.path.join(out, 'work', '_part_%s.glb' % name)
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    if os.path.isfile(dst):
+        os.remove(dst)
+    r = subprocess.run([config().get('blender') or 'blender', '--background', '--factory-startup', '--python',
+                        os.path.join(ROOT, 'tripo', 'part_to_glb.py'), '--', src, dst, kind],
+                       capture_output=True, text=True, encoding='utf-8', errors='replace', creationflags=NOWIN, timeout=600)
+    if not os.path.isfile(dst):
+        err = next((l[11:] for l in (r.stdout + r.stderr).splitlines() if l.startswith('PART ERROR')), '')
+        raise ValueError('The part could not be made into a GLB: %s' % (err or (r.stdout + r.stderr).strip()[-200:]))
+    log(j, 'Part %s made into a GLB from %s' % (name, os.path.basename(src)))
+    return os.path.relpath(dst, out)
+
+
 def parts_act(j, d, by, label=None):
     """A change of the model itself: add / remove a separate part (instant), or use a changed low-poly (use_mesh: the
     edit loop, bake and material again). Each finished one becomes a version. by: claude (chat action) / you."""
@@ -2484,7 +2506,11 @@ def parts_act(j, d, by, label=None):
         return {'ok': True, 'queued': True}
     version_baseline(j)                                  # how it was before, when there is no history yet
     if a == 'add_part':
-        e = parts.add(out, d.get('name'), d.get('file'), d.get('kind') or 'own', label, by)
+        f, name = str(d.get('file') or ''), str(d.get('name') or '')
+        kind = d.get('kind') or ('glass' if re.search(r'glass|cam', name, re.I) else 'own')   # "glass", "cam": glass
+        if f.lower().endswith(('.fbx', '.obj')):          # a part made as FBX / OBJ: the app makes the GLB
+            f = part_to_glb(j, f, kind, name or 'part')
+        e = parts.add(out, name, f, kind, label, by)
         what = label or 'Part added: %s' % e['name']
     elif a == 'remove_part':
         e = parts.remove(out, str(d.get('name') or ''))
