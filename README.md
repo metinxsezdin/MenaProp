@@ -107,7 +107,39 @@ before more work is spent, and mark what is approved.
 - Not in the app: texturing a picked Smart Mesh on Tripo itself, nc's normal recipe and smart material (those are in
   his Painter scripts, which changed the same files as this branch).
 
-## Material: Painter (nc's method) or Designer sliders
+## Clean prop image (before Tripo)
+
+When the concept image has a scene behind it (its border is not one even colour), the New object page offers
+**Make a clean image**: a Higgsfield image model redraws the object alone, whole and centered on plain white, with
+the same shapes and colours (`prompts/clean_prop_prompt.txt`). The model is asked every time (default **Nano Banana
+Pro**; GPT Image 2.6, Seedream 5.5, Nano Banana 2, FLUX.2 Pro), each shown with its Higgsfield credits (about 1.5-2),
+and confirmed before anything is made. The original and the clean image are then shown side by side and you pick one.
+The clean image goes to Tripo; the original stays as `input/<name>_concept.*`, and the cost is listed under the
+object's paid jobs. Uses the app's Higgsfield connection, which may make only this (`higgsfield_mcp.WRITE`).
+Tried on 2026-12-06 with the lotus ship (sea, sky, reflections and sparks gone, about 35 seconds). Results vary
+between runs (one put a light grey background and completed the hull under the water line), which is why you pick.
+
+## Material: Claude decides, Painter (nc's method) or Designer sliders
+
+New objects start with **Claude decides** (`app/material_agent.py`): before the Painter step Claude looks at the
+concept image (for objects from own files: an image in the run folder's `input/`, else the last render) and writes a
+material plan, kept on the object and shown in the Material tab with its reason:
+
+- **smart**: one smart material from the Painter shelf, its base colours bound to the object. nc's **MenaProp
+  Oxidized Silver** is the house look for silver-like metal.
+- **layers**: its own Painter stack over the object's base colour (prop_fakebake `material_custom`): fills with a
+  colour or the base colour itself, metallic, roughness, opacity and a smart mask, or shelf smart materials as layers.
+  For gold, bronze, pearl, wood, leather, painted or mixed props.
+- **designer**: the Substance Designer material with values Claude picks (e.g. silver with non-metal pearl parts).
+
+Claude may only use names from the shelf list (`substance/painter_shelf.json`, refreshed by every Painter run into
+`%LOCALAPPDATA%\PropPipeline\app\painter_shelf.json`); anything unknown is left out, and an unusable plan falls back
+to nc's smart material. **Decide again** asks once more. Smart masks follow wear (cavities, edges, dust), not parts:
+a layer cannot pick "only the trim" yet.
+Tried on 2026-12-06: a pearl ship got its own five layers (non-metal pearl, base colour detail, soft cavity shade, gold
+edge sheen); the silver compass with a pearl dial got the Designer material (so the dial stays non-metal).
+
+### Painter (nc's method) or Designer sliders
 
 New objects get their material in Substance Painter with nc's method (branch `naci_development`): his smart
 material **MenaProp Oxidized Silver**, with every base colour inside it bound to the object

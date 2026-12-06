@@ -323,7 +323,7 @@ class NewJob(AppTest):
         self.assertEqual(j['status'], 'queued')
         self.assertEqual(j['provider'], 'tripo')
         self.assertEqual(j['prism_asset'], 'Props/Kitchen/cup1')
-        self.assertEqual(j['settings'], {'faceLimit': 5000, 'highFaces': 1000000, 'sizeLog2': 12, 'material': 'painter', 'multiview': False, 'approveModel': False})
+        self.assertEqual(j['settings'], {'faceLimit': 5000, 'highFaces': 1000000, 'sizeLog2': 12, 'material': 'auto', 'multiview': False, 'approveModel': False})
         self.assertEqual(j['out_dir'], os.path.join(RUNS, 'cup1_tripo'))
         with open(os.path.join(j['out_dir'], j['image']), 'rb') as f:
             self.assertEqual(f.read(), PNG)
@@ -342,7 +342,22 @@ class NewJob(AppTest):
     def test_settings_and_multiview(self):
         j = server.new_job({'name': 'x', 'image': PNG_URL, 'faceLimit': '500', 'highFaces': 20000, 'sizeLog2': 11,
                             'multiview': True})
-        self.assertEqual(j['settings'], {'faceLimit': 500, 'highFaces': 20000, 'sizeLog2': 11, 'material': 'painter', 'multiview': True, 'approveModel': False})
+        self.assertEqual(j['settings'], {'faceLimit': 500, 'highFaces': 20000, 'sizeLog2': 11, 'material': 'auto', 'multiview': True, 'approveModel': False})
+
+    def test_clean_image_keeps_the_concept_and_its_cost(self):
+        j = server.new_job({'name': 'ship', 'image': PNG_URL, 'concept': PNG_URL,
+                            'clean': {'model': 'nano_banana_pro', 'label': 'Nano Banana Pro', 'credits': 2, 'job': 'j1'}})
+        self.assertTrue(os.path.isfile(os.path.join(j['out_dir'], 'input', 'ship_concept.png')))
+        self.assertEqual(j['clean_image'], {'model': 'nano_banana_pro', 'label': 'Nano Banana Pro', 'job': 'j1'})
+        self.assertEqual([(c['kind'], c['credits']) for c in j['costs']], [('higgsfield_image', 2.0)])
+        plain = server.new_job({'name': 'ship2', 'image': PNG_URL, 'concept': PNG_URL})      # no clean image: nothing extra
+        self.assertFalse(os.path.exists(os.path.join(plain['out_dir'], 'input', 'ship2_concept.png')))
+        self.assertFalse(plain.get('costs'))
+
+    def test_clean_image_needs_higgsfield(self):
+        with mock.patch.object(server.higgsfield_mcp, 'connected', lambda: False):
+            with self.assertRaises(ValueError):
+                server.clean_image({'action': 'price'})
 
     def test_bad_name(self):
         for n in ('', ' ', 'a b', 'x' * 61, 'ä', 'a/b', '..'):

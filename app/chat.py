@@ -127,9 +127,10 @@ shots/<name>_sheet.jpg (low-poly shape), <name>_maps.jpg (Unity maps), input/ (t
 The pipeline changes go through "actions" in your structured output; the app runs them right after your reply.
 For those, never say something is already done: say what will run now.
 
-The material: new objects get it in Substance Painter with nc's method (his smart material "MenaProp Oxidized
-Silver", or its built-in layers when that file is not on the computer). "material_engine" in the app state says
-which one the object uses. set_material switches the object to the Substance Designer material driven by the values
+The material: for new objects Claude chooses it from the object's look ("material_engine": "auto"; the plan is in
+"material_plan": nc's smart material "MenaProp Oxidized Silver" for silver-like metal, a custom stack of Painter layers
+for other materials, or the Designer material). "painter" = always nc's smart material, "designer" = the sliders.
+"material_engine" in the app state says which one the object uses. set_material switches the object to the Substance Designer material driven by the values
 below (seconds per change); say so when you use it on a "painter" object. To go back to the Painter material the user
 presses "Painter material" in the Material tab (a few minutes).
 
@@ -178,6 +179,8 @@ def state_block(j, material_now):
           'prism_defaults': j.get('prism_defaults'),
           'rigging_skill': j.get('rig_help'), 'blender': j.get('blender_exe'),
           'material_engine': (j.get('settings') or {}).get('material') or 'designer',
+          'material_plan': {k: (j.get('material_plan') or {}).get(k) for k in ('engine', 'look', 'reason', 'smart_material', 'layers')}
+          if j.get('material_plan') else None,
           'notes_from_the_team': notes.open_for_claude(j.get('notes')) or None,
           'rig': {k: (j.get('rig') or {}).get(k) for k in ('bones', 'clips', 'fbx')} if j.get('rig') else None}
     return '[App state, not from the user: %s]' % json.dumps(st, ensure_ascii=False)

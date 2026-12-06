@@ -78,6 +78,7 @@ class PropJob:
     smart_material: str = 'MenaProp Oxidized Silver'   # nc's material, saved in Painter as a smart material; '' = built-in
     smart_material_file: str = ''   # the same material as an .spsm file (shared drive / package): imported into the
                                     # project, so it works on computers whose Painter shelf does not have it
+    material_layers: list = None    # 'material_custom': the layer recipe Claude wrote for this object (see there)
     # filled in while running
     normal_png: str = ''
     files: dict = dataclasses.field(default_factory=dict)
@@ -516,7 +517,7 @@ def export_meshmaps(job: PropJob):
 # The hook only dispatches: which stages exist, which are asynchronous and how a job file maps to PropJob live here,
 # so updating the repo is enough and the copy in Painter's startup folder rarely has to change.
 STAGES = ('setup', 'shape', 'normal', 'normal_variants', 'bake', 'bake_high', 'surface', 'material_oxidized_silver',
-          'export_unity', 'export_meshmaps', 'open_project', 'designer_layer')
+          'export_unity', 'export_meshmaps', 'open_project', 'designer_layer', 'material_custom', 'shelf_list')
 ASYNC_STAGES = ('bake', 'bake_high', 'open_project')   # called with on_done
 STAGE_FUNCS = {'normal': 'normal_pass'}
 
@@ -532,7 +533,98 @@ def job_from_dict(d):
     if 'smart_material' in d:
         j.smart_material = str(d.get('smart_material') or '')
     j.smart_material_file = str(d.get('smart_material_file') or '')
+    if isinstance(d.get('material_layers'), list):
+        j.material_layers = d['material_layers'][:12]
     return j
+
+
+# ---------------------------------------------------------------- the shelf and a material Claude wrote (2026-12-06)
+def shelf_list(job: PropJob):
+    """Names of the smart materials and smart masks on this Painter's shelf, into <out_dir>/shelf.json: the app gives
+    them to Claude when it writes a material for an object."""
+    out = {}
+    for kind, usage in (('smart_materials', resource.Usage.SMART_MATERIAL), ('smart_masks', resource.Usage.SMART_MASK)):
+        names = set()
+        tok = 'u:' + ('smartmaterial' if kind == 'smart_materials' else 'smartmask')
+        words = ('metal', 'steel', 'iron', 'gold', 'silver', 'copper', 'bronze', 'brass', 'chrome', 'aluminium', 'rust',
+                 'wood', 'plastic', 'rubber', 'stone', 'rock', 'concrete', 'marble', 'paint', 'glass', 'ceramic', 'fabric',
+                 'leather', 'skin', 'bone', 'gem', 'crystal', 'dirt', 'dust', 'moss', 'sand', 'edge', 'scratch', 'old',
+                 'worn', 'damage', 'MenaProp', 'oxid', 'carbon', 'armor', 'gun', 'sci', 'car', 'tile', 'brick')
+        # one search returns at most a page of hits (30 smart materials on 2026-12-06): ask by words and add them up
+        for q in (tok,) + tuple('%s %s' % (tok, w) for w in words):
+            try:
+                for h in resource.search(q):
+                    if usage in h.usages():
+                        names.add(h.gui_name())
+            except Exception as e:  # noqa: BLE001
+                _say('shelf search %s failed: %s' % (q, e))
+        out[kind] = sorted(names)
+    import json as _json
+    with open(os.path.join(job.out_dir, 'shelf.json'), 'w', encoding='utf-8') as f:
+        _json.dump(out, f, ensure_ascii=False, indent=1)
+    _check(job, 'shelf listed', bool(out.get('smart_masks')), '%d smart materials, %d smart masks' % (
+        len(out.get('smart_materials') or []), len(out.get('smart_masks') or [])))
+
+
+def material_custom(job: PropJob):
+    """A layer recipe Claude wrote after looking at the object (app/material_agent.py), bottom to top above the base
+    colour layer. Each layer: {name, smart_material} (a shelf smart material, its base colours bound to this model) or a
+    fill: {name, color: [r, g, b] | "basecolor", metallic, roughness, opacity, mask: {smart_mask, invert} | null}.
+    A smart mask or smart material that is not on this shelf skips that layer and fails a check (never silently)."""
+    layers = job.material_layers or []
+    if not layers:
+        raise RuntimeError('material_custom: the job has no material_layers')
+    _, stack = _stack()
+    anchor = _anchor(stack)
+    chans = [ts.ChannelType.BaseColor, ts.ChannelType.Metallic, ts.ChannelType.Roughness]
+    for n, L in enumerate(layers):
+        name = ''.join(c if c.isalnum() or c in '_-' else '_' for c in str(L.get('name') or 'Layer_%d' % n))[:40]
+        if L.get('smart_material'):
+            try:
+                rid = _find(str(L['smart_material']), 'smartmaterial')
+            except RuntimeError as e:
+                _check(job, 'layer %s: smart material %s' % (name, L['smart_material']), False, str(e))
+                continue
+            g = ls.insert_smart_material(ls.InsertPosition.from_textureset_stack(stack), rid)
+            g.set_name(name)
+            _bind_base_colour(job, stack, g)
+            if isinstance(L.get('opacity'), (int, float)) and L['opacity'] < 1:
+                for c in chans:
+                    try:
+                        g.set_opacity(float(L['opacity']), c)
+                    except Exception:  # noqa: BLE001  groups without that channel
+                        pass
+            _check(job, 'layer %s: smart material %s' % (name, L['smart_material']), len(g.sub_layers()) > 0, '%d layer(s)' % len(g.sub_layers()))
+            continue
+        f = ls.insert_fill(ls.InsertPosition.from_textureset_stack(stack))
+        f.set_name(name)
+        f.active_channels = set(chans)
+        col = L.get('color', 'basecolor')
+        if col == 'basecolor':                       # this model's own base colour (the anchor), like nc's Basecolor2
+            ref = f.set_source(ts.ChannelType.BaseColor, anchor)
+            ref.referenced_channel = ts.ChannelType.BaseColor
+        else:
+            _set_color(f, ts.ChannelType.BaseColor, tuple(max(0.0, min(1.0, float(x))) for x in list(col)[:3]))
+        _set_color(f, ts.ChannelType.Metallic, (max(0.0, min(1.0, float(L.get('metallic', 0)))),) * 3, colour=False)
+        _set_color(f, ts.ChannelType.Roughness, (max(0.0, min(1.0, float(L.get('roughness', 0.5)))),) * 3, colour=False)
+        m = L.get('mask') or None
+        if m and m.get('smart_mask'):
+            try:
+                mid = _find(str(m['smart_mask']), 'smartmask')
+                f.add_mask(ls.MaskBackground.Black)
+                ls.insert_smart_mask(ls.InsertPosition.inside_node(f, ls.NodeStack.Mask), mid)
+                if m.get('invert'):
+                    ls.insert_filter_effect(ls.InsertPosition.inside_node(f, ls.NodeStack.Mask), _find('Invert', 'filter'))
+            except Exception as e:  # noqa: BLE001
+                _check(job, 'layer %s: mask %s' % (name, m.get('smart_mask')), False, str(e)[:200])
+        op = float(L.get('opacity', 1.0))
+        if op < 1.0:
+            for c in chans:
+                f.set_opacity(max(0.0, op), c)
+        _check(job, 'layer %s' % name, True, 'color %s, metallic %s, roughness %s, opacity %s, mask %s' % (
+            col if col == 'basecolor' else [round(float(x), 3) for x in col], L.get('metallic', 0), L.get('roughness', 0.5),
+            op, (m or {}).get('smart_mask')))
+    job.files['material'] = 'custom'
 
 
 # ---------------------------------------------------------------- surface (placeholder until nc's material rules)

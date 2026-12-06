@@ -329,3 +329,80 @@ def images(workspace_id, project_id, cursor=None, folder_id=None, size=24):
                                       'thumb': thumb if ok_url(thumb) else url, 'liked': bool(g.get('liked'))}
     return {'images': [found[i] for i in order if i in found],
             'cursor': assets.get('cursor') if assets.get('has_more') else None, 'folders': folders}
+
+
+# ------------------------------------------------------------------ the one thing the app makes on Higgsfield (2026-12-06)
+# A clean prop image: the concept redrawn alone on white, for the 3D generator. Only these calls, only from
+# server.clean_image(), and only after the user pressed the button that shows the model and its credits.
+WRITE = ('estimate_image_cost', 'media_upload', 'media_confirm', 'generate_image', 'jobs_wait')
+UPLOAD_HOSTS = ('.higgsfield.ai',)
+
+
+def call_write(tool, args):
+    if tool not in WRITE:
+        raise HfError('The app does not make %s on Higgsfield.' % tool)
+    _session()
+    res = _rpc('tools/call', {'name': tool, 'arguments': args})
+    if isinstance(res.get('structuredContent'), dict) and not res.get('isError'):
+        return res['structuredContent']
+    text = ''.join(c.get('text', '') for c in res.get('content') or [] if isinstance(c, dict) and c.get('type') == 'text')
+    if res.get('isError'):
+        raise HfError('Higgsfield: %s' % text[:300])
+    try:
+        return json.loads(text)
+    except ValueError:
+        raise HfError('Higgsfield sent a result the app could not read.')
+
+
+def estimate(model, params):
+    r = call_write('estimate_image_cost', {'params': dict(params, model=model)})
+    return (r.get('cost') or {}).get('credits')
+
+
+def upload_image(data, ext):
+    """Bytes of a PNG / JPG / WebP -> a Higgsfield media id (presigned PUT, then confirm). The link is never logged."""
+    ct = {'png': 'image/png', 'jpg': 'image/jpeg', 'jpeg': 'image/jpeg', 'webp': 'image/webp'}[ext]
+    up = (call_write('media_upload', {'filename': 'menaprop_concept.' + ext, 'content_type': ct}).get('uploads') or [{}])[0]
+    url, mid = up.get('upload_url') or '', up.get('media_id') or ''
+    p = urllib.parse.urlparse(url)
+    if p.scheme != 'https' or not (p.hostname or '').endswith(UPLOAD_HOSTS) or not UUID.fullmatch(str(mid)):
+        raise HfError('Higgsfield gave no usable upload address.')
+    # a named User-Agent: Higgsfield's upload host (behind Cloudflare) refuses Python's default one (error 1010)
+    req = urllib.request.Request(url, data=data, method='PUT', headers={'Content-Type': ct, 'User-Agent': 'MenaProp'})
+    try:
+        with urllib.request.urlopen(req, timeout=120) as r:
+            if r.status not in (200, 201):
+                raise HfError('The upload to Higgsfield failed (HTTP %s).' % r.status)
+    except urllib.error.HTTPError as e:
+        raise HfError('The upload to Higgsfield failed (HTTP %s).' % e.code)
+    except (urllib.error.URLError, OSError) as e:
+        raise HfError('Could not reach Higgsfield: %s' % e)
+    call_write('media_confirm', {'type': 'image', 'media_id': mid})
+    return mid
+
+
+def generate(model, params, ref_id, prompt):
+    """One image from a reference (a media id or a finished generation's id). Returns the job id."""
+    r = call_write('generate_image', {'params': dict(params, model=model, prompt=prompt, use_unlim=False,
+                                                     medias=[{'value': ref_id, 'role': 'image_references'}])})
+    jid = ((r.get('results') or [{}])[0]).get('id')
+    if not UUID.fullmatch(str(jid or '')):
+        raise HfError('Higgsfield did not start the image: %s' % str(r)[:200])
+    return jid
+
+
+def wait(job_id, timeout_s=300):
+    """Until the job ends; returns the result image's address."""
+    end = time.time() + timeout_s
+    while time.time() < end:
+        r = call_write('jobs_wait', {'jobs': [{'index': 0, 'job_id': job_id}], 'timeout_seconds': 15})
+        j = (r.get('jobs') or [{}])[0]
+        st = j.get('status')
+        if st == 'completed':
+            if not ok_url(j.get('result_url')):
+                raise HfError('Higgsfield finished, but the result is not an image the app can take.')
+            return j['result_url']
+        if st in ('failed', 'nsfw', 'ip_detected', 'canceled', 'cancelled'):
+            raise HfError('Higgsfield could not make the image (%s%s).' % (st, (': ' + str(j.get('error'))[:160]) if j.get('error') else ''))
+        time.sleep(max(1, min(10, int(r.get('poll_after_seconds') or 3))))
+    raise HfError('Higgsfield did not finish the image in %d minutes.' % (timeout_s // 60))

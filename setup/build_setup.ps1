@@ -29,9 +29,13 @@ Copy-Item (Join-Path $appDist 'MenaProp\*') $stage -Recurse
 Copy-Item (Join-Path $root 'run_prop.py'), (Join-Path $root 'VERSION') $stage
 foreach ($d in 'tripo', 'substance', 'designer', 'prism', 'rigging') {
     New-Item -ItemType Directory -Force (Join-Path $stage $d) | Out-Null
-    Get-ChildItem (Join-Path $root $d) -File | Where-Object { $_.Extension -in '.py', '.sbsar', '.md' } |
+    Get-ChildItem (Join-Path $root $d) -File | Where-Object { $_.Extension -in '.py', '.sbsar', '.md' -or $_.Name -eq 'painter_shelf.json' } |
         Copy-Item -Destination (Join-Path $stage $d)
 }
+# the prompts the app sends (clean prop image, ...)
+New-Item -ItemType Directory -Force (Join-Path $stage 'prompts') | Out-Null
+Get-ChildItem (Join-Path $root 'prompts') -File | Where-Object { $_.Extension -in '.txt', '.md' } |
+    Copy-Item -Destination (Join-Path $stage 'prompts')
 # nc's smart material, when someone put the .spsm in the package (the shared drive copy is found at run time)
 $spsm = Join-Path $root 'substance\smart_materials'
 if (Get-ChildItem $spsm -Filter *.spsm -ErrorAction SilentlyContinue) {

@@ -404,7 +404,7 @@ function stats(j) {
 // paid generator jobs: recorded by the server when each paid step is submitted (no money amounts)
 const COST_NAMES = {tripo_model: ['Tripo model', 'Tripo models'], tripo_views: ['views job', 'views jobs', 'Tripo four views'],
                     tripo_texture: ['Tripo texture', 'Tripo textures'], hunyuan_model: ['Hunyuan model', 'Hunyuan models'],
-                    tripo_candidate: ['Tripo candidate', 'Tripo candidates']};
+                    tripo_candidate: ['Tripo candidate', 'Tripo candidates'], higgsfield_image: ['Higgsfield image', 'Higgsfield images']};
 const costName = (k, n) => (COST_NAMES[k] || [k, k])[n === 1 ? 0 : 1];
 // Tripo reference prices (app/credits.py PRICES): what a step costs, shown next to every paid action. Estimates.
 let PRICES = {tripo_model: 40, tripo_model_geo: 30, tripo_views: 10, tripo_texture: 10, p1: 35, p2: 100, remesh: 5, smart: 10};
@@ -419,7 +419,7 @@ function tripoCost(type, p, j) {        // the credits one paid request will tak
   return 0;
 }
 function renderSpend(month) {
-  const h = Object.keys(COST_NAMES).filter(k => month[k]).map(k => `${month[k]} ${costName(k, month[k])}`).join(' · ') + (month._credits ? ` (${crd(month._credits)})` : '');
+  const h = Object.keys(COST_NAMES).filter(k => month[k]).map(k => `${month[k]} ${costName(k, month[k])}`).join(' · ') + (month._credits ? ` (Tripo ${crd(month._credits)})` : '') + (month._hf_credits ? ` (Higgsfield ${crd(month._hf_credits)})` : '');
   if (keys.spend !== h) { $('spend').textContent = h ? 'This month: ' + h : ''; $('spend').hidden = !h; keys.spend = h; }
 }
 // ---------------- credits in the top bar (app/credits.py): Higgsfield live; Tripo live with a pasted sign-in, else estimated
@@ -1024,7 +1024,7 @@ function takeFiles(list, folder) {
   const used = new Set(); batch = [];
   Promise.all(files.map(f => new Promise(res => { const rd = new FileReader(); rd.onload = () => res(rd.result); rd.readAsDataURL(f); }))).then(urls => {
     files.forEach((f, i) => { let n = cleanName(f.name), k = 2; while (used.has(n.toLowerCase())) n = cleanName(f.name) + '_' + k++; used.add(n.toLowerCase()); batch.push({name: n, image: urls[i]}); });
-    image = null; hfId = null; $('err').textContent = ''; $('drop').querySelectorAll('img').forEach(x => x.remove());
+    image = null; hfId = null; cleanReset(); $('err').textContent = ''; $('drop').querySelectorAll('img').forEach(x => x.remove());
     $('dropBig').textContent = batch.length + ' images'; $('dropHint').textContent = 'Names come from the file names';
     $('fAsset').value = folder || 'Props'; assetTouched = true; renderBatch(); setMode('tripo');
   });
@@ -1036,10 +1036,83 @@ $('batch').addEventListener('click', e => {
   setMode(mode);
 });
 function resetNew() {
-  image = null; hfId = null; batch = []; assetTouched = false; $('fAsset').value = ''; $('fName').value = ''; $('fHighFile').value = ''; $('fLowFile').value = '';
+  image = null; hfId = null; batch = []; assetTouched = false; cleanReset(); $('fAsset').value = ''; $('fName').value = ''; $('fHighFile').value = ''; $('fLowFile').value = '';
   $('drop').querySelectorAll('img').forEach(x => x.remove()); $('file').value = '';
   $('dropBig').textContent = 'Drop your concept image here'; $('dropHint').textContent = 'One object per image · PNG, JPG or WebP · up to 20 MB';
 }
+// ---------------- clean prop image: a concept with a scene behind it, redrawn alone on white (Higgsfield, asked each time)
+let CLEAN = {models: null, model: 'nano_banana_pro', busy: false, meta: null, concept: null, original: null};
+function bgCheck(src) {            // is the image's border one even colour (a clean background)? true / false
+  return new Promise(done => {
+    const im = new Image();
+    im.onload = () => {
+      const c = document.createElement('canvas'), n = 64; c.width = c.height = n;
+      const g = c.getContext('2d'); g.drawImage(im, 0, 0, n, n);
+      const px = g.getImageData(0, 0, n, n).data, vals = [];
+      for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+        if (x > 2 && x < n - 3 && y > 2 && y < n - 3) continue;
+        const i = (y * n + x) * 4; vals.push([px[i], px[i + 1], px[i + 2]]);
+      }
+      const mean = [0, 1, 2].map(k => vals.reduce((s, v) => s + v[k], 0) / vals.length);
+      const sd = Math.sqrt(vals.reduce((s, v) => s + [0, 1, 2].reduce((t, k) => t + (v[k] - mean[k]) ** 2, 0), 0) / vals.length / 3);
+      done(sd < 10);
+    };
+    im.onerror = () => done(true);
+    im.src = src;
+  });
+}
+function cleanReset() { CLEAN.meta = null; CLEAN.concept = null; CLEAN.original = null; $('cleanBar').hidden = true; $('cleanBar').innerHTML = ''; }
+async function cleanOffer(src) {
+  cleanReset();
+  if (batch.length > 1 || !HF_DIRECT) return;
+  if (await bgCheck(src)) return;
+  CLEAN.original = src;
+  cleanDraw('offer');
+  if (!CLEAN.models) { try { const r = await api('/api/clean', {action: 'price'}); CLEAN.models = r.models; CLEAN.model = r.default; cleanDraw('offer'); } catch (e) { /* prices stay unknown */ } }
+}
+function cleanDraw(state, extra) {
+  const bar = $('cleanBar'); bar.hidden = false;
+  const ms = CLEAN.models || [{id: 'nano_banana_pro', label: 'Nano Banana Pro'}];
+  const cur = ms.find(m => m.id === CLEAN.model) || ms[0];
+  if (state === 'offer') bar.innerHTML = `<div class="ct"><b>This image has a background.</b> A clean prop image on white usually gives Tripo a better model.</div>
+    <div class="cr"><select id="cleanModel" data-native>${ms.map(m => `<option value="${m.id}"${m.id === CLEAN.model ? ' selected' : ''}>${esc(m.label)}${m.credits != null ? ' · ≈ ' + m.credits + ' credits' : ''}</option>`).join('')}</select>
+    <button class="btn pri" id="cleanGo">Make a clean image</button><button class="link" id="cleanNo">Keep this one</button></div>`;
+  if (state === 'busy') bar.innerHTML = `<div class="ct"><span class="spin"></span> ${esc(cur.label)} is making the clean image… (about a minute)</div>`;
+  if (state === 'pick') bar.innerHTML = `<div class="ct"><b>Which image should Tripo use?</b> ${esc(extra.label)}${extra.credits != null ? ' · ≈ ' + extra.credits + ' Higgsfield credits' : ''}</div>
+    <div class="cpick"><figure data-cpick="orig"><img src="${CLEAN.original}" alt=""><figcaption>Original</figcaption></figure><figure data-cpick="clean" class="on"><img src="${extra.image}" alt=""><figcaption>Clean</figcaption></figure></div>
+    <div class="cr"><button class="btn pri" id="cleanUse">Use the clean image</button><button class="link" id="cleanKeep">Keep the original</button></div>`;
+  if (state === 'error') bar.innerHTML = `<div class="ct bad">${esc(extra)}</div><div class="cr"><button class="btn" id="cleanRetry">Try again</button><button class="link" id="cleanNo">Keep this one</button></div>`;
+}
+$('cleanBar').addEventListener('click', async e => {
+  const t = e.target.closest('button, figure'); if (!t || CLEAN.busy) return;
+  if (t.id === 'cleanNo') { cleanReset(); return; }
+  if (t.id === 'cleanGo' || t.id === 'cleanRetry') {
+    const sel = $('cleanModel'); if (sel) CLEAN.model = sel.value;
+    const m = (CLEAN.models || []).find(x => x.id === CLEAN.model) || {label: CLEAN.model};
+    if (!await uiConfirm(`Make a clean prop image with ${m.label}?\n\n${m.credits != null ? '≈ ' + m.credits + ' Higgsfield credits. ' : ''}The object is redrawn alone on a white background with the same shapes and colours; you then pick the original or the clean one.`, 'Make it')) return;
+    CLEAN.busy = true; cleanDraw('busy');
+    try {
+      const body = hfId ? {action: 'make', model: CLEAN.model, higgsfield_id: hfId} : {action: 'make', model: CLEAN.model, image};
+      const r = await api('/api/clean', body);
+      CLEAN.result = r; cleanDraw('pick', r);
+    } catch (err) { cleanDraw('error', err.message); }
+    finally { CLEAN.busy = false; }
+    return;
+  }
+  if (t.dataset && t.dataset.cpick) { $('cleanBar').querySelectorAll('[data-cpick]').forEach(f => f.classList.toggle('on', f === t)); return; }
+  if (t.id === 'cleanKeep') { cleanReset(); return; }
+  if (t.id === 'cleanUse' && CLEAN.result) {
+    const r = CLEAN.result, orig = image;
+    CLEAN.meta = {model: r.model, label: r.label, credits: r.credits, job: r.job};
+    CLEAN.concept = orig && orig.startsWith('data:') ? orig : null;
+    image = r.image; hfId = null;
+    const d = $('drop'); d.querySelectorAll('img').forEach(x => x.remove());
+    const im = new Image(); im.src = image; im.alt = ''; d.prepend(im);
+    $('dropHint').textContent = 'Clean image (' + r.label + ') · click or drop a new image to change it';
+    $('cleanBar').innerHTML = `<div class="ct ok">Using the clean image made by ${esc(r.label)}. The original is kept next to it.</div>`;
+    validate();
+  }
+});
 function takeFile(f) {
   if (!f) return;
   if (!/^image\/(png|jpeg|webp)$/.test(f.type)) { $('err').textContent = 'Must be PNG, JPG or WebP.'; return; }
@@ -1052,6 +1125,7 @@ function takeFile(f) {
     $('dropBig').textContent = f.name; $('dropHint').textContent = 'Click or drop a new image to change it';
     if (!$('fName').value) $('fName').value = f.name.replace(/\.[^.]+$/, '').replace(/[^A-Za-z0-9_]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 60);
     validate();
+    cleanOffer(image);
   };
   rd.readAsDataURL(f);
 }
@@ -1063,7 +1137,7 @@ drop.addEventListener('drop', e => takeFiles(e.dataTransfer.files, batch.length 
 $('start').onclick = async () => {
   $('start').disabled = true; $('err').textContent = '';
   const body = {mode, prism_asset: $('fAsset').value.trim() || null, name: $('fName').value.trim(), faceLimit: +$('fFaces').value, highFaces: +$('fHigh').value, sizeLog2: +$('fSize').value};
-  if (mode === 'tripo') { body.multiview = !$('mvRow').hidden && $('fMv').checked; body.approveModel = !$('amRow').hidden && $('fAm').checked; if (hfId) body.higgsfield_id = hfId; else body.image = image; body.provider = HUNYUAN ? $('fProv').value : 'tripo'; } else { body.highFile = $('fHighFile').value.trim(); body.lowFile = $('fLowFile').value.trim(); }
+  if (mode === 'tripo') { body.multiview = !$('mvRow').hidden && $('fMv').checked; body.approveModel = !$('amRow').hidden && $('fAm').checked; if (hfId) body.higgsfield_id = hfId; else body.image = image; if (CLEAN.meta) { body.clean = CLEAN.meta; if (CLEAN.concept) body.concept = CLEAN.concept; } body.provider = HUNYUAN ? $('fProv').value : 'tripo'; } else { body.highFile = $('fHighFile').value.trim(); body.lowFile = $('fLowFile').value.trim(); }
   try {
     let j = null;
     if (mode === 'tripo' && batch.length > 1) {          // held objects: nothing starts before each approval
@@ -1200,6 +1274,7 @@ function hfPick(id) {
     $('dropBig').textContent = 'From Higgsfield: ' + [HFP.project.name].concat(HFP.path.map(f => f.name)).join(' / '); $('dropHint').textContent = 'Click or drop a new image to change it';
     if (!$('fName').value) $('fName').value = HFP.project.name.replace(/[^A-Za-z0-9_]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 50).toLowerCase() + '_1';
     $('hfp').hidden = true; validate();
+    cleanOffer(`/hf/${encodeURIComponent(hfId)}?t=${TOKEN}`);
 }
 $('hfUse').onclick = () => { if (HFP.sel) hfPick(HFP.sel); };
 $('hfCancel').onclick = () => { $('hfp').hidden = true; };
@@ -1443,14 +1518,24 @@ function renderMaterial(j, force) {
   const painted = !!(j && j.edit && j.edit.paint);
   const engine = j ? ((j.settings || {}).material || 'designer') : '';
   const smart = j ? ((((j.summary || {}).steps || {}).material || {}).smart || '') : '';
-  const k = j ? j.id + '|' + JSON.stringify(j.material || {}) + '|' + !!has + '|' + j.status + '|' + painted + '|' + engine + '|' + smart : '';
+  const k = j ? j.id + '|' + JSON.stringify(j.material || {}) + '|' + !!has + '|' + j.status + '|' + painted + '|' + engine + '|' + smart + '|' + JSON.stringify(j.material_plan || {}) : '';
   if (!force && keys.mat === k) return;
   if (!force && dirty) { updateMatBar(j); return; }  // never rebuild under the user's fingers
   keys.mat = k;
   if (!j) { pane.innerHTML = '<div class="empty">Select an object</div>'; return; }
   if (!has) { pane.innerHTML = `<div class="empty">${running(j) || j.status === 'queued' ? 'Running…' : 'This object has no material'}</div>`; return; }
   const busy = running(j) || j.status === 'queued';
-  const seg = `<div class="mseg"><button data-engine="painter" class="${engine === 'painter' ? 'on' : ''}"${busy ? ' disabled' : ''}>Painter material</button><button data-engine="designer" class="${engine === 'designer' ? 'on' : ''}"${busy ? ' disabled' : ''}>Designer sliders</button></div>`;
+  const seg = `<div class="mseg"><button data-engine="auto" class="${engine === 'auto' ? 'on' : ''}"${busy ? ' disabled' : ''}>Claude decides</button><button data-engine="painter" class="${engine === 'painter' ? 'on' : ''}"${busy ? ' disabled' : ''}>Naci's silver</button><button data-engine="designer" class="${engine === 'designer' ? 'on' : ''}"${busy ? ' disabled' : ''}>Designer sliders</button></div>`;
+  if (engine === 'auto') {
+    const p = j.material_plan || {};
+    const what = p.engine === 'smart' ? `Smart material <b>${esc(p.smart_material || '')}</b>${p.smart_material === "MenaProp Oxidized Silver" ? " (Naci's silver)" : ''}`
+      : p.engine === 'layers' ? 'Its own Painter layers, bottom to top:' : p.engine === 'designer' ? 'The Designer material with chosen values' : 'Chosen at the next run';
+    const rows = p.engine === 'layers' ? `<div class="mlayers">${(p.layers || []).map(L => `<div class="ml"><span class="sw" style="background:${L.smart_material ? '#ccc' : L.color === 'basecolor' ? 'linear-gradient(135deg,#c9a46b,#6b8cc9)' : 'rgb(' + (L.color || [0.5, 0.5, 0.5]).map(x => Math.round(x * 255)).join(',') + ')'}"></span><b>${esc(L.name)}</b><small>${L.smart_material ? esc(L.smart_material) : (L.color === 'basecolor' ? 'base colour' : 'colour') + ` · metal ${(+L.metallic).toFixed(2)} · rough ${(+L.roughness).toFixed(2)}`}${L.opacity < 1 ? ` · ${Math.round(L.opacity * 100)}%` : ''}${L.mask ? ' · mask ' + esc(L.mask.smart_mask) + (L.mask.invert ? ' (inverted)' : '') : ''}</small></div>`).join('')}</div>` : '';
+    pane.innerHTML = seg + `<div class="minfo">${p.look ? `<b>${esc(p.look)}</b><br>` : ''}${what}${rows}${p.reason ? `<p class="mwhy">${esc(p.reason)}</p>` : ''}${(p.dropped || []).length ? `<p class="mwhy">Left out: ${esc(p.dropped.join('; '))}</p>` : ''}
+      <button class="btn" data-redecide${busy ? ' disabled' : ''}>Decide again</button></div>`;
+    matDraft = null;
+    return;
+  }
   if (engine === 'painter') {
     pane.innerHTML = seg + `<div class="minfo"><b>Made in Substance Painter with Naci's method.</b> ${smart === 'builtin'
       ? 'His smart material "MenaProp Oxidized Silver" is not on this computer, so its built-in oxidized silver layers were used. Put his .spsm file in the Prism project\'s 00_Pipeline/MenaProp/smart_materials/ folder (or add it to Painter\'s shelf) and run again to use it.'
@@ -1490,8 +1575,16 @@ $('matpanel').addEventListener('input', e => {
 });
 $('matpanel').addEventListener('click', async e => {
   const eb = e.target.closest('[data-engine]'), cj = current();
+  if (e.target.closest('[data-redecide]') && cj) {
+    if (!await uiConfirm("Let Claude choose the material again?\n\nIt looks at the object again and writes a new material; then the bake, the material and the maps are made again: a few minutes, no credits.", 'Decide again')) return;
+    try { await api(`/api/jobs/${cj.id}/material`, {engine: 'auto', redecide: true}); keys.mat = null; refresh(); } catch (err) { alert(err.message); }
+    return;
+  }
   if (eb && cj && !eb.disabled && !eb.classList.contains('on')) {
-    if (eb.dataset.engine === 'painter') {
+    if (eb.dataset.engine === 'auto') {
+      if (!await uiConfirm("Let Claude choose the material from the object's look?\n\nThen the bake, the material and the maps are made again: a few minutes, no credits.", 'Run it')) return;
+      try { await api(`/api/jobs/${cj.id}/material`, {engine: 'auto'}); keys.mat = null; refresh(); } catch (err) { alert(err.message); }
+    } else if (eb.dataset.engine === 'painter') {
       if (!await uiConfirm("Make the material in Painter again (Naci's method)?\n\nThe bake, the material and the maps are made again: a few minutes, no credits. The Designer slider values are kept for later.", 'Run it')) return;
       try { await api(`/api/jobs/${cj.id}/material`, {engine: 'painter'}); keys.mat = null; refresh(); } catch (err) { alert(err.message); }
     } else {

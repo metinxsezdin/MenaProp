@@ -440,6 +440,8 @@ def main():
                          "'MenaProp Oxidized Silver' (or its built-in layers); designer = mask material from "
                          "designer/prop_material.sbsar, tuned with sliders (falls back to Painter if missing)")
     ap.add_argument('--smart-material-file', default='', help="nc's smart material as an .spsm file (imported into the project)")
+    ap.add_argument('--material-plan', default='', help="the material Claude chose for this object (app/material_agent.py): "
+                                                        "JSON {engine: smart | layers | designer, ...}; overrides --material")
     ap.add_argument('--timeout-min', type=float, default=20)
     ap.add_argument('--no-align', action='store_true')
     ap.add_argument('--uv-method', default='charts', choices=('charts', 'smart'),
@@ -596,21 +598,43 @@ def main():
             done('sheet', file=sheet)
 
             # 4 Substance Painter (bake; with the Designer material Painter only bakes and exports the mesh maps)
-            sbsrender = find_sbsrender(cfg) if a.material == 'designer' else None
+            plan = {}
+            if a.material_plan:
+                try:
+                    plan = json.load(open(a.material_plan, encoding='utf-8'))
+                except (OSError, ValueError) as e:
+                    say('WARNING the material plan could not be read (%s): the house silver look' % e)
             material = a.material
+            if plan.get('engine') == 'layers' and plan.get('layers'):
+                material = 'material_custom'
+            elif plan.get('engine') == 'designer':
+                material = 'designer'
+                params = dict(plan.get('designer_params') or {}, **params)      # the user's own slider values win
+                material_values(params)
+            elif plan.get('engine') == 'smart':
+                material = 'material_oxidized_silver'
+            if plan:
+                say('material plan: %s (%s)' % (plan.get('engine'), plan.get('look') or ''))
+            sbsrender = find_sbsrender(cfg) if material == 'designer' else None
             if material == 'designer' and not (sbsrender and os.path.isfile(SBSAR)):
                 material = 'material_oxidized_silver'
                 say('WARNING Substance Designer (sbsrender) or designer/prop_material.sbsar not found: Painter material used')
             # the Painter material also exports the mesh maps, so the object can switch to the Designer sliders later
             stages = (['setup', 'bake_high', 'export_meshmaps'] if material == 'designer'
-                      else ['setup', 'bake_high', material, 'export_unity', 'export_meshmaps'])
+                      else ['setup', 'bake_high', material, 'export_unity', 'export_meshmaps', 'shelf_list'])
             sub = os.path.join(out, 'substance'); os.makedirs(sub, exist_ok=True)
             job = {'mesh': pair['low_fbx'].replace('\\', '/'), 'high_mesh': pair['high_fbx'].replace('\\', '/'),
                    'basecolor': pair['basecolor'].replace('\\', '/'), 'out_dir': sub.replace('\\', '/'), 'name': a.name,
                    'stages': stages, 'shots': [],
                    'size_log2': a.size_log2, 'work_size_log2': max(11, a.size_log2), 'bake_frontal': dist, 'bake_rear': dist, 'quit': True}
-            if material == 'material_oxidized_silver' and a.smart_material_file:
-                job['smart_material_file'] = os.path.abspath(a.smart_material_file).replace('\\', '/')
+            smart_name = plan.get('smart_material') if plan.get('engine') == 'smart' else None
+            if material == 'material_oxidized_silver':
+                if smart_name and smart_name != 'MenaProp Oxidized Silver':
+                    job['smart_material'] = smart_name                  # another shelf smart material Claude chose
+                elif a.smart_material_file:
+                    job['smart_material_file'] = os.path.abspath(a.smart_material_file).replace('\\', '/')
+            if material == 'material_custom':
+                job['material_layers'] = plan['layers']
             job_path = os.path.join(sub, 'job.json')
             with open(job_path, 'w', encoding='utf-8') as f:
                 json.dump(job, f, indent=1)
@@ -637,10 +661,21 @@ def main():
                 except (OSError, ValueError):
                     checks = []
                 used = any(str(c.get('check', '')).startswith('smart material') and c.get('ok') for c in checks if isinstance(c, dict))
-                smart = ('file' if a.smart_material_file else 'shelf') if used else 'builtin'
+                smart = ('file' if a.smart_material_file and not job.get('smart_material') else 'shelf') if used else 'builtin'
                 say('material: nc\'s %s' % {'builtin': 'built-in oxidized silver layers (his smart material is not on this computer)',
                                              'file': 'smart material (from the .spsm file)', 'shelf': 'smart material (Painter shelf)'}[smart])
-            done('material', kind=material, params=params if material == 'designer' else None, auto=auto, smart=smart)
+            if material == 'material_custom':
+                smart = 'custom'
+            try:                                                     # this computer's shelf, for the next decisions
+                shelf_src = os.path.join(sub, 'shelf.json')
+                if os.path.isfile(shelf_src):
+                    app_dir = os.path.join(os.environ.get('LOCALAPPDATA', os.path.expanduser('~')), 'PropPipeline', 'app')
+                    os.makedirs(app_dir, exist_ok=True)
+                    shutil.copyfile(shelf_src, os.path.join(app_dir, 'painter_shelf.json'))
+            except OSError:
+                pass
+            done('material', kind=material, params=params if material == 'designer' else None, auto=auto, smart=smart,
+                 plan={k: plan.get(k) for k in ('engine', 'look', 'reason', 'smart_material')} if plan else None)
 
         # 5 render + maps sheet
         maps = {k: os.path.join(sub, '%s_%s.png' % (a.name, k)) for k in ('AlbedoTransparency', 'MetallicSmoothness', 'Normal')}

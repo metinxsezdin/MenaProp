@@ -51,6 +51,7 @@ import shared  # noqa: E402
 import credits  # noqa: E402
 import moves  # noqa: E402
 import notes  # noqa: E402
+import material_agent  # noqa: E402
 from run_prop import MATERIAL_PARAMS, material_values, painter_open, PAINTER_OPEN, TRIPO_HOSTS  # noqa: E402
 
 APP_DIR = os.path.join(os.environ.get('LOCALAPPDATA', os.path.expanduser('~')), 'PropPipeline', 'app')
@@ -173,7 +174,10 @@ def costs_month():
         for c in COSTS:
             if c.get('t', 0) >= start:
                 out[c['kind']] = out.get(c['kind'], 0) + 1
-                out['_credits'] = out.get('_credits', 0) + (c['credits'] if 'credits' in c else credits.price(c['kind'], c.get('key')))   # reference prices, Tripo only
+                if str(c['kind']).startswith('tripo'):     # reference prices, Tripo only
+                    out['_credits'] = out.get('_credits', 0) + (c['credits'] if 'credits' in c else credits.price(c['kind'], c.get('key')))
+                elif c['kind'] == 'higgsfield_image':
+                    out['_hf_credits'] = out.get('_hf_credits', 0) + (c.get('credits') or 0)
     return out
 
 
@@ -243,7 +247,7 @@ def new_job(d):
         j = {'id': jid, 'name': name, 'mode': mode, 'status': 'waiting' if hold else 'queued',
              'step': 'Waiting for approval' if hold else 'Queued', 'created': now_ms(),
              'settings': {'faceLimit': face_limit, 'highFaces': high_faces, 'sizeLog2': size_log2,
-                          'material': d.get('material') if d.get('material') in ('painter', 'designer') else 'painter',
+                          'material': d.get('material') if d.get('material') in ('auto', 'painter', 'designer') else 'auto',
                           'multiview': bool(d.get('multiview')) and mode == 'tripo' and provider == 'tripo'},
              'out_dir': out, 'log': [], 'tripo': {}, 'provider': provider if mode == 'tripo' else None,
              'prism_asset': prism_asset or None}
@@ -271,6 +275,12 @@ def new_job(d):
             with open(img, 'wb') as f:
                 f.write(data)
             j['image'] = os.path.relpath(img, out)
+            cm = re.match(r'data:image/(png|jpeg|webp);base64,(.+)', str(d.get('concept') or ''), re.S)
+            if cm and isinstance(d.get('clean'), dict):        # the original concept stays next to the clean image
+                with open(os.path.join(out, 'input', '%s_concept.%s' % (name, cm.group(1).replace('jpeg', 'jpg'))), 'wb') as f:
+                    f.write(base64.b64decode(cm.group(2)))
+            if isinstance(d.get('clean'), dict):
+                j['clean_image'] = {k: d['clean'].get(k) for k in ('model', 'label', 'job')}
         elif mode == 'files':
             hf, lf = str(d.get('highFile', '')).strip('" '), str(d.get('lowFile', '')).strip('" ')
             for p in (hf, lf) if lf else (hf,):        # low optional: without it the low is made from the high
@@ -285,6 +295,9 @@ def new_job(d):
     with LOCK:
         JOBS.insert(0, j)
     save_jobs()
+    if j.get('clean_image'):                         # the clean image was paid before the object existed
+        c = d['clean'].get('credits')
+        cost_add(j, 'higgsfield_image', dedupe=False, price=float(c) if isinstance(c, (int, float)) else None)
     if hold:
         what = ('Hunyuan: textured HD model (one paid job)' if provider == 'hunyuan' else
                 'Tripo: four views, then a textured HD model (two paid jobs)' if j['settings']['multiview'] else
@@ -406,6 +419,46 @@ def keep_before(j):
 SMART_MATERIAL = 'MenaProp Oxidized Silver'
 
 
+def material_pictures(j):
+    """What Claude looks at to choose the material: the concept image, else the last render, else Tripo's front view."""
+    out = []
+    if j.get('image'):
+        out.append(os.path.join(j['out_dir'], j['image']))
+    elif os.path.isdir(os.path.join(j['out_dir'], 'input')):        # an object from own files with a concept image put there
+        out += sorted(os.path.join(j['out_dir'], 'input', f) for f in os.listdir(os.path.join(j['out_dir'], 'input'))
+                      if f.lower().endswith(('.png', '.jpg', '.jpeg', '.webp')))[:2]
+    for f in ('%s_preview_front.png' % j['name'], os.path.join('multiview', 'front.jpeg')):
+        p = os.path.join(j['out_dir'], f)
+        if not out and os.path.isfile(p):
+            out.append(p)
+    return [p for p in out if os.path.isfile(p)]
+
+
+def material_decide(j):
+    """Claude's material plan for this object (app/material_agent.py), kept on the object. Never stops the run: when
+    Claude cannot be asked, the house silver look is used and the chat says why."""
+    update(j, step='Claude: choosing the material')
+    log(j, 'Claude is choosing the material from the look of the object')
+    try:
+        plan = material_agent.decide(material_pictures(j), j['out_dir'], APP_DIR, ROOT, MATERIAL_PARAMS,
+                                     on_proc=lambda p: PROCS.__setitem__(j['id'], p))
+    except (RuntimeError, OSError) as e:
+        plan = dict(material_agent.clean({'engine': 'smart', 'smart_material': material_agent.NACI},
+                                         material_agent.shelf(APP_DIR, ROOT), MATERIAL_PARAMS),
+                    reason='Claude could not be asked (%s): the house silver look.' % str(e)[:160])
+    plan['t'] = now_ms()
+    if not material_pictures(j):
+        plan['no_picture'] = True
+    update(j, material_plan=plan)
+    what = {'smart': 'the smart material "%s"' % plan.get('smart_material'),
+            'layers': 'its own Painter layers (%s)' % ', '.join(L['name'] for L in plan.get('layers') or []),
+            'designer': 'the Designer material'}.get(plan['engine'], plan['engine'])
+    chat_note(j, 'Material: %s%s. %s%s' % (plan.get('look') + ' → ' if plan.get('look') else '', what, plan.get('reason') or '',
+                                          (' (left out: %s)' % '; '.join(plan['dropped'])) if plan.get('dropped') else ''))
+    log(j, 'Material plan: %s' % what)
+    return plan
+
+
 def smart_material_file():
     """nc's smart material as an .spsm file, when someone put it where every computer can find it: the Prism
     project's 00_Pipeline/MenaProp/smart_materials/ (shared drive) or the package's substance/smart_materials/."""
@@ -428,7 +481,18 @@ def run_pipeline(j, high_url=None, material_only=False, edit_low=None, painter_p
     if j.get('material'):
         cmd += ['--material-params', json.dumps(j['material'])]
     if not material_only and not painter_prep and not painter_project:     # which material the full run makes
-        if s.get('material') == 'painter':
+        if s.get('material') == 'auto':                # Claude looks at the object and writes the material
+            plan = j.get('material_plan')
+            if not plan or plan.get('no_picture'):        # a plan made without a picture is made again when one exists
+                plan = material_decide(j)
+            pf = os.path.join(j['out_dir'], 'material_plan.json')
+            with open(pf, 'w', encoding='utf-8') as f:
+                json.dump(plan, f, ensure_ascii=False, indent=1)
+            cmd += ['--material-plan', pf]
+            spsm = smart_material_file()
+            if spsm:
+                cmd += ['--smart-material-file', spsm]
+        elif s.get('material') == 'painter':
             cmd += ['--material', 'material_oxidized_silver']
             spsm = smart_material_file()
             if spsm:
@@ -1690,7 +1754,7 @@ def apply_actions(j, actions):
                     new = dict(j.get('material') or {})
                     new.update({k: v for k, v in params.items() if k != 'reset'})
                 material_values(new)                       # validates (SystemExit on a bad key / value)
-                to_designer = (j.get('settings') or {}).get('material') == 'painter'
+                to_designer = (j.get('settings') or {}).get('material') in ('painter', 'auto')
                 meshmaps = os.path.isfile(os.path.join(j['out_dir'], 'substance', '%s_AO.png' % j['name']))
                 update(j, material=new, settings=dict(j['settings'], material='designer'))
                 started = schedule(j, 'pipeline' if to_designer and not meshmaps else 'material')
@@ -2160,6 +2224,73 @@ def hf_quiet(project_id, folder_id):
         hf_images(project_id, None, False, folder_id, prefetch=False)
     except Exception:  # noqa: BLE001  a failed prefetch only means the folder loads when it is opened
         pass
+
+
+# ---- Clean prop image (2026-12-06): a concept with a scene behind it is redrawn alone on white by a Higgsfield image
+# model before the 3D generator sees it. Asked every time on the New object page, which shows the model and the credits.
+CLEAN_MODELS = [('nano_banana_pro', 'Nano Banana Pro', {'resolution': '2k', 'aspect_ratio': '1:1'}),
+                ('gpt_image_2_6', 'GPT Image 2.6', {'quality': 'high', 'resolution': '2k', 'aspect_ratio': '1:1'}),
+                ('seedream_5_5', 'Seedream 5.5', {'resolution': '2k', 'aspect_ratio': '1:1'}),
+                ('nano_banana_2', 'Nano Banana 2', {'resolution': '2k', 'aspect_ratio': '1:1'}),
+                ('flux_2', 'FLUX.2 Pro', {'variant': 'pro', 'resolution': '2k', 'aspect_ratio': '1:1'})]
+CLEAN_PRICES = {}
+
+
+def clean_prompt():
+    try:
+        with open(os.path.join(ROOT, 'prompts', 'clean_prop_prompt.txt'), encoding='utf-8') as f:
+            return ' '.join(f.read().split())
+    except OSError:
+        return ('Redraw the prop from the reference image alone on a plain pure white background, whole and centered, '
+                'three-quarter view, soft even light, no shadows. Keep its shapes, colours and detail exactly.')
+
+
+def clean_image(d):
+    """action price: the credits of each model (cached a while). action make: the clean image as a data URL."""
+    if not higgsfield_mcp.connected():
+        raise ValueError('Connect Higgsfield first (setup screen, or "Pick from Higgsfield").')
+    models = {m[0]: m for m in CLEAN_MODELS}
+    if d.get('action') == 'price':
+        out = []
+        for mid, label, params in CLEAN_MODELS:
+            c = CLEAN_PRICES.get(mid)
+            if not c or time.time() - c[1] > 1800:
+                try:
+                    CLEAN_PRICES[mid] = (higgsfield_mcp.estimate(mid, params), time.time())
+                except higgsfield_mcp.HfError:
+                    CLEAN_PRICES[mid] = (None, time.time())
+            out.append({'id': mid, 'label': label, 'credits': CLEAN_PRICES[mid][0]})
+        return {'models': out, 'default': CLEAN_MODELS[0][0]}
+    model = d.get('model') if d.get('model') in models else CLEAN_MODELS[0][0]
+    if not (CLEAN_PRICES.get(model) or (None,))[0]:        # what it costs, for the object's paid jobs
+        try:
+            CLEAN_PRICES[model] = (higgsfield_mcp.estimate(model, models[model][2]), time.time())
+        except higgsfield_mcp.HfError:
+            pass
+    try:
+        if d.get('higgsfield_id'):                       # already on Higgsfield: its own id is the reference
+            src = HF['urls'].get(str(d['higgsfield_id']))
+            if not src:
+                raise ValueError('Pick the Higgsfield image again.')
+            ref = src['id']
+        else:
+            m = re.match(r'data:image/(png|jpeg|webp);base64,(.+)', str(d.get('image', '')), re.S)
+            if not m:
+                raise ValueError('The image must be PNG, JPG or WebP.')
+            data = base64.b64decode(m.group(2))
+            if len(data) > 20 * 1024 * 1024:
+                raise ValueError('The image is over the 20 MB limit.')
+            ref = higgsfield_mcp.upload_image(data, m.group(1))
+        jid = higgsfield_mcp.generate(model, models[model][2], ref, clean_prompt())
+        url = higgsfield_mcp.wait(jid)
+        img = hf_fetch(url)
+    except higgsfield_mcp.HfError as e:
+        raise ValueError(str(e))
+    finally:
+        credits.WAKE.set()                               # the Higgsfield balance in the top bar moves
+    ext = url.lower().rsplit('.', 1)[-1].replace('jpg', 'jpeg')
+    return {'image': 'data:image/%s;base64,%s' % (ext if ext in ('png', 'jpeg', 'webp') else 'png', base64.b64encode(img).decode()),
+            'model': model, 'label': models[model][1], 'credits': (CLEAN_PRICES.get(model) or (None,))[0], 'job': jid}
 
 
 def hf_fetch(url, limit=25 * 1024 * 1024):
@@ -2839,6 +2970,8 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     update_check(force=True)
                 return self._send(200, dict(UPDATE['data'], current=VERSION))
+            if u.path == '/api/clean':                # a clean prop image from a scene concept (Higgsfield, paid)
+                return self._send(200, clean_image(d))
             if u.path == '/api/notes':                # notes on the app itself
                 return self._send(200, app_notes_change(d))
             if u.path == '/api/prism/folder':
@@ -2891,12 +3024,16 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(200, {'ok': True})
                 if act == 'edit':                     # manual fix loop: {tool: blender|painter, action: open|apply|revert}
                     return self._send(200, {'ok': True, 'state': edit_action(j, d.get('tool'), d.get('action'))})
-                if act == 'material' and d.get('engine') == 'painter':    # back to nc's Painter material
+                if act == 'material' and d.get('engine') in ('painter', 'auto'):   # Claude decides / nc's Painter material
                     partial_guard(j)
-                    update(j, settings=dict(j['settings'], material='painter'))
+                    redecide = d.get('engine') == 'auto' and (d.get('redecide') or not j.get('material_plan'))
+                    update(j, settings=dict(j['settings'], material=d['engine']),
+                           **({'material_plan': None} if redecide else {}))
                     started = schedule(j, 'pipeline')
-                    chat_note(j, "The material is made in Painter again (nc's method): %s." % (
-                        'running now, a few minutes' if started else 'when this job finishes'))
+                    chat_note(j, '%s: %s.' % ("Claude chooses the material again from the object's look" if redecide else
+                                              "The material follows Claude's plan again" if d['engine'] == 'auto' else
+                                              "The material is made in Painter again (nc's method)",
+                                              'running now, a few minutes' if started else 'when this job finishes'))
                     return self._send(200, {'ok': True})
                 if act == 'material':                 # the Materyal panel: same free path as the chat's set_material
                     partial_guard(j)
