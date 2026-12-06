@@ -692,3 +692,55 @@ class CleanLooks(Clean):
         self.assertEqual(j['higgsfield'], {'id': jid})
         self.assertEqual(j['clean_image']['look'], 'clay')
         self.assertNotIn('higgsfield', k)                                             # a free cut-out has no prompt
+
+
+class WindowResize(unittest.TestCase):
+    """Edge and corner resizing in app/winctl.py with a mocked pywebview window (no real window needed)."""
+
+    def _api(self, x=200, y=100, width=1000, height=700, min_size=(900, 620), maximized=False):
+        import winctl
+
+        class FakeWin:
+            def __init__(self):
+                self.x, self.y, self.width, self.height = x, y, width, height
+                self.min_size, self.maximized = min_size, maximized
+                self.moves, self.resizes = [], []
+
+            def move(self, nx, ny):
+                self.moves.append((nx, ny))
+                self.x, self.y = nx, ny
+
+            def resize(self, nw, nh):
+                self.resizes.append((nw, nh))
+                self.width, self.height = nw, nh
+
+        win = FakeWin()
+        api = winctl.WindowApi()
+        api._win = lambda: win
+        return api, win
+
+    def test_left_edge_keeps_right_edge_and_stops_at_minimum(self):
+        api, win = self._api(x=200, y=100, width=1000, height=700)
+        self.assertEqual(api.win_bounds(), [200, 100, 1000, 700])
+        api.win_set_bounds(250, 100, 950, 700, 'w')                                  # normal shrink: right edge stays 1200
+        self.assertEqual((win.x, win.width), (250, 950))
+        api.win_set_bounds(450, 100, 750, 700, 'w')                                  # past min 900: stops at x=300, w=900
+        self.assertEqual((win.x, win.width), (300, 900))
+        win.moves.clear(); win.resizes.clear()
+        api.win_set_bounds(360, 100, 840, 700, 'w')                                  # already at min: neither moves nor shrinks
+        self.assertEqual((win.x, win.width, win.moves, win.resizes), (300, 900, [], []))
+
+    def test_top_left_corner_and_bottom_right_corner(self):
+        api, win = self._api(x=200, y=100, width=950, height=650)
+        api.win_set_bounds(300, 200, 850, 550, 'nw')                                 # bottom-right stays (1150, 750)
+        self.assertEqual((win.x, win.y, win.width, win.height), (250, 130, 900, 620))
+        win.moves.clear(); win.resizes.clear()
+        api.win_set_bounds(250, 130, 800, 500, 'se')                                 # already at min: no move, no shrink
+        self.assertEqual((win.moves, win.resizes), ([], []))
+        api.win_set_bounds(250, 130, 1100, 720, 'se')                                # grow from bottom-right: no move
+        self.assertEqual((win.moves, win.resizes), ([], [(1100, 720)]))
+
+    def test_ignored_while_maximised(self):
+        api, win = self._api(maximized=True)
+        api.win_set_bounds(250, 150, 950, 650, 'nw')
+        self.assertEqual((win.moves, win.resizes), ([], []))

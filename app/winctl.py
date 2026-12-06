@@ -33,6 +33,16 @@ def round_corners(window):
         pass
 
 
+def clamp_bounds(x, y, width, height, edge='', min_w=640, min_h=480):
+    """Fit a resized window rectangle to the minimum size, keeping the opposite edge fixed on left / top drags."""
+    min_w, min_h = max(int(min_w), 640), max(int(min_h), 480)
+    x, y, w, h = int(x), int(y), int(width), int(height)
+    nw, nh = max(w, min_w), max(h, min_h)
+    nx = (x + w) - nw if 'w' in edge else x
+    ny = (y + h) - nh if 'n' in edge else y
+    return nx, ny, nw, nh
+
+
 class WindowApi:
     def _win(self):
         import webview
@@ -43,6 +53,9 @@ class WindowApi:
         from System import Action
         form = self._win().native
         form.Invoke(Action(fn))
+
+    def _has_form(self, win):
+        return getattr(win, 'native', None) is not None and hasattr(win.native, 'Invoke')
 
     def win_minimize(self):
         self._win().minimize()
@@ -73,21 +86,51 @@ class WindowApi:
 
     def win_rect(self):
         """[width, height] of the window in the units win_resize takes."""
+        b = self.win_bounds()
+        return [b[2], b[3]]
+
+    def win_bounds(self):
+        """[x, y, width, height] of the window in the units win_set_bounds takes."""
+        win = self._win()
+        if not self._has_form(win):
+            return [int(win.x), int(win.y), int(win.width), int(win.height)]
         out = {}
 
         def work():
-            form = self._win().native
-            out['r'] = [int(form.Width), int(form.Height)]
+            form = win.native
+            out['b'] = [int(form.Left), int(form.Top), int(form.Width), int(form.Height)]
         self._on_ui(work)
-        return out.get('r') or [0, 0]
+        return out.get('b') or [0, 0, 0, 0]
 
     def win_resize(self, width, height):
         """The resize corner: set the window's size (never under the window's minimum size)."""
+        b = self.win_bounds()
+        self.win_set_bounds(b[0], b[1], width, height, 'se')
+
+    def win_set_bounds(self, x, y, width, height, edge=''):
+        """Move and resize the window from any edge or corner, clamped to its minimum size. Ignored while maximised."""
+        win = self._win()
+        if not self._has_form(win):
+            if getattr(win, 'maximized', False):
+                return
+            ms = getattr(win, 'min_size', None) or (0, 0)
+            nx, ny, nw, nh = clamp_bounds(x, y, width, height, edge, ms[0], ms[1])
+            if (nx, ny) != (int(win.x), int(win.y)):
+                win.move(nx, ny)
+            if (nw, nh) != (int(win.width), int(win.height)):
+                win.resize(nw, nh)
+            return
+
         def work():
-            from System.Drawing import Size
-            form = self._win().native
+            from System.Drawing import Rectangle
+            from System.Windows.Forms import FormWindowState
+            form = win.native
+            if form.WindowState == FormWindowState.Maximized:
+                return
             m = form.MinimumSize
-            form.Size = Size(max(int(width), int(m.Width), 640), max(int(height), int(m.Height), 480))
+            nx, ny, nw, nh = clamp_bounds(x, y, width, height, edge, m.Width, m.Height)
+            if (nx, ny, nw, nh) != (int(form.Left), int(form.Top), int(form.Width), int(form.Height)):
+                form.Bounds = Rectangle(nx, ny, nw, nh)            # one call so the opposite edge never jitters
         self._on_ui(work)
 
     def pick_folder(self):
