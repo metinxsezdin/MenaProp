@@ -50,6 +50,7 @@ import chat  # noqa: E402
 import hunyuan3d  # noqa: E402
 import higgsfield_mcp  # noqa: E402
 import notes_plan  # noqa: E402
+import remote  # noqa: E402
 import unity_agent  # noqa: E402
 import machine  # noqa: E402
 import shared  # noqa: E402
@@ -4677,6 +4678,134 @@ def app_notes_change(d):
     return {'notes': NOTES_CACHE['notes'], 'shared': bool(SHARE['on'] and SHARE['dir'])}
 
 
+# ---- Companion mode (app/remote.py): this PC through a Cloudflare Tunnel, for paired devices
+CLOUDFLARED = os.path.join(machine.BASE, 'tools', 'cloudflared.exe')
+COMPANION_PORT = [0]                      # the port this app listens on (the tunnel's target, shown in the setup)
+CLOUDFLARED_API = 'https://api.github.com/repos/cloudflare/cloudflared/releases/latest'
+CLOUDFLARED_DL = 'https://github.com/cloudflare/cloudflared/releases/download/'
+
+
+def companion_settings():
+    c = settings_get().get('companion')
+    return c if isinstance(c, dict) else {}
+
+
+def devices_path():
+    """The paired devices: next to the shared objects when sharing is on (one pairing for every PC of the team)."""
+    return os.path.join(SHARE['dir'] if SHARE['on'] and SHARE['dir'] else APP_DIR, 'companion_devices.json')
+
+
+def pcs_path():
+    return os.path.join(SHARE['dir'], 'companion_pcs.json') if SHARE['on'] and SHARE['dir'] else None
+
+
+def companion_token(token=None):
+    """The tunnel token, kept encrypted for this Windows user (DPAPI); set with token=..., read without."""
+    if token is not None:
+        enc = base64.b64encode(higgsfield_mcp._dpapi(token.encode('utf-8'), True)).decode() if token else ''
+        settings_set(companion=dict(companion_settings(), token=enc))
+        return token
+    enc = companion_settings().get('token') or ''
+    try:
+        return higgsfield_mcp._dpapi(base64.b64decode(enc), False).decode('utf-8') if enc else ''
+    except Exception:  # noqa: BLE001  another Windows user or a broken value: set it again
+        return ''
+
+
+def companion_pcs(announce=False):
+    """The team's PCs with the companion on (from the shared drive), this one written in when announce."""
+    p = pcs_path()
+    if not p:
+        return []
+    try:
+        with open(p, encoding='utf-8') as f:
+            pcs = json.load(f).get('pcs') or []
+    except (OSError, ValueError):
+        pcs = []
+    if announce:
+        c = companion_settings()
+        pcs = [x for x in pcs if x.get('machine') != shared.me()]
+        if c.get('on') and c.get('host'):
+            pcs.append({'machine': shared.me(), 'host': c['host'], 't': int(time.time())})
+        try:
+            tmp = p + '.%s.tmp' % uuid.uuid4().hex[:6]
+            with open(tmp, 'w', encoding='utf-8') as f:
+                json.dump({'pcs': pcs}, f, ensure_ascii=False, indent=1)
+            os.replace(tmp, p)
+        except OSError:
+            pass
+    return [{'machine': x.get('machine'), 'host': x.get('host'), 'open': time.time() - int(x.get('t') or 0) < 600}
+            for x in pcs if re.fullmatch(r'[a-z0-9.-]{3,200}', str(x.get('host') or ''))]
+
+
+def companion_start():
+    """Run the tunnel when the companion is on and everything for it is there (at start and after a change)."""
+    c = companion_settings()
+    if not c.get('on'):
+        remote.tunnel_stop()
+        return
+    tok = companion_token()
+    if tok and os.path.isfile(CLOUDFLARED):
+        try:
+            remote.tunnel_start(CLOUDFLARED, tok)
+        except ValueError as e:
+            remote.TUNNEL.update(state='off', error=str(e))
+    companion_pcs(announce=True)
+
+
+def install_cloudflared():
+    """cloudflared.exe from Cloudflare's GitHub releases into PropPipeline/tools, checked against the SHA-256 GitHub lists."""
+    def job(say, files):
+        try:
+            with machine._http(CLOUDFLARED_API, 30) as r:
+                d = json.loads(r.read().decode('utf-8'))
+        except (OSError, ValueError) as e:
+            raise ValueError('GitHub could not be reached (%s).' % e)
+        a = next((x for x in d.get('assets') or [] if x.get('name') == 'cloudflared-windows-amd64.exe'), None)
+        url, dg = str((a or {}).get('browser_download_url') or ''), str((a or {}).get('digest') or '')
+        if not a or not url.startswith(CLOUDFLARED_DL) or not re.fullmatch(r'sha256:[0-9a-f]{64}', dg):
+            return say('The newest cloudflared release has no checked Windows file; nothing was installed.', 'failed')
+        rel = {'url': url, 'sha256': dg[7:], 'size': int(a.get('size') or 0), 'version': str(d.get('tag_name') or '')}
+        machine._download(rel, CLOUDFLARED, say, 'cloudflared')
+        companion_start()
+    machine._start_install('cloudflared', 'Looking for the newest cloudflared…', job)
+
+
+def companion_public():
+    c = companion_settings()
+    return {'on': bool(c.get('on')), 'host': c.get('host') or '', 'token_set': bool(c.get('token')), 'port': COMPANION_PORT[0],
+            'cloudflared': os.path.isfile(CLOUDFLARED), 'install': machine.INSTALLS.get('cloudflared'),
+            'tunnel': {k: remote.TUNNEL[k] for k in ('state', 'error')}, 'devices': remote.public(devices_path()),
+            'shared': bool(SHARE['on'] and SHARE['dir']), 'pcs': companion_pcs()}
+
+
+def companion_act(d):
+    """/api/companion (on the PC only): set {on, host, token}, install, pair (a code), remove {id}, restart."""
+    a = d.get('action') or 'status'
+    if a == 'set':
+        c = dict(companion_settings())
+        if 'host' in d:
+            h = str(d.get('host') or '').strip().lower()
+            if h and not re.fullmatch(r'[a-z0-9-]{1,63}(\.[a-z0-9-]{1,63})+', h):
+                raise ValueError('The address must be a name like pc1.example.com.')
+            c['host'] = h
+        if 'on' in d:
+            c['on'] = bool(d.get('on'))
+        settings_set(companion=c)
+        if d.get('token') is not None:
+            companion_token(str(d.get('token') or '').strip())
+        companion_start()
+    elif a == 'install':
+        install_cloudflared()
+    elif a == 'pair':
+        return dict(companion_public(), pair=remote.pair_start())
+    elif a == 'remove':
+        remote.remove(devices_path(), str(d.get('id') or ''))
+    elif a == 'restart':
+        companion_start()
+    return companion_public()
+
+
 def share_public():
     return {'on': SHARE['on'], 'wanted': bool(settings_get().get('share')), 'error': SHARE['error'], 'dir': SHARE['dir'],
             'count': SHARE['count'], 'me': shared.me()}
@@ -4730,10 +4859,49 @@ class Handler(BaseHTTPRequestHandler):
 
     def _host_ok(self):
         host = (self.headers.get('Host') or '').split(':')[0]
-        return host in ('127.0.0.1', 'localhost')
+        return host in ('127.0.0.1', 'localhost') or self._remote()
+
+    def _remote(self):
+        """Through the companion tunnel (app/remote.py), when it is turned on for this PC."""
+        c = companion_settings()
+        return bool(c.get('on') and remote.is_remote(self.headers, c.get('host')))
 
     def _token_ok(self, q):
+        if self._remote():
+            return False                              # through the tunnel only a paired device counts (_device_ok)
         return secrets.compare_digest(self.headers.get('X-Token') or (q.get('t') or [''])[0], TOKEN)
+
+    def _device_ok(self, method, path):
+        """A request through the tunnel: Cloudflare Access let it in, it comes from a paired device and asks for something
+        a companion may do (follow and approve)."""
+        return (remote.access_ok(self.headers) and remote.device_for(self.headers, devices_path()) is not None
+                and remote.allowed(method, path))
+
+    def _remote_gate(self, method, u):
+        """The answer for a tunnel request that may not go on (True when it answered; None to go on)."""
+        if not remote.access_ok(self.headers):
+            self._send(403, {'error': 'Cloudflare Access is not set up in front of this address.'})
+            return True
+        if u.path == '/manifest.json':
+            self._send(200, remote.MANIFEST, 'application/manifest+json')
+            return True
+        if u.path in ('/app.css', '/app.js', '/viewer.js', '/ui.js', '/dropdown.js') or u.path.startswith(('/vendor/', '/fonts/', '/logos/')):
+            return None                               # the page's own files
+        dev = remote.device_for(self.headers, devices_path())
+        if u.path == '/api/pair' and method == 'POST':
+            return None
+        if not dev:
+            if u.path == '/' and method == 'GET':
+                self._send(200, remote.PAIR_PAGE, 'text/html; charset=utf-8')
+                return True
+            self._send(403, {'error': 'This device is not paired.'})
+            return True
+        if u.path == '/' and method == 'GET':
+            return None
+        if not remote.allowed(method, u.path):
+            self._send(403, {'error': 'Not available on a companion device yet.'})
+            return True
+        return None
 
     def _send(self, code, body, ctype='application/json; charset=utf-8', extra=None):
         if isinstance(body, (dict, list)):
@@ -4756,10 +4924,16 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(403, {'error': 'host'})
         u = urllib.parse.urlparse(self.path)
         q = urllib.parse.parse_qs(u.query)
+        far = self._remote()
+        if far and self._remote_gate('GET', u):
+            return
         if u.path == '/':
-            page = 'onboard.html' if (q.get('setup') or (setup_needed() and not q.get('app'))) else 'index.html'
+            page = 'onboard.html' if not far and (q.get('setup') or (setup_needed() and not q.get('app'))) else 'index.html'
             html = (open(os.path.join(RES, page), encoding='utf-8').read()
-                    .replace('__TOKEN__', TOKEN).replace('__VER__', VERSION))
+                    .replace('__TOKEN__', '' if far else TOKEN).replace('__VER__', VERSION))
+            if far:                                   # the companion page: no token, the cookie is the key
+                html = html.replace('<head>', '<head><script>window.MP_REMOTE = true;</script><link rel="manifest" href="/manifest.json">'
+                                    '<meta name="apple-mobile-web-app-capable" content="yes"><link rel="apple-touch-icon" href="/logos/menaprop.png">', 1)
             return self._send(200, html, 'text/html; charset=utf-8',
                               {'Content-Security-Policy': "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self' blob: data:; frame-ancestors 'none'"})
         if u.path in ('/app.css', '/app.js', '/viewer.js', '/onboard.css', '/onboard.js', '/winctl.js', '/dropdown.js', '/ui.js'):        # the page's own code (no token needed)
@@ -4807,7 +4981,7 @@ class Handler(BaseHTTPRequestHandler):
                     % ('Higgsfield is connected' if msg.startswith('Higgsfield is connected') else 'Higgsfield was not connected',
                        msg.replace('&', '&amp;').replace('<', '&lt;')))
             return self._send(200, page, 'text/html; charset=utf-8')
-        if not self._token_ok(q):
+        if not (self._token_ok(q) or (far and self._device_ok('GET', u.path))):
             return self._send(403, {'error': 'token'})
         if u.path == '/api/ping':
             return self._send(200, {'ok': True})
@@ -4880,7 +5054,18 @@ class Handler(BaseHTTPRequestHandler):
         if not self._host_ok():
             return self._send(403, {'error': 'host'})
         u = urllib.parse.urlparse(self.path)
-        if not self._token_ok({}):
+        far = self._remote()
+        if far and self._remote_gate('POST', u):
+            return
+        if far and u.path == '/api/pair':             # the code shown on the PC -> this device's key (a cookie)
+            n = min(int(self.headers.get('Content-Length') or 0), 4096)
+            try:
+                d = json.loads(self.rfile.read(n) or b'{}')
+                key = remote.pair_finish(devices_path(), d.get('code'), d.get('name'), 'tunnel')
+            except (ValueError, TypeError) as e:
+                return self._send(400, {'error': str(e)})
+            return self._send(200, {'ok': True}, extra={'Set-Cookie': remote.set_cookie(key)})
+        if not (self._token_ok({}) or (far and self._device_ok('POST', u.path))):
             return self._send(403, {'error': 'token'})
         n = int(self.headers.get('Content-Length') or 0)
         if n > 40 * 1024 * 1024:
@@ -4956,6 +5141,8 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     update_check(force=True)
                 return self._send(200, dict(update_public(), current=VERSION))
+            if u.path == '/api/companion':            # this PC for paired devices through a Cloudflare Tunnel
+                return self._send(200, companion_act(d))
             if u.path == '/api/whatsnew':             # the tips of the new versions; action "seen" once they were shown
                 return self._send(200, whatsnew_act(d))
             if u.path == '/api/clean':                # a clean prop image from a scene concept (Higgsfield, paid)
@@ -5334,8 +5521,11 @@ def start():
     threading.Thread(target=credits.loop, args=(lambda v: tripo_base_set(v, 'live'),), daemon=True).start()
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     WAKE.set()
+    COMPANION_PORT[0] = port
+    threading.Thread(target=companion_start, daemon=True).start()
 
     def stop():
+        remote.tunnel_stop()
         srv.shutdown()
         for p in list(PROCS.values()) + list(UNITY_PROCS.values()):
             kill_tree(p)
