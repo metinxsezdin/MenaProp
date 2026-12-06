@@ -2957,6 +2957,7 @@ if (REMOTE) {
   $('view').prepend(sb);
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && $('view').classList.contains('open')) $('view').classList.remove('open'); });
   setRemoteTab(sel && sel !== 'new' ? 'chat' : 'side');
+  showTab('img');                                 // the material controls change the object: not on a companion
   // keep the chat composer visible above the on-screen keyboard on phones and iPads
   if (window.visualViewport) {
     const vv = window.visualViewport;

@@ -25,7 +25,8 @@ PAIR = {'code': None, 'until': 0, 'tries': 0}
 
 # what a paired device may do (the page's own files are served before any check)
 GET_OK = re.compile(r'/(api/ping|api/state|files/[0-9a-f]{10}/.+|hf/[0-9a-fA-F-]{8,64}|prism/preview)$')
-POST_OK = re.compile(r'/(api/jobs/[0-9a-f]{10}/(chat|confirm|chatstop|threads)|api/master/chat|api/notes)$')
+POST_OK = re.compile(r'/(api/jobs/[0-9a-f]{10}/(chat|confirm|chatstop|threads|notes)|api/master/chat|api/notes'
+                     r'|api/prism/library|api/prism-projects|api/whatsnew)$')    # the last three only read
 
 
 def host_of(headers):

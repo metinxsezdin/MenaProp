@@ -1635,3 +1635,5 @@ body.remote .dlgwin{max-height:calc(var(--vvh,100dvh) - 24px)}
   #remoteTabs button.on{background:var(--tint);color:var(--acc)}
   #remoteTabs .rdot{position:absolute;top:7px;left:calc(50% + 10px);width:8px;height:8px;border-radius:50%;background:var(--acc)}
 }
+/* a companion device may not change materials or start paid jobs from these buttons (app/remote.py) */
+body.remote #tabMat,body.remote [data-pane="mat"],body.remote [data-hfuse],body.remote .cloud[data-cloud]{display:none!important}
