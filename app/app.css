@@ -1105,7 +1105,7 @@ input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-
 .vold{position:absolute;left:50%;bottom:10px;transform:translateX(-50%);z-index:3;display:flex;align-items:center;gap:10px;padding:6px 8px 6px 14px;border-radius:18px;background:var(--ink);color:#fff;font-size:11.5px;white-space:nowrap;max-width:94%}
 .vold[hidden]{display:none}
 .vold span{overflow:hidden;text-overflow:ellipsis}
-.vold button{border:0;border-radius:12px;padding:4px 10px;background:#fff;color:var(--ink);font-size:11px;font-weight:700;cursor:pointer}
+.vold button{border:0;border-radius:12px;padding:4px 10px;background:#fff;color:#1f1d1b;font-size:11px;font-weight:700;cursor:pointer}
 .fview .fvold{top:74px;bottom:auto}
 
 /* ---------- texture image: the question after the model, and the picker */
@@ -1266,3 +1266,41 @@ input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-
 @media (max-width:1360px){.fvcams button{padding:0 8px}.fvturn input[type=range]{width:120px}.fvturn{gap:8px}}
 @media (max-width:1180px){.fvspeed,.fvturn .fvdiv:last-of-type,.fvframe{display:none}}
 @media (max-width:900px){.fvinsp{display:none}.fvshade{top:72px}}
+
+/* ---- material library: saved looks (Material tab) and "Look…" for several objects (2026-12-06) */
+.mlooks h4 small{text-transform:none;letter-spacing:0;font-weight:500;margin-left:4px}
+.lookrow{display:flex;flex-wrap:wrap;gap:6px}
+.look{position:relative;display:flex;flex-direction:column;align-items:center;gap:3px;width:68px;padding:4px 4px 5px;border:1px solid var(--line);border-radius:10px;background:var(--panel);cursor:pointer;font:inherit}
+.look img,.look .ph{width:56px;height:56px;border-radius:7px;object-fit:cover;background:#ece9e4;display:block}
+.look .ln{font-size:10.5px;line-height:1.15;text-align:center;max-width:60px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.look:hover{border-color:#cfc9c1}.look.on{border-color:var(--acc);box-shadow:0 0 0 1px var(--acc)}
+.look i{position:absolute;top:1px;right:3px;font-style:normal;font-size:13px;color:var(--muted);display:none}
+.look:hover i{display:block}.look i:hover{color:var(--bad,#c44)}
+.look.add{justify-content:center;font-size:20px;color:var(--muted);border-style:dashed;min-height:76px}
+.lookmenu{position:fixed;z-index:60;display:flex;flex-direction:column;gap:2px;min-width:200px;max-height:50vh;overflow:auto;padding:8px;border:1px solid var(--line);border-radius:12px;background:#fff;box-shadow:0 8px 30px rgba(0,0,0,.15);font-size:12.5px}
+.lookmenu b{padding:2px 6px 6px;font-size:11.5px;color:var(--muted);font-weight:600}
+.lookmenu button{display:flex;align-items:center;gap:8px;padding:5px 6px;border:0;border-radius:8px;background:none;font:inherit;text-align:left;cursor:pointer}
+.lookmenu button:hover{background:var(--hover,#f3f1ee)}
+.lookmenu img{width:28px;height:28px;border-radius:6px;object-fit:cover}
+
+/* ---- texture budget in the full viewer's Stats (2026-12-06) */
+.fvkv select{font:600 11.5px "IBM Plex Mono",Consolas,monospace;border:1px solid #e2e2e2;border-radius:6px;padding:1px 4px;background:#fff}
+.fvbudget{font-size:12px;line-height:1.4;padding:8px 10px;border-radius:10px;background:#f1f6ef;color:#3e5a36}
+.fvbudget.warn{background:#fbf1e8;color:#7a4a1e}
+.fvbudget .fvbtn{display:block;margin-top:6px;padding:5px 10px;border:0;border-radius:8px;background:var(--ink);color:#fff;font:600 11.5px inherit;cursor:pointer}
+.fvbudget .fvbtn:disabled{opacity:.5}
+
+/* ---- turntable menu (full viewer, top right) */
+.fvturnmenu{position:absolute;top:calc(100% + 8px);right:44px;z-index:5;display:flex;flex-direction:column;gap:2px;padding:6px;border-radius:14px;min-width:210px}
+.fvturnmenu button{display:flex;flex-direction:column;align-items:flex-start;gap:1px;padding:7px 10px;border:0;border-radius:10px;background:none;font:inherit;text-align:left;cursor:pointer}
+.fvturnmenu button:hover{background:rgba(0,0,0,.05)}
+.fvturnmenu b{font-size:12.5px}.fvturnmenu small{font-size:11px;color:#7a7a7a}
+#fvTurn.on{background:var(--acc);color:#fff}
+
+/* ---- Variations dialog */
+.vrows{display:flex;flex-direction:column;gap:6px;margin:8px 0;max-height:46vh;overflow:auto}
+.vrow{display:grid;grid-template-columns:18px 36px 1fr 190px;align-items:center;gap:10px;padding:6px 8px;border:1px solid var(--line);border-radius:10px;cursor:pointer}
+.vrow img,.vrow .ph{width:36px;height:36px;border-radius:7px;object-fit:cover;background:#ece9e4;display:block}
+.vrow .vl{font-size:13px}.vrow .vl small{color:var(--muted);font-size:11px}
+.vrow .vn{font:12px "IBM Plex Mono",Consolas,monospace;padding:5px 7px;border:1px solid var(--line);border-radius:7px;min-width:0}
+.vrow:has(input:checked){border-color:var(--acc)}

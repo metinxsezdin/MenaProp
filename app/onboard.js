@@ -105,8 +105,8 @@ function draw() {
     note = 'Next: plug in your own concept'; cls = 'ok'; on = !busy;
   }
   if (SETUP) ({h, sub, note, cls, btn, icon, on} = window.MP_SETUP.header());
-  const im = R.magick;                            // ImageMagick's install: how far it is, or why it stopped
-  if (!SETUP && im && (im.state === 'installing' || im.error)) { note = im.detail; cls = im.error ? 'bad' : ''; }
+  const im = (S.required || []).find(r => r.state === 'installing') || (S.required || []).find(r => r.error);   // an Install: how far, or why it stopped
+  if (!SETUP && im) { note = (im.state === 'installing' ? '' : im.name + ': ') + im.detail; cls = im.error ? 'bad' : ''; }
   if (err) { note = err; cls = 'bad'; }
   $('h').textContent = h; $('sub').textContent = sub; $('sub').title = sub;
   $('note').textContent = note; $('note').className = 'note ' + cls; $('note').title = note;

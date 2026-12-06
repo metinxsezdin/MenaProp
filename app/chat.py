@@ -227,7 +227,9 @@ def state_block(j, material_now):
           'conversation': j.get('conversation') or 'Main',
           'conversations_here': j.get('conversations_here'),
           'other_objects': j.get('other_objects'),
-          'versions_latest': [{'n': v['n'], 'label': v.get('label'), 'by': v.get('by')} for v in versions.load(j['out_dir'])[-5:]] if j.get('out_dir') else None}
+          'versions_latest': [{'n': v['n'], 'label': v.get('label'), 'by': v.get('by')} for v in versions.load(j['out_dir'])[-5:]] if j.get('out_dir') else None,
+          # saved Designer looks (material library): set_material with a look's values gives this object that look
+          'material_library': [{'name': x['name'], 'values': x['values']} for x in j.get('material_library') or []] or None}
     return '[App state, not from the user: %s]' % json.dumps(st, ensure_ascii=False)
 
 

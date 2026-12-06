@@ -12,7 +12,7 @@ async function api(path, body) {
   return d;
 }
 let MASTER = {chat: [], busy: false, thinking: null};
-let VIEWV = null, HIST = {key: null, data: null, for: null};     // History tab: an old version in the 3D view, the list
+let VIEWV = null, CMPV = null, HIST = {key: null, data: null, for: null};     // History tab: an old version in the 3D view, the list
 let JOBS = [], sel = localStorage.getItem('mp.sel') || null, keys = {}, drafts = {}, stick = true, loaded = false;
 const running = j => j.status === 'tripo' || j.status === 'pipeline';
 const current = () => JOBS.find(j => j.id === sel);
@@ -160,7 +160,7 @@ function renderList() {
   // several objects picked: one bar to act on all of them
   const picked = JOBS.filter(j => msel.has(j.id));
   const allArch = picked.length && picked.every(j => ARCH.has(jobAsset(j)));
-  const mb = picked.length ? `<b>${picked.length} selected</b>${picked.length === 2 ? '<button class="btn" data-m="compare">Compare</button>' : ''}<button class="btn" data-m="ask">Ask all…</button><button class="btn" data-m="prism">Send to Prism</button>`
+  const mb = picked.length ? `<b>${picked.length} selected</b>${picked.length === 2 ? '<button class="btn" data-m="compare">Compare</button>' : ''}<button class="btn" data-m="ask">Ask all…</button><button class="btn" data-m="look" title="Give them all the same saved look (material library)">Look…</button><button class="btn" data-m="prism">Send to Prism</button>`
     + `<button class="btn" data-m="${allArch ? 'unarchive' : 'archive'}" title="${allArch ? 'Back in the list and in Prism' : 'Hidden here and in Prism (Prism\'s Omit); nothing is deleted'}">${allArch ? 'Restore' : 'Archive'}</button><button class="btn danger" data-m="delete" title="Delete everywhere: Prism, Unity and the app (each one asks for its name)">Delete…</button><button class="btn" data-m="clear">Clear</button>` : '';
   if (keys.mbar !== mb) { $('mbar').innerHTML = mb; $('mbar').hidden = !mb; keys.mbar = mb; }
 }
@@ -292,6 +292,27 @@ $('mbar').addEventListener('click', async e => {
   const picked = JOBS.filter(j => msel.has(j.id));
   if (b.dataset.m === 'clear') { msel.clear(); relist(); return; }
   if (b.dataset.m === 'compare' && picked.length === 2) { select('cmp:' + picked.map(j => j.id).join(',')); return; }
+  if (b.dataset.m === 'look') {                      // one saved look onto every picked object (a kit that should match)
+    await loadLooks();
+    if (!LOOKS.length) { alert('No looks saved yet. Save one in an object\'s Material tab (Designer sliders): "+ Save this look".'); return; }
+    const old = document.getElementById('lookmenu'); if (old) old.remove();
+    const r = b.getBoundingClientRect(), m = document.createElement('div');
+    m.id = 'lookmenu'; m.className = 'lookmenu'; m.style.left = r.left + 'px'; m.style.bottom = (innerHeight - r.top + 6) + 'px';
+    m.innerHTML = `<b>Give ${picked.length} object${picked.length > 1 ? 's' : ''} the look</b>` + LOOKS.map(l => `<button data-lk="${esc(l.id)}">${l.thumb ? `<img src="${l.thumb}" alt="">` : ''}${esc(l.name)}</button>`).join('');
+    document.body.appendChild(m);
+    const close = ev => { if (!m.contains(ev.target)) { m.remove(); document.removeEventListener('mousedown', close); } };
+    setTimeout(() => document.addEventListener('mousedown', close), 0);
+    m.addEventListener('click', async ev => {
+      const x = ev.target.closest('[data-lk]'); if (!x) return;
+      const l = LOOKS.find(y => y.id === x.dataset.lk); m.remove();
+      if (!await uiConfirm(`Give ${picked.map(j => j.name).join(', ')} the look "${l.name}"?\n\nEach one gets a material run with these values: seconds each, no credits. Every object keeps its own detection of the non-metal parts, and its earlier material stays in its History.`, 'Apply')) return;
+      try {
+        const res = await api('/api/looks', {action: 'apply', id: l.id, jobs: picked.map(j => j.id)});
+        toast(`<span>Look <b>${esc(l.name)}</b>: ${esc(res.applied.join(', '))}${res.skipped.length ? ` · not yet: ${esc(res.skipped.join(', '))}` : ''}</span>`); refresh();
+      } catch (err) { alert(err.message); }
+    });
+    return;
+  }
   if (b.dataset.m === 'ask') {               // the master chat passes it on to each object's agent
     select('master'); $('ta').value = `For ${picked.map(j => j.name).join(', ')}: `; autosize(); $('ta').focus(); return;
   }
@@ -800,6 +821,7 @@ function renderHead(j) {
   if (canRerun && f.maps && PRISM) items.push(`<button data-act="export"${j.export_busy ? ' disabled' : ''}>${j.export_busy ? 'Exporting…' : 'Export to a folder…'}</button>`);
   if (j.export && j.export.folder) items.push('<button data-act="reveal">Open the last export</button>');
   if (canRerun && !j.away && (f.glb || f.maps)) items.push(`<button data-act="candidates"${j.cand_busy ? ' disabled' : ''}>${j.cand_busy ? 'Making candidates…' : 'Low-poly candidates…'}</button>`);
+  if (canRerun && !j.away && f.maps) items.push('<button data-act="variants" title="New objects from this one, each with another material (clean, worn, a saved look…); no credits">Variations…</button>');
   if (canRerun && !j.away && (f.glb || f.maps)) items.push(`<button data-act="rig"${j.chat_busy ? ' disabled' : ''}>${j.rig ? 'Rig again…' : 'Rig…'}</button>`);
   if (j.away) items.push(`<button data-act="takeover"${j.asked || j.busy_on ? ' disabled' : ''}>${j.asked ? 'Asked: waiting for ' + esc(j.home) : 'Work on it here…'}</button>`);
   if (canRerun && (Object.keys(j.tripo || {}).length || j.hunyuan || j.mode === 'files')) items.push('<button data-act="rerun">Run again without credits</button>');
@@ -1047,6 +1069,7 @@ const onAct = async e => {
     try { await api(`/api/jobs/${j.id}/rig`, {text: v}); stick = true; refresh(); } catch (err) { alert(err.message); }
     return;
   }
+  if (act === 'variants') { variantDialog(j); return; }
   if (act === 'final') { try { await api(`/api/jobs/${j.id}/final`, {on: !j.final}); refresh(); } catch (err) { alert(err.message); } return; }
   if (act === 'export') { exportTo(j); return; }
   if (act === 'reveal') { try { await api(`/api/jobs/${j.id}/reveal`, {}); } catch (err) { alert(err.message); } return; }
@@ -1526,11 +1549,15 @@ function renderView() {
   const j = current();
   const glb = j && j.files && j.files.glb ? fileUrl(j, j.files.glb) : null;
   if (VIEWV && (!j || VIEWV.id !== j.id)) viewOld(null);              // another object: back to the latest
+  if (CMPV && (!j || CMPV.id !== j.id)) compareOld(null);
   if (window.viewer) {
     const msg = !j ? 'Select an object' : running(j) || j.status === 'queued' ? 'Running…' : 'This object has no 3D model';
     const partUrls = glb ? (j.parts || []).map(p => fileUrl(j, p.file)) : [];
     const vk = VIEWV ? 'old:' + VIEWV.id + ':' + VIEWV.n : (glb ? glb + '|' + partUrls.join('|') : msg);
-    if (keys.view !== vk) { keys.view = vk; VIEWV ? window.viewer.show(VIEWV.glb, VIEWV.parts) : glb ? window.viewer.show(glb, partUrls) : window.viewer.clear(msg); }
+    if (keys.view !== vk) {
+      keys.view = vk; VIEWV ? window.viewer.show(VIEWV.glb, VIEWV.parts) : glb ? window.viewer.show(glb, partUrls) : window.viewer.clear(msg);
+      if (CMPV && !VIEWV && glb) window.viewer.compare(CMPV.glb, CMPV.parts);     // the latest changed: the other stays beside it
+    }
     window.viewer.info();                                  // the full viewer's chip, inspector and stats follow the object
   }
   const st = j ? stats(j) : [];
@@ -1676,11 +1703,27 @@ $('appNotesBtn').onclick = openAppNotes;
 const BY = {you: 'You', claude: 'Claude', app: 'App'};
 function viewOld(v) {                    // v: {id, n, label, glb, parts} or null for the latest
   VIEWV = v; keys.view = null; keys.hist = null;
+  if (v) CMPV = null;
+  oldBars();
+  renderView();
+}
+// History: Compare. The version in use stays where it is and the chosen one stands beside it (to the right)
+
+function compareOld(v) {                 // v: {id, n, label, glb, parts} or null to stop comparing
+  CMPV = v; keys.hist = null;
+  if (v && VIEWV) { VIEWV = null; keys.view = null; renderView(); }
+  oldBars();
+  if (window.viewer) window.viewer.compare(v ? v.glb : null, v ? v.parts : []);
+  renderHistory(current());
+}
+function oldBars() {
+  const v = VIEWV || CMPV;
   for (const id of ['vOld', 'fvOld']) {
     const bar = $(id); bar.hidden = !v;
-    if (v) bar.querySelector('span').textContent = `Viewing v${String(v.n).padStart(3, '0')} · ${v.label}`;
+    if (v) bar.querySelector('span').textContent = VIEWV ? `Viewing v${String(v.n).padStart(3, '0')} · ${v.label}`
+      : `Left: in use · right: v${String(v.n).padStart(3, '0')} · ${v.label}`;
+    if (v) bar.querySelector('button').textContent = VIEWV ? 'Back to the latest' : 'Stop comparing';
   }
-  renderView();
 }
 async function histLoad(j, force) {
   const k = j.id + '|' + (j.versions_n || 0) + '|' + (j.finished || 0);
@@ -1700,7 +1743,7 @@ function renderHistory(j) {
   if (vtab === 'history') histLoad(j);
   const d = HIST.for === j.id ? HIST.data : null, busy = running(j) || j.status === 'queued';
   const parts = j.parts || [];
-  const k = j.id + JSON.stringify(d) + JSON.stringify(parts) + (VIEWV ? VIEWV.n : '') + busy;
+  const k = j.id + JSON.stringify(d) + JSON.stringify(parts) + (VIEWV ? VIEWV.n : '') + '|' + (CMPV ? CMPV.n : '') + busy;
   if (keys.hist === k) return;
   keys.hist = k;
   const done = !!(j.files || {}).glb;
@@ -1714,7 +1757,7 @@ function renderHistory(j) {
       ${v.thumb ? `<img src="${fileUrl(j, v.thumb)}" alt="" loading="lazy" data-zoom>` : '<span class="ph"></span>'}
       <div class="hmeta"><div><b>v${String(v.n).padStart(3, '0')}</b>${v.current ? ' <span class="htag">In use</span>' : ''}${v.pinned ? ' <span class="htag pin">Kept</span>' : ''}</div>
         <div class="hlabel">${esc(v.label)}</div><small>${esc(BY[v.by] || v.by || '')} · ${ago(v.t)} · <span title="What this version added to the history; files it shares with other versions are kept once">+${sizeText(v.size)}</span></small></div>
-      <div class="hacts"><button class="btn" data-hview="${v.n}" title="Show it in the 3D view (made on the first look, a few seconds)">View</button>${v.current ? '' : `<button class="btn" data-hrestore="${v.n}"${busy ? ' disabled' : ''} title="Make it the object's result again (the current one stays in the history)">Bring back</button>`}
+      <div class="hacts"><button class="btn" data-hview="${v.n}" title="Show it in the 3D view (made on the first look, a few seconds)">View</button>${v.current ? '' : `<button class="btn${CMPV && CMPV.n === v.n ? ' on' : ''}" data-hcmp="${v.n}" title="Beside the version in use, in the same 3D view (same light and turntable)">${CMPV && CMPV.n === v.n ? 'Comparing' : 'Compare'}</button>`}${v.current ? '' : `<button class="btn" data-hrestore="${v.n}"${busy ? ' disabled' : ''} title="Make it the object's result again (the current one stays in the history)">Bring back</button>`}
         <button class="link" data-hpin="${v.n}" data-on="${v.pinned ? 0 : 1}" title="${v.pinned ? 'Let it go when it gets old' : 'Never remove it'}">${v.pinned ? 'Unpin' : 'Pin'}</button></div></div>`).join('')}</div>
     <div class="hfoot">The newest ${d.keep} versions and the pinned ones are kept. The history takes ${sizeText(d.disk || 0)}: a file that did not change is kept once, so a change that leaves the model and its maps as they were adds almost nothing.${d.freed ? ` ${sizeText(d.freed)} freed just now.` : ''}</div>`;
   pane.innerHTML = ph + body;
@@ -1730,6 +1773,13 @@ $('histpanel').addEventListener('click', async e => {
       const r = await api(`/api/jobs/${j.id}/versions`, {action: 'view', n});
       const v = HIST.data.versions.find(x => x.n === n) || {label: ''};
       viewOld({id: j.id, n, label: v.label, glb: fileUrl(j, r.glb), parts: r.parts.map(p => fileUrl(j, p))});
+    } else if (b.dataset.hcmp) {
+      const n = +b.dataset.hcmp;
+      if (CMPV && CMPV.n === n) { compareOld(null); return; }
+      b.disabled = true; b.textContent = 'Making…';
+      const r = await api(`/api/jobs/${j.id}/versions`, {action: 'view', n});
+      const v = HIST.data.versions.find(x => x.n === n) || {label: ''};
+      compareOld({id: j.id, n, label: v.label, glb: fileUrl(j, r.glb), parts: r.parts.map(p => fileUrl(j, p))});
     } else if (b.dataset.hrestore) {
       const n = +b.dataset.hrestore;
       if (!await uiConfirm(`Bring back v${String(n).padStart(3, '0')}?\n\nIts low-poly, maps, parts and material values become the object's result again (free, a few seconds). What it is now stays in the history.`, 'Bring back')) return;
@@ -1746,6 +1796,40 @@ $('histpanel').addEventListener('click', async e => {
     }
   } catch (err) { alert(err.message); keys.hist = null; renderHistory(j); }
 });
+// "Variations…": new objects from this one, each with another material (server: variants_act). No credits.
+async function variantDialog(j) {
+  if (document.getElementById('varDlg')) return;
+  let info;
+  try { [info] = await Promise.all([api(`/api/jobs/${j.id}/variants`, {action: 'info'}), loadLooks()]); } catch (err) { alert(err.message); return; }
+  const slug = s => s.replace(/[^A-Za-z0-9]+/g, '_').replace(/^_+|_+$/g, '').toLowerCase().slice(0, 20);
+  const opts = info.presets.map(p => ({kind: p.kind, label: p.label, thumb: ''}))
+    .concat(LOOKS.map(l => ({kind: 'look:' + l.id, label: l.name, thumb: l.thumb})));
+  const el = document.createElement('div');
+  el.className = 'dlg'; el.id = 'varDlg';
+  el.innerHTML = `<div class="dlgwin pdlg" role="dialog" aria-modal="true"><p class="dt">Variations of ${esc(j.name)}</p>
+    <p class="pdesc">Each one becomes its own object (and its own Prism asset, beside this one) with the same model and bake and another material: seconds each, no credits. Each copy takes about ${sizeText(info.bytes)} on disk.</p>
+    <div class="vrows">${opts.map((o, i) => `<label class="vrow"><input type="checkbox" data-vi="${i}">${o.thumb ? `<img src="${o.thumb}" alt="">` : '<span class="ph"></span>'}<span class="vl">${esc(o.label)}${o.kind.startsWith('look:') ? ' <small>saved look</small>' : ''}</span>
+      <input class="vn" data-vn="${i}" value="${esc((j.name + '_' + slug(o.label)).slice(0, 60))}" spellcheck="false"></label>`).join('')}</div>
+    ${LOOKS.length ? '' : '<p class="pdesc"><small>Saved looks show here too: Material tab → Designer sliders → "+ Save this look".</small></p>'}
+    <p class="err" id="vErr"></p>
+    <div class="tfoot"><span class="sp"></span><button class="btn" data-vclose>Cancel</button><button class="btn pri" data-vok disabled>Make</button></div></div>`;
+  document.body.appendChild(el);
+  const picked = () => [...el.querySelectorAll('[data-vi]:checked')].map(c => ({kind: opts[+c.dataset.vi].kind, name: el.querySelector(`[data-vn="${c.dataset.vi}"]`).value.trim()}));
+  el.addEventListener('change', () => { const n = picked().length; const ok = el.querySelector('[data-vok]'); ok.disabled = !n; ok.textContent = n > 1 ? `Make ${n}` : 'Make'; });
+  el.addEventListener('keydown', e => { if (e.key === 'Escape') el.remove(); });
+  el.addEventListener('click', async e => {
+    if (e.target === el || e.target.closest('[data-vclose]')) { el.remove(); return; }
+    const ok = e.target.closest('[data-vok]'); if (!ok || ok.disabled) return;
+    const items = picked(), bad = items.find(x => !/^[A-Za-z0-9_]{1,60}$/.test(x.name));
+    if (bad) { el.querySelector('#vErr').textContent = `"${bad.name}": letters, digits and _ only.`; return; }
+    ok.disabled = true; ok.textContent = 'Copying…';
+    try {
+      const r = await api(`/api/jobs/${j.id}/variants`, {action: 'make', items});
+      el.remove(); stick = true; await refresh();
+      toast(`<span>Made <b>${esc(r.made.join(', '))}</b> · their materials are running now</span>`, 7000);
+    } catch (err) { el.querySelector('#vErr').textContent = err.message; ok.disabled = false; ok.textContent = 'Make'; }
+  });
+}
 // "Add part…": a separate part from a file of this computer (the same as the object's Claude does with add_part)
 function partDialog(j) {
   if (document.getElementById('partDlg')) return;
@@ -1785,7 +1869,7 @@ function partDialog(j) {
     } catch (err) { el.querySelector('#pErr').textContent = err.message; ok.disabled = false; ok.textContent = 'Add'; }
   });
 }
-['vOld', 'fvOld'].forEach(id => $(id).addEventListener('click', e => { if (e.target.closest('[data-vlatest]')) viewOld(null); }));
+['vOld', 'fvOld'].forEach(id => $(id).addEventListener('click', e => { if (e.target.closest('[data-vlatest]')) { if (CMPV) compareOld(null); else viewOld(null); } }));
 function renderGallery(j) {
   let h = '<div class="empty">Select an object</div>';
   if (j) {
@@ -1859,6 +1943,11 @@ const MAT_GROUPS = [
 ];
 const MAT_LABELS = Object.fromEntries(MAT_GROUPS.flatMap(g => g[1]).map(r => [r[0], r[1].toLowerCase()]));
 let matDraft = null;          // {id, values} while the user is editing
+let LOOKS = [];               // the material library (app/looks.py): saved Designer looks
+async function loadLooks() {
+  try { LOOKS = (await api('/api/looks', {action: 'list'})).looks || []; } catch (e) { LOOKS = []; }
+  keys.mat = null; const j = current(); if (j && !Object.keys(matChanges(j)).length) renderMaterial(j, true);
+}
 const toHex = c => '#' + c.map(x => Math.round(Math.min(Math.max(x, 0), 1) * 255).toString(16).padStart(2, '0')).join('');
 const fromHex = h => [1, 3, 5].map(i => +(parseInt(h.substr(i, 2), 16) / 255).toFixed(3));
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -1912,8 +2001,11 @@ function renderMaterial(j, force) {
                           : `<input type="range" min="0" max="1" step="0.01" data-k="${key}" value="${v}">`;
     return `<div class="mrow" title="${esc(hint || '')}"><div class="lbl ${changed ? 'changed' : ''}">${esc(label)}</div>${input}<span class="val" data-v="${key}">${isColor ? '' : (+v).toFixed(2)}</span></div>`;
   };
+  const looksHtml = `<div class="mgroup mlooks"><h4>Looks <small>saved materials: pick one to see it here, Apply to use it</small></h4><div class="lookrow">${LOOKS.map(l =>
+      `<button class="look" data-look="${esc(l.id)}" title="${esc(l.name)}${l.from ? ' · from ' + esc(l.from) : ''}">${l.thumb ? `<img src="${l.thumb}" alt="">` : '<span class="ph"></span>'}<span class="ln">${esc(l.name)}</span><i data-lookdel="${esc(l.id)}" title="Delete this look">×</i></button>`).join('')}
+      <button class="look add" data-looksave title="Keep this object's material (as applied) under a name, to give it to other objects">+<span class="ln">Save this look</span></button></div></div>`;
   pane.innerHTML = seg + (painted ? '<div class="warnbox">Hand-painted maps in use: Apply replaces them. <button class="link" data-edit="painter:revert">Back to Designer</button></div>' : '')
-    + MAT_GROUPS.map(([title, rows]) => `<div class="mgroup"><h4>${esc(title)}</h4>${rows.filter(r => r[0] in MATP).map(row).join('')}</div>`).join('')
+    + looksHtml + MAT_GROUPS.map(([title, rows]) => `<div class="mgroup"><h4>${esc(title)}</h4>${rows.filter(r => r[0] in MATP).map(row).join('')}</div>`).join('')
     + `<div class="mbar"><span class="txt" id="matTxt"></span><span class="mprev" id="matPrev" title="The 3D view shows these values, made small by Substance Designer; Apply makes the real maps"></span><button class="btn" data-mat="undo">Undo</button><button class="btn" data-mat="reset">Defaults</button><button class="btn pri" data-mat="apply">Apply</button></div>`;
   updateMatBar(j);
 }
@@ -1977,6 +2069,35 @@ $('matpanel').addEventListener('click', async e => {
     try { await switchEngine(cj, eb.dataset.engine); } catch (err) { alert(err.message); }
     return;
   }
+  const lk = e.target.closest('[data-look],[data-looksave]');
+  if (lk && cj) {
+    const del = e.target.closest('[data-lookdel]');
+    if (del) {
+      const l = LOOKS.find(x => x.id === del.dataset.lookdel);
+      if (l && await uiConfirm(`Delete the look "${l.name}"? Objects that use it keep their material.`, 'Delete')) {
+        try { await api('/api/looks', {action: 'delete', id: l.id}); await loadLooks(); } catch (err) { alert(err.message); }
+      }
+      return;
+    }
+    if (lk.dataset.looksave !== undefined) {
+      if (Object.keys(matChanges(cj)).length && !await uiConfirm('The look is kept as applied; your slider changes are not applied yet. Keep the applied look anyway?', 'Keep it')) return;
+      const name = await uiPrompt('Name of the look (e.g. Old silver, Nav brass). The same name again replaces it.', '', 'Look name', 'Save');
+      if (!name) return;
+      try { await api('/api/looks', {action: 'save', job: cj.id, name}); await loadLooks(); toast(`<span>Look <b>${esc(name)}</b> saved</span>`); } catch (err) { alert(err.message); }
+      return;
+    }
+    const l = LOOKS.find(x => x.id === lk.dataset.look);
+    if (!l || !matDraft || matDraft.id !== cj.id) return;
+    Object.assign(matDraft.values, l.values);                   // into the sliders: preview now, Apply to use it
+    for (const [k, v] of Object.entries(l.values)) {
+      const inp = $('matpanel').querySelector(`[data-k="${k}"]`); if (!inp) continue;
+      inp.value = Array.isArray(v) ? toHex(v) : v;
+      const t = $('matpanel').querySelector(`[data-v="${k}"]`); if (t && !Array.isArray(v)) t.textContent = (+v).toFixed(2);
+    }
+    $('matpanel').querySelectorAll('.look').forEach(x => x.classList.toggle('on', x === lk));
+    updateMatBar(cj); matPreview(cj.id, matChanges(cj));
+    return;
+  }
   const b = e.target.closest('[data-mat]'), j = current(); if (!b || !j) return;
   if (b.dataset.mat === 'undo') { matDraft = null; matPreviewStop(); renderMaterial(j, true); return; }
   const body = b.dataset.mat === 'reset' ? {reset: true} : {params: matChanges(j)};
@@ -2008,7 +2129,8 @@ window.mpViewInfo = () => {
   const j = current(); if (!j) return null;
   const f = j.files || {}, ap = jobAsset(j).split('/').filter(Boolean), eng = (j.settings || {}).material || 'designer', p = j.material_plan || {};
   const pv = prismVersion(j), img = k => f[k] ? fileUrl(j, f[k]) : '';
-  return {id: j.id, name: j.name, path: ap.slice(0, -1).join(' / ') || 'Props',
+  return {id: j.id, name: j.name, path: ap.slice(0, -1).join(' / ') || 'Props', sizeLog2: (j.settings || {}).sizeLog2 || 12,
+    busy: running(j) || j.status === 'queued',
     thumb: img('input') || img('preview'), backdrop: img('preview') || img('input'),
     engine: eng, engineLabel: f.maps || f.glb ? ENGINE_LABEL[eng] + (j.versions_n ? ' · v' + String(j.versions_n).padStart(3, '0') : '') + (pv ? ' · Prism ' + pv : '') : '',
     look: eng === 'auto' ? (p.engine === 'layers' ? 'its own Painter layers' : p.engine === 'smart' ? p.smart_material || '' : p.engine === 'designer' ? 'Designer' : '') : '',
@@ -2020,6 +2142,11 @@ window.mpView = {
   async engine(e) { const j = current(); if (j) await switchEngine(j, e); },
   async material(id, params) { await api(`/api/jobs/${id}/material`, {params}); matDraft = null; keys.mat = null; stick = true; refresh(); },
   shot: (id, png) => api(`/api/jobs/${id}/shot`, {png}),
+  turntable: (id, kind, data) => api(`/api/jobs/${id}/turntable`, {kind, data}),
+  async texsize(id, n) {                                  // the texture budget in the full viewer's Stats
+    if (!await uiConfirm(`Make this object's maps ${2 ** n / 1024}K?\n\nThe bake, the material and the maps are made again at that size: a few minutes, no credits. The current result stays in its History.`, 'Run it')) return false;
+    await api(`/api/jobs/${id}/texsize`, {sizeLog2: n}); stick = true; refresh(); return true;
+  },
   preview: (id, params) => matPreview(id, params),       // the full viewer's Designer sliders
   previewStop: () => matPreviewStop(),
   folder: id => api(`/api/jobs/${id}/open`, {}),
@@ -2110,3 +2237,4 @@ try { if (localStorage.getItem('mp_fourviews') === '1') { $('fMv').checked = tru
 refresh().then(() => { if (location.hash === '#new') { history.replaceState(null, '', location.pathname + location.search); select('new'); } });
 setInterval(refresh, 1500);
 loadLibrary(false).then(loadPrismList);
+loadLooks();

@@ -1,0 +1,189 @@
+"""Material library (looks), variations, turntable files and the texture size re-run (2026-12-06).
+Same safety as test_app.py (imported first: every app path in a temp folder, no network, no paid step)."""
+import base64
+import json
+import os
+import shutil
+import struct
+import sys
+import unittest
+import zlib
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import test_app  # noqa: E402
+from test_app import AppTest, Http, make_job, server  # noqa: E402
+import looks  # noqa: E402
+import variants  # noqa: E402
+
+
+def tiny_png(rgb=(200, 120, 40)):
+    raw = b'\x00' + bytes(rgb) * 2
+    raw = raw * 2
+    chunk = lambda t, d: struct.pack('>I', len(d)) + t + d + struct.pack('>I', zlib.crc32(t + d) & 0xffffffff)   # noqa: E731
+    return (b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', 2, 2, 8, 2, 0, 0, 0))
+            + chunk(b'IDAT', zlib.compress(raw)) + chunk(b'IEND', b''))
+
+
+def finished(j, tag='A'):
+    """A finished run folder: low, Unity maps, bake inputs, records with absolute paths, a part, history."""
+    o, s, n = j['out_dir'], os.path.join(j['out_dir'], 'substance'), j['name']
+    os.makedirs(os.path.join(s, 'material'), exist_ok=True)
+    for p in ['%s_low.fbx' % n, '%s_basecolor.png' % n, '%s_preview_front.png' % n, 'input/%s.png' % n,
+              'source/%s_high_src.glb' % n, 'versions/store/abc.png', 'chat/main.md', 'parts/glass.glb'] + \
+             ['substance/%s_%s.png' % (n, k) for k in ('AlbedoTransparency', 'MetallicSmoothness', 'Normal', 'AO', 'Curvature')]:
+        os.makedirs(os.path.dirname(os.path.join(o, p)), exist_ok=True)
+        with open(os.path.join(o, p), 'wb') as f:
+            f.write((tag + p).encode())
+    with open(os.path.join(o, 'pair.json'), 'w', encoding='utf-8') as f:
+        json.dump({'low_fbx': os.path.join(o, '%s_low.fbx' % n), 'name': n, 'note': 'objective words stay'}, f)
+    with open(os.path.join(s, 'material', '%s_auto.json' % n), 'w', encoding='utf-8') as f:
+        json.dump({'values': {'nonmetal_low': 0.61, 'oxide_amount': 0.4}}, f)
+    j['summary'] = {'name': n, 'files': {'low': os.path.join(o, '%s_low.fbx' % n)}}
+    j['image'] = 'input/%s.png' % n
+    return j
+
+
+class Clean(AppTest):
+    def setUp(self):
+        super().setUp()
+        shutil.rmtree(looks.folder(server.APP_DIR), ignore_errors=True)
+
+
+class Looks(Clean):
+    def test_save_list_apply_delete(self):
+        a = finished(make_job(material={'silver_bright': 0.7}))
+        r = server.looks_act({'action': 'save', 'job': a['id'], 'name': '  Old   silver '})
+        e = looks.load(server.APP_DIR)[0]
+        self.assertEqual(e['name'], 'Old silver')
+        self.assertEqual((e['values']['silver_bright'], e['values']['oxide_amount']), (0.7, 0.4))     # set by hand / auto
+        self.assertFalse(set(looks.DETECT) & set(e['values']))              # each object keeps its own detection
+        self.assertEqual(server.looks_act({'action': 'list'})['looks'][0]['name'], 'Old silver')
+        server.looks_act({'action': 'save', 'job': a['id'], 'name': 'old silver'})      # same name: replaced
+        self.assertEqual(len(looks.load(server.APP_DIR)), 1)
+        b = finished(make_job(name='obj'))
+        c = make_job(name='fresh')                                           # no material yet
+        r = server.looks_act({'action': 'apply', 'id': e['id'], 'jobs': [b['id'], c['id']]})
+        self.assertEqual((r['applied'], r['skipped']), (['obj'], ['fresh']))
+        self.assertEqual(b['material']['silver_bright'], 0.7)
+        self.assertEqual((b['status'], b['resume']), ('queued', 'material'))
+        self.assertIn('Material: Look "old silver"', self.notes(b)[-1])
+        server.looks_act({'action': 'delete', 'id': e['id']})
+        self.assertEqual(looks.load(server.APP_DIR), [])
+
+    def test_refused(self):
+        j = finished(make_job(settings={'material': 'painter', 'sizeLog2': 12}))
+        with self.assertRaises(ValueError):
+            server.looks_act({'action': 'save', 'job': j['id'], 'name': 'x'})       # not a Designer material
+        with self.assertRaises(ValueError):
+            server.looks_act({'action': 'save', 'job': finished(make_job())['id'], 'name': '   '})
+        with self.assertRaises(ValueError):
+            server.looks_act({'action': 'apply', 'id': 'nothing', 'jobs': [j['id']]})
+
+    def test_the_chat_knows_the_looks(self):
+        import chat
+        j = finished(make_job(material={'silver_bright': 0.7}))
+        server.looks_act({'action': 'save', 'job': j['id'], 'name': 'Nav silver'})
+        st = chat.state_block(dict(j, material_library=looks.load(server.APP_DIR)), {})
+        self.assertIn('"material_library": [{"name": "Nav silver"', st)
+
+
+class Variations(Clean):
+    def test_rewrite_only_touches_the_name(self):
+        t = variants.rewrite('{"a": "C:\\\\runs\\\\obj_x_tripo\\\\obj_low.fbx", "n": "obj", "w": "objective obj2 obj_low"}',
+                             'C:\\runs\\obj_x_tripo', 'C:\\runs\\lamp_tripo', 'obj', 'lamp')
+        self.assertEqual(json.loads(t), {'a': 'C:\\runs\\lamp_tripo\\lamp_low.fbx', 'n': 'lamp', 'w': 'objective obj2 lamp_low'})
+        self.assertEqual(variants.renamed('obj_low.fbx', 'obj', 'lamp'), 'lamp_low.fbx')
+        self.assertEqual(variants.renamed('objective.png', 'obj', 'lamp'), 'objective.png')
+
+    def test_make_a_variation(self):
+        j = finished(make_job(prism_asset='Props/Nav/obj', material={'silver_bright': 0.7}))
+        r = server.variants_act(j, {'action': 'make', 'items': [{'name': 'obj_worn', 'kind': 'worn'}]})
+        self.assertEqual(r['made'], ['obj_worn'])
+        v = next(x for x in server.JOBS if x['name'] == 'obj_worn')
+        o = v['out_dir']
+        self.assertTrue(o.endswith('obj_worn_tripo'))
+        for p in ('obj_worn_low.fbx', 'substance/obj_worn_AO.png', 'input/obj_worn.png', 'source/obj_worn_high_src.glb', 'parts/glass.glb'):
+            self.assertTrue(os.path.isfile(os.path.join(o, p)), p)
+        self.assertFalse(os.path.exists(os.path.join(o, 'chat')))            # its own chats
+        self.assertFalse(os.path.exists(os.path.join(o, 'versions', 'store', 'abc.png')))   # and history: only its start
+        self.assertEqual([x['label'] for x in server.versions.load(o)], ['How it was before the history began'])
+        with open(os.path.join(o, 'pair.json'), encoding='utf-8') as f:
+            pair = json.load(f)
+        self.assertEqual((pair['low_fbx'], pair['name'], pair['note']), (os.path.join(o, 'obj_worn_low.fbx'), 'obj_worn', 'objective words stay'))
+        self.assertEqual(v['summary']['files']['low'], os.path.join(o, 'obj_worn_low.fbx'))
+        self.assertEqual((v['image'], v['prism_asset'], v['variant_of']['name']), ('input/obj_worn.png', 'Props/Nav/obj_worn', 'obj'))
+        self.assertEqual((v['status'], v['resume']), ('queued', 'material'))
+        self.assertEqual((v['material']['silver_bright'], v['material']['oxide_amount']), (0.7, 0.9))   # its own + Worn
+        self.assertEqual(v['chat'][-1]['text'], 'Material: Worn (variation of obj)')
+        self.assertFalse(v.get('tripo') is j.get('tripo'))
+        self.assertEqual(j['status'], 'done')                               # the original is not touched
+        self.assertTrue(os.path.isfile(os.path.join(j['out_dir'], 'obj_low.fbx')))
+
+    def test_refused(self):
+        j = finished(make_job())
+        for items in ([], [{'name': 'bad name', 'kind': 'worn'}], [{'name': 'obj', 'kind': 'worn'}],
+                      [{'name': 'x1', 'kind': 'shiny'}], [{'name': 'x2', 'kind': 'worn'}, {'name': 'X2', 'kind': 'dark'}]):
+            with self.assertRaises(ValueError, msg=items):
+                server.variants_act(j, {'action': 'make', 'items': items})
+        self.assertEqual([x['name'] for x in server.JOBS], ['obj'])
+        self.assertEqual(sorted(os.listdir(os.path.dirname(j['out_dir']))), [os.path.basename(j['out_dir'])])
+        running = finished(make_job(status='pipeline'))
+        with self.assertRaises(ValueError):
+            server.variants_act(running, {'action': 'make', 'items': [{'name': 'y', 'kind': 'worn'}]})
+
+
+class Turntable(Clean):
+    def test_webm_is_kept_and_checked(self):
+        j = make_job()
+        data = 'data:video/webm;base64,' + base64.b64encode(b'\x1a\x45\xdf\xa3' + b'\0' * 64).decode()
+        rel = server.turntable_save(j, 'webm', data)
+        self.assertRegex(rel, r'^shots/obj_turntable_\d{8}-\d{6}\.webm$')
+        for bad in ('data:video/webm;base64,' + base64.b64encode(b'not a video').decode(), 'data:image/png;base64,AAAA', None):
+            with self.assertRaises(ValueError):
+                server.turntable_save(j, 'webm', bad)
+        with self.assertRaises(ValueError):
+            server.turntable_save(j, 'mp4', data)
+
+    @unittest.skipUnless(shutil.which('magick'), 'ImageMagick is not on this computer')
+    def test_gif_from_frames(self):
+        j = make_job()
+        frames = ['data:image/png;base64,' + base64.b64encode(tiny_png((i * 20, 100, 200))).decode() for i in range(8)]
+        rel = server.turntable_save(j, 'gif', frames)
+        with open(os.path.join(j['out_dir'], rel), 'rb') as f:
+            self.assertEqual(f.read(6), b'GIF89a')
+        self.assertEqual(os.listdir(os.path.join(j['out_dir'], 'shots')), [os.path.basename(rel)])      # frames removed
+        with self.assertRaises(ValueError):
+            server.turntable_save(j, 'gif', frames[:3])
+        with self.assertRaises(ValueError):
+            server.turntable_save(j, 'gif', frames[:7] + ['data:image/png;base64,' + base64.b64encode(b'nope').decode()])
+
+
+class TextureSize(AppTest):
+    # the HTTP server of test_app.Http, without running Http's own tests a second time from this module
+    setUpClass, tearDownClass, req = Http.__dict__['setUpClass'], Http.__dict__['tearDownClass'], Http.req
+
+    def setUp(self):
+        super().setUp()
+        test_app._QuietServer.errors = []
+        shutil.rmtree(looks.folder(server.APP_DIR), ignore_errors=True)
+
+    def test_texsize_reruns_at_that_size(self):
+        j = finished(make_job())
+        s, _, d = self.req('POST', '/api/jobs/%s/texsize' % j['id'], {'sizeLog2': 11})
+        self.assertEqual(s, 200, d)
+        self.assertEqual((j['settings']['sizeLog2'], j['status'], j['resume']), (11, 'queued', 'pipeline'))
+        self.assertEqual(j['change_label'], 'Texture size 2K')
+        s, _, d = self.req('POST', '/api/jobs/%s/texsize' % j['id'], {'sizeLog2': 9})
+        self.assertEqual(s, 400)
+
+    def test_new_actions_are_routed(self):
+        j = finished(make_job())
+        s, _, d = self.req('POST', '/api/jobs/%s/variants' % j['id'], {'action': 'info'})
+        self.assertEqual((s, [p['kind'] for p in d['presets']]), (200, ['clean', 'worn', 'dark']))
+        self.assertGreater(d['bytes'], 0)
+        s, _, d = self.req('POST', '/api/looks', {'action': 'list'})
+        self.assertEqual((s, d), (200, {'looks': []}))
+
+
+if __name__ == '__main__':
+    unittest.main()

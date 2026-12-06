@@ -136,6 +136,7 @@ def find_blender():
         return manual('blender')
     found = glob.glob(os.path.join(PF, 'Blender Foundation', 'Blender*', 'blender.exe'))
     found += [os.path.join(s, 'Blender', 'blender.exe') for s in STEAM]
+    found += glob.glob(os.path.join(BASE, 'tools', 'blender-*-windows-x64', 'blender.exe'))   # "Install" puts it here
     return _newest(found) or shutil.which('blender') or ''
 
 
@@ -236,7 +237,7 @@ def magick_release():
     raise ValueError('The newest ImageMagick release has no Windows installer; use Get instead.')
 
 
-def _download(rel, dst, progress):
+def _download(rel, dst, progress, what='ImageMagick'):
     """Download rel['url'] to dst, checking its SHA-256. Raises ValueError."""
     import hashlib
     os.makedirs(os.path.dirname(dst), exist_ok=True)
@@ -248,12 +249,12 @@ def _download(rel, dst, progress):
                 h.update(chunk)
                 got += len(chunk)
                 if rel['size']:
-                    progress('Downloading ImageMagick %s… %d%%' % (rel['version'], got * 100 // rel['size']))
+                    progress('Downloading %s %s… %d%%' % (what, rel['version'], got * 100 // rel['size']))
     except OSError as e:
         raise ValueError('The download stopped (%s).' % e)
     if h.hexdigest() != rel['sha256']:
         os.remove(part)
-        raise ValueError('The downloaded installer is not the one GitHub lists (checksum differs); nothing was run.')
+        raise ValueError('The download is not the file %s lists (checksum differs); nothing was used.' % what)
     os.replace(part, dst)
 
 
@@ -303,45 +304,128 @@ def _run_elevated(exe, args, timeout_ms=900000, verb='runas'):
         k32.CloseHandle(sei.hProcess)
 
 
-def install_magick():
-    """Start installing ImageMagick in the background (the setup screen shows how it goes, from INSTALLS['magick'])."""
+def _start_install(key, first, job, cleanup=()):
+    """Run job(say) in the background once at a time; INSTALLS[key] says how it goes for the setup screen. job returns
+    nothing (done) or calls say(text, 'failed'). Files in cleanup (a list job may fill) are removed afterwards."""
     with INSTALL_LOCK:
-        if (INSTALLS.get('magick') or {}).get('state') == 'running':
+        if (INSTALLS.get(key) or {}).get('state') == 'running':
             return
-        INSTALLS['magick'] = {'state': 'running', 'detail': 'Looking for the newest ImageMagick…'}
+        INSTALLS[key] = {'state': 'running', 'detail': first}
 
     def say(text, state='running'):
-        INSTALLS['magick'] = {'state': state, 'detail': text}
+        INSTALLS[key] = {'state': state, 'detail': text}
 
     def work():
-        exe = ''
+        files = list(cleanup)
         try:
-            rel = magick_release()
-            exe = os.path.join(BASE, 'downloads', rel['name'])
-            _download(rel, exe, say)
-            if not _signed_by_imagemagick(exe):
-                return say('The downloaded installer is not signed by ImageMagick; nothing was run. Use Get instead.', 'failed')
-            say('Installing ImageMagick %s… Windows asks once for permission.' % rel['version'])
-            code = _run_elevated(exe, '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-')
-            if code is None:
-                return say('Windows was not allowed to install it. Press Install again and answer Yes.', 'failed')
-            if code != 0:
-                return say('The ImageMagick installer stopped (code %d). Try again, or use Get.' % code, 'failed')
-            if not magick_on_path():
-                return say('ImageMagick was installed, but magick.exe was not found. Check again, or use Get.', 'failed')
-            say('Installed', 'done')
+            job(say, files)
+            if INSTALLS[key]['state'] == 'running':
+                say('Installed', 'done')
         except ValueError as e:
             say(str(e), 'failed')
         except Exception as e:  # noqa: BLE001 - the screen must not stay on "Installing" forever
             say('The install failed: %s' % e, 'failed')
         finally:
-            for p in (exe, exe + '.part'):
-                if p and os.path.isfile(p):
-                    try:
-                        os.remove(p)
-                    except OSError:
-                        pass
+            for p in files:
+                for q in (p, p + '.part'):
+                    if q and os.path.isfile(q):
+                        try:
+                            os.remove(q)
+                        except OSError:
+                            pass
     threading.Thread(target=work, daemon=True).start()
+
+
+def install_magick():
+    """Start installing ImageMagick in the background (the setup screen shows how it goes, from INSTALLS['magick'])."""
+    def job(say, files):
+        rel = magick_release()
+        exe = os.path.join(BASE, 'downloads', rel['name'])
+        files.append(exe)
+        _download(rel, exe, say)
+        if not _signed_by_imagemagick(exe):
+            return say('The downloaded installer is not signed by ImageMagick; nothing was run. Use Get instead.', 'failed')
+        say('Installing ImageMagick %s… Windows asks once for permission.' % rel['version'])
+        code = _run_elevated(exe, '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-')
+        if code is None:
+            return say('Windows was not allowed to install it. Press Install again and answer Yes.', 'failed')
+        if code != 0:
+            return say('The ImageMagick installer stopped (code %d). Try again, or use Get.' % code, 'failed')
+        if not magick_on_path():
+            return say('ImageMagick was installed, but magick.exe was not found. Check again, or use Get.', 'failed')
+    _start_install('magick', 'Looking for the newest ImageMagick…', job)
+
+
+# ------------------------------------------------------------------ installing Blender (free), the portable zip
+# "Install" for Blender: the newest patch of the series this app is made and tested with (BLENDER_SERIES), the official
+# portable zip from download.blender.org, checked against the SHA-256 in Blender's own .sha256 file for that release,
+# unpacked into %LOCALAPPDATA%/PropPipeline/tools/ (no administrator rights, nothing else on the computer changes).
+# About 400 MB to download and 1.2 GB on disk.
+BLENDER_SERIES = '5.2'
+BLENDER_DL = 'https://download.blender.org/release/Blender%s/'
+TOOLS = os.path.join(BASE, 'tools')
+
+
+def blender_release(series=BLENDER_SERIES):
+    """{name, url, sha256, size, version} of the newest Windows zip of the series. Raises ValueError."""
+    import re
+    base = BLENDER_DL % series
+    try:
+        with _http(base, 30) as r:
+            page = r.read().decode('utf-8', 'replace')
+    except OSError as e:
+        raise ValueError('download.blender.org could not be reached (%s).' % e)
+    vs = sorted({tuple(int(x) for x in m.split('.')) for m in re.findall(r'blender-(%s\.\d+)-windows-x64\.zip' % re.escape(series), page)})
+    if not vs:
+        raise ValueError('No Blender %s for Windows was found; use Get instead.' % series)
+    v = '.'.join(str(x) for x in vs[-1])
+    name = 'blender-%s-windows-x64.zip' % v
+    try:
+        with _http(base + 'blender-%s.sha256' % v, 30) as r:
+            sums = r.read().decode('utf-8', 'replace')
+    except OSError as e:
+        raise ValueError('Blender\'s checksum file could not be read (%s).' % e)
+    m = re.search(r'^([0-9a-f]{64})\s+\*?%s\s*$' % re.escape(name), sums, re.M)
+    if not m:
+        raise ValueError('Blender %s has no checksum for the Windows zip; use Get instead.' % v)
+    size = 0
+    try:
+        with _http(base + name, 30) as r:                      # only the size, for the progress
+            size = int(r.headers.get('Content-Length') or 0)
+    except (OSError, ValueError):
+        pass
+    return {'name': name, 'url': base + name, 'sha256': m.group(1), 'size': size, 'version': v}
+
+
+def install_blender(root):
+    """Start installing Blender (portable, into PropPipeline/tools) in the background; then the config is written again."""
+    def job(say, files):
+        import zipfile
+        rel = blender_release()
+        zp = os.path.join(BASE, 'downloads', rel['name'])
+        files.append(zp)
+        _download(rel, zp, say, 'Blender')
+        say('Unpacking Blender %s…' % rel['version'])
+        os.makedirs(TOOLS, exist_ok=True)
+        tmp = os.path.join(TOOLS, '_unpack')
+        shutil.rmtree(tmp, ignore_errors=True)
+        try:
+            with zipfile.ZipFile(zp) as z:
+                z.extractall(tmp)                               # zipfile drops absolute and .. paths
+        except (OSError, zipfile.BadZipFile) as e:
+            raise ValueError('The Blender zip could not be unpacked (%s).' % e)
+        top = rel['name'][:-4]
+        if not os.path.isfile(os.path.join(tmp, top, 'blender.exe')):
+            shutil.rmtree(tmp, ignore_errors=True)
+            raise ValueError('blender.exe is not in the zip; use Get instead.')
+        dst = os.path.join(TOOLS, top)
+        shutil.rmtree(dst, ignore_errors=True)
+        os.replace(os.path.join(tmp, top), dst)
+        shutil.rmtree(tmp, ignore_errors=True)
+        write_config(root)
+        if not os.path.isfile(read_config().get('blender') or ''):
+            return say('Blender was unpacked, but the app does not find it. Use Locate… and pick %s.' % os.path.join(dst, 'blender.exe'), 'failed')
+    _start_install('blender', 'Looking for Blender %s…' % BLENDER_SERIES, job)
 
 
 def find_claude():
@@ -516,10 +600,18 @@ def checklist(root, hunyuan_ready, unity, higgsfield, skipped):
     get = lambda rid, label: ([_act('locate:' + rid, 'Locate…', True)] if rid in ('blender', 'painter', 'designer') else []) + [
         _act('link:' + rid, 'Get' if rid in ('blender', 'painter', 'designer') else label, rid not in ('blender', 'painter', 'designer'))]     # noqa: E731
     req = []
-    b = cfg.get('blender')
-    req.append(_row('blender', 'Blender', 'ready' if ok(b) else 'missing',
-                    os.path.basename(os.path.dirname(b)) if ok(b) else 'Free. Install it, then check again.',
-                    [] if ok(b) else get('blender', 'Get Blender'), 'Low-poly, colour bake, renders'))
+    b, inst = cfg.get('blender'), INSTALLS.get('blender') or {}
+    why = 'Low-poly, colour bake, renders'
+    if ok(b):
+        req.append(_row('blender', 'Blender', 'ready', os.path.basename(os.path.dirname(b)), [], why))
+    elif inst.get('state') == 'running':
+        req.append(_row('blender', 'Blender', 'installing', inst.get('detail') or 'Installing…', [], why))
+    else:
+        req.append(_row('blender', 'Blender', 'missing', inst.get('detail') if inst.get('state') == 'failed' else
+                        'Free. Install downloads Blender %s from blender.org into the app\'s folder (about 400 MB, no '
+                        'administrator rights).' % BLENDER_SERIES,
+                        [_act('install:blender', 'Install', True), _act('locate:blender', 'Locate…'), _act('link:blender', 'Get')], why))
+        req[-1]['error'] = inst.get('state') == 'failed'
     p = cfg.get('painter')
     hook = os.path.isfile(os.path.join(cfg.get('startup') or '', 'prop_job_hook.py'))
     if not ok(p):

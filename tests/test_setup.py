@@ -715,6 +715,68 @@ class MagickInstallTests(unittest.TestCase):
             self.assertEqual(os.path.normcase(machine.magick_on_path()), os.path.normcase(os.path.join(d, 'magick.exe')))
             self.assertTrue(os.environ['PATH'].startswith(d + os.pathsep))
 
+    def test_blender_release_is_the_newest_patch_with_its_checksum(self):
+        import io
+        page = b'<a href="blender-5.2.3-windows-x64.zip">x</a><a href="blender-5.2.10-windows-x64.zip">x</a>' \
+               b'<a href="blender-5.20.1-windows-x64.zip">other series</a><a href="blender-5.2.11-linux-x64.tar.xz">x</a>'
+        sums = ('%s  blender-5.2.10-windows-x64.msi\n%s  blender-5.2.10-windows-x64.zip\n' % ('11' * 32, '22' * 32)).encode()
+        seen = []
+
+        def http(url, timeout=60):
+            seen.append(url)
+            r = io.BytesIO(page if url.endswith('/') else sums if url.endswith('.sha256') else b'')
+            r.headers = {'Content-Length': '400'}
+            return r
+        with mock.patch.object(machine, '_http', http):
+            r = machine.blender_release('5.2')
+        self.assertEqual((r['version'], r['name'], r['sha256'], r['size']), ('5.2.10', 'blender-5.2.10-windows-x64.zip', '22' * 32, 400))
+        self.assertTrue(r['url'].startswith('https://download.blender.org/release/Blender5.2/'))
+        self.assertIn('https://download.blender.org/release/Blender5.2/blender-5.2.10.sha256', seen)
+
+    def test_blender_is_unpacked_into_the_tools_folder(self):
+        zp = os.path.join(self.dl, 'src.zip')
+        with zipfile.ZipFile(zp, 'w') as z:
+            z.writestr('blender-5.2.9-windows-x64/blender.exe', b'MZ')
+            z.writestr('blender-5.2.9-windows-x64/5.2/readme.txt', b'x')
+
+        class Now:
+            def __init__(self, target, daemon=None):
+                self.target = target
+
+            def start(self):
+                self.target()
+        tools = os.path.join(self.dl, 'tools')
+        written = []
+
+        def write_config(root):
+            written.append(machine.find_blender())
+            cfg = dict(machine.read_config(), blender=written[-1])
+            with open(machine.CFG, 'w', encoding='utf-8') as f:
+                json.dump(cfg, f)
+        import shutil as sh
+        with mock.patch.object(machine, 'BASE', self.dl), mock.patch.object(machine, 'TOOLS', tools), \
+                mock.patch.object(machine.threading, 'Thread', Now), mock.patch.object(machine, 'PF', self.dl), \
+                mock.patch.object(machine, 'STEAM', []), mock.patch.object(machine, 'manual', lambda k: ''), \
+                mock.patch.dict(os.environ, {'PROP_BLENDER': ''}), mock.patch.object(machine.shutil, 'which', lambda n: None), \
+                mock.patch.object(machine, 'blender_release', lambda: {'name': 'blender-5.2.9-windows-x64.zip', 'version': '5.2.9'}), \
+                mock.patch.object(machine, '_download', lambda rel, dst, say, what='': (os.makedirs(os.path.dirname(dst), exist_ok=True), sh.copyfile(zp, dst))), \
+                mock.patch.object(machine, 'write_config', write_config):
+            machine.install_blender('root')
+        exe = os.path.join(tools, 'blender-5.2.9-windows-x64', 'blender.exe')
+        self.assertEqual(machine.INSTALLS['blender'], {'state': 'done', 'detail': 'Installed'})
+        self.assertEqual(os.path.normcase(written[0]), os.path.normcase(exe))
+        self.assertFalse(os.path.exists(os.path.join(tools, '_unpack')))
+        self.assertFalse(os.path.isfile(os.path.join(self.dl, 'downloads', 'blender-5.2.9-windows-x64.zip')))  # zip removed
+
+    def test_blender_row_offers_install(self):
+        with mock.patch.object(machine, 'refresh_slow', lambda *a, **k: None), \
+                mock.patch.object(machine, 'write_config', lambda root: machine.read_config()), \
+                mock.patch.object(machine, 'read_config', lambda: {'runs': 'x', 'sbsrender': '', 'zbrush': '', 'blender': ''}):
+            row = lambda: {r['id']: r for r in server.setup_state()['required']}['blender']    # noqa: E731
+            self.assertEqual([a['id'] for a in row()['actions']], ['install:blender', 'locate:blender', 'link:blender'])
+            machine.INSTALLS['blender'] = {'state': 'running', 'detail': 'Downloading Blender 5.2.5… 10%'}
+            self.assertEqual(row()['state'], 'installing')
+
     def test_the_setup_screen_starts_it(self):
         with mock.patch.object(machine, 'install_magick') as go, \
                 mock.patch.object(machine, 'refresh_slow', lambda *a, **k: None), \

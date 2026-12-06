@@ -148,6 +148,8 @@
   <div class="glass fvshade" id="fvShade"><button data-s="lit" title="Full material, lit">Lit</button><button data-s="clay" title="Shape only, no texture">Clay</button><button data-s="wire" title="The polygons over the shape">Wire</button><button data-s="uv" title="A checker on the UVs: stretching and seams show">UV</button><button data-s="normals" title="Surface directions with the normal map">Normals</button></div>
   <div class="fvtr">
     <button class="glass round" id="fvShot" title="Save a picture of this view (PNG, into the object's shots folder)"><svg class="i" viewBox="0 0 24 24"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></svg></button>
+    <button class="glass round" id="fvTurn" title="Turntable: a 360° turn as a GIF or a video, into the object's shots folder"><svg class="i" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 4v5h-5"/><path d="m10 9 5 3-5 3z"/></svg></button>
+    <div class="glass fvturnmenu" id="fvTurnMenu" hidden><button data-tt="gif"><b>GIF</b><small>480 px, loops; for chat and Prism notes</small></button><button data-tt="webm"><b>Video</b><small>WebM, this view's size, 8 s</small></button></div>
     <button class="glass round" id="fvShare" title="Send to Prism"><svg class="i" viewBox="0 0 24 24"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><path d="m16 6-4-4-4 4"/><path d="M12 2v13"/></svg></button>
     <button class="round dark" id="fvMin" title="Leave the full viewer (Esc)"><svg class="i" viewBox="0 0 24 24"><path d="M4 14h6v6"/><path d="M20 10h-6V4"/><path d="m14 10 7-7"/><path d="m3 21 7-7"/></svg></button>
   </div>

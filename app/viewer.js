@@ -66,7 +66,7 @@ window.addEventListener('resize', resize);
 function frame(obj) {
   // Fit height into the vertical and width into the horizontal field of view (the panel is often taller than wide),
   // from the front of the box, with a margin for the 3/4 view and the toolbars.
-  const b = new THREE.Box3().setFromObject(obj), c = b.getCenter(new THREE.Vector3()), s = b.getSize(new THREE.Vector3());
+  const b = obj.isBox3 ? obj : new THREE.Box3().setFromObject(obj), c = b.getCenter(new THREE.Vector3()), s = b.getSize(new THREE.Vector3());
   const vfov = THREE.MathUtils.degToRad(camera.fov), hfov = 2 * Math.atan(Math.tan(vfov / 2) * camera.aspect);
   const wide = Math.max(s.x, s.z);
   const d = (Math.max((s.y / 2) / Math.tan(vfov / 2), (wide / 2) / Math.tan(hfov / 2)) + wide / 2) * (full ? 1.3 : 1.12);
@@ -168,7 +168,22 @@ function previewClear() {
   SAVED.clear(); PREVIEW_TEX.forEach(t => t.dispose()); PREVIEW_TEX = [];
   if (model) { THUMBS.clear(); applyMode(); renderPane(); }
 }
+// comparing two versions: the other one stands beside the object in the same scene (same light, shadow and turntable)
+let cmp = null, cmpId = 0, shown = Promise.resolve();
+function cmpDrop() {
+  cmpId++;
+  if (!cmp) return;
+  scene.remove(cmp);
+  cmp.traverse(o => { if (o.isMesh) { o.geometry.dispose(); [].concat(o.material).forEach(m => m.dispose()); } });
+  cmp = null;
+}
+function frameAll() {
+  const b = new THREE.Box3().setFromObject(model);
+  if (cmp) b.union(new THREE.Box3().setFromObject(cmp));
+  frame(b);
+}
 function drop() {
+  cmpDrop();
   SAVED.clear(); PREVIEW_TEX.forEach(t => t.dispose()); PREVIEW_TEX = []; previewId++;
   if (!model) return;
   scene.remove(model);
@@ -193,6 +208,45 @@ function collect() {             // what the stats and the inspector show: trian
   const s = box.getSize(new THREE.Vector3());
   STATS = {tris: Math.round(tris), verts, meshes, mats: MATS.length, maps: tex.size,
            px: Math.max(0, ...[...tex].map(t => (t.image && t.image.width) || 0)), size: s};
+  Object.assign(STATS, texelArea());
+}
+// texture budget: the surface of the object (m²) and how much of the UV square it uses; texel density = map size x
+// sqrt(uv / surface) pixels per metre. Only the textured main mesh counts (not glass or other separate parts).
+function texelArea() {
+  let world = 0, uv = 0;
+  const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
+  model.updateMatrixWorld(true);
+  model.traverse(o => {
+    if (!o.isMesh || o.userData.overlay || o.userData.part) return;
+    const g = o.geometry, p = g.attributes.position, t = g.attributes.uv, m = original.get(o) || o.material;
+    if (!t || !m || !m.map) return;
+    const n = g.index ? g.index.count : p.count, idx = i => g.index ? g.index.getX(i) : i;
+    for (let i = 0; i < n; i += 3) {
+      const i0 = idx(i), i1 = idx(i + 1), i2 = idx(i + 2);
+      a.fromBufferAttribute(p, i0).applyMatrix4(o.matrixWorld); b.fromBufferAttribute(p, i1).applyMatrix4(o.matrixWorld);
+      c.fromBufferAttribute(p, i2).applyMatrix4(o.matrixWorld);
+      world += b.sub(a).cross(c.sub(a)).length() / 2;
+      const u0 = t.getX(i0), v0 = t.getY(i0);
+      uv += Math.abs((t.getX(i1) - u0) * (t.getY(i2) - v0) - (t.getX(i2) - u0) * (t.getY(i1) - v0)) / 2;
+    }
+  });
+  return {surface: world, uvArea: Math.min(uv, 1)};
+}
+const TEXEL_TARGETS = [256, 512, 1024, 2048];
+let texelTarget = +(localStorage.getItem('mp.texel') || 512); if (!TEXEL_TARGETS.includes(texelTarget)) texelTarget = 512;
+function texelBudget() {
+  if (!STATS || !STATS.px || !(STATS.surface > 0) || !(STATS.uvArea > 0)) return '';
+  const k = Math.sqrt(STATS.uvArea / STATS.surface), now = Math.round(STATS.px * k);         // px per metre
+  const need = texelTarget / k, fit = [1024, 2048, 4096].find(x => x >= need * 0.9) || 4096;  // 10% slack
+  const cur = STATS.px, label = x => x / 1024 + 'K', log2 = Math.round(Math.log2(fit));
+  let verdict, cls = 'ok';
+  if (fit < cur) { verdict = `${label(fit)} is enough for ${texelTarget} px/m: ${(cur / fit) ** 2}× less texture memory.`; cls = 'warn'; }
+  else if (need > cur * 1.1) { verdict = need > 4096 ? `Even 4K gives only ${Math.round(4096 * k)} px/m here: the object is large for one texture set.` : `${label(fit)} would reach ${texelTarget} px/m.`; cls = 'warn'; }
+  else verdict = `${label(cur)} fits ${texelTarget} px/m.`;
+  const act = fit !== cur && fit <= 4096 && info && !info.busy ? `<button class="fvbtn" data-texsize="${log2}">Make it ${label(fit)}</button>` : '';
+  return `<div class="fvlbl">TEXTURE BUDGET</div><div class="fvkv"><span>Texel density</span><b>${now.toLocaleString('en-US')} px/m</b>
+    <span>Target</span><b><select id="fvTexel">${TEXEL_TARGETS.map(x => `<option value="${x}"${x === texelTarget ? ' selected' : ''}>${x} px/m</option>`).join('')}</select></b>
+    <span>UV space used</span><b>${Math.round(STATS.uvArea * 100)}%</b></div><div class="fvbudget ${cls}">${esc(verdict)} ${act}</div>`;
 }
 function helpers() {
   const c = box.getCenter(new THREE.Vector3()), s = box.getSize(new THREE.Vector3()), big = Math.max(s.x, s.y, s.z);
@@ -401,8 +455,17 @@ function renderInfo() {
     ['Size', `${fmtLen(STATS.size.x)} × ${fmtLen(STATS.size.y)} × ${fmtLen(STATS.size.z)}`]] : [];
   const kv = rows.length ? `<div class="fvkv">${rows.map(([a, b]) => `<span>${a}</span><b>${esc(b)}</b>`).join('')}</div>` : `<div class="fvempty">${esc(note)}</div>`;
   const pipe = info && info.stats && info.stats.length ? `<div class="fvlbl">PIPELINE</div><div class="fvpipe">${info.stats.map(s => `<span>${s}</span>`).join('')}</div>` : '';
-  $('fvInfo').innerHTML = `<div class="fvlbl">THIS MODEL</div>` + kv + pipe;
+  $('fvInfo').innerHTML = `<div class="fvlbl">THIS MODEL</div>` + kv + texelBudget() + pipe;
 }
+$('fvInfo').addEventListener('change', e => {
+  if (e.target.id !== 'fvTexel') return;
+  texelTarget = +e.target.value; localStorage.setItem('mp.texel', texelTarget); renderInfo();
+});
+$('fvInfo').addEventListener('click', async e => {
+  const b = e.target.closest('[data-texsize]'); if (!b || !info) return;
+  b.disabled = true;
+  try { if (!await window.mpView.texsize(info.id, +b.dataset.texsize)) b.disabled = false; } catch (err) { alert(err.message); b.disabled = false; }
+});
 function sliderOut(input) {
   const o = input.closest('.fvsl').querySelector('[data-o]'), k = o.dataset.o;
   o.textContent = fmtVal(k, +input.value);
@@ -493,6 +556,56 @@ $('fvShot').onclick = async () => {
   [grid.visible, axes.visible, sizeBox.visible] = keep;
   try { const r = await window.mpView.shot(info.id, url); toast('Saved: ' + r.file, true); } catch (err) { toast(err.message); }
 };
+// turntable: one full turn around the object, recorded on a plain background (the view's light / dark), no helpers
+let recording = false;
+$('fvTurn').onclick = e => { e.stopPropagation(); if (!recording) $('fvTurnMenu').hidden = !$('fvTurnMenu').hidden; };
+document.addEventListener('click', e => { if (!e.target.closest('#fvTurnMenu,#fvTurn')) $('fvTurnMenu').hidden = true; });
+$('fvTurnMenu').onclick = e => { const b = e.target.closest('[data-tt]'); if (b) { $('fvTurnMenu').hidden = true; turntable(b.dataset.tt); } };
+async function turntable(kind) {
+  if (!model || !info || recording) return;
+  recording = true; $('fvTurn').classList.add('on');
+  const rot = controls.autoRotate, keep = [grid.visible, axes.visible, sizeBox.visible, scene.background];
+  controls.autoRotate = false; anim = null; playDraw();
+  grid.visible = axes.visible = sizeBox.visible = false;
+  scene.background = new THREE.Color(bgMode === 'dark' ? 0x1a1a1a : 0xeeedeb);
+  const a0 = controls.getAzimuthalAngle(), id = info.id;
+  try {
+    let data;
+    if (kind === 'gif') {
+      const N = 48, W = 480, src = renderer.domElement, cv = document.createElement('canvas');
+      cv.width = W; cv.height = Math.round(W * src.height / src.width);
+      const g = cv.getContext('2d');
+      data = [];
+      for (let i = 0; i < N; i++) {
+        setAz(a0 + i / N * 2 * Math.PI); renderer.render(scene, camera);
+        g.drawImage(src, 0, 0, cv.width, cv.height); data.push(cv.toDataURL('image/png'));
+        if (i % 6 === 0) { toast(`Turntable: frame ${i + 1} of ${N}…`); await new Promise(r => setTimeout(r, 0)); }
+      }
+      toast('Making the GIF…');
+    } else {
+      const type = ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'].find(t => window.MediaRecorder && MediaRecorder.isTypeSupported(t));
+      if (!type) throw new Error('This window cannot record video; make a GIF instead.');
+      const rec = new MediaRecorder(renderer.domElement.captureStream(30), {mimeType: type, videoBitsPerSecond: 8e6}), parts = [];
+      rec.ondataavailable = ev => { if (ev.data.size) parts.push(ev.data); };
+      const stopped = new Promise(r => { rec.onstop = r; });
+      toast('Recording the turn (8 s)…');
+      rec.start();
+      await new Promise(res => {
+        const t0 = performance.now();
+        const step = now => { const k = Math.min(1, (now - t0) / 8000); setAz(a0 + k * 2 * Math.PI); if (k < 1) requestAnimationFrame(step); else res(); };
+        requestAnimationFrame(step);
+      });
+      rec.stop(); await stopped;
+      data = await new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = rej; fr.readAsDataURL(new Blob(parts, {type: 'video/webm'})); });
+      toast('Saving the video…');
+    }
+    const r = await window.mpView.turntable(id, kind, data);
+    toast('Saved: ' + r.file, true);
+  } catch (err) { toast(err.message || String(err)); }
+  [grid.visible, axes.visible, sizeBox.visible, scene.background] = keep;
+  setAz(a0); controls.autoRotate = rot; playDraw();
+  recording = false; $('fvTurn').classList.remove('on');
+}
 $('fvPlay').onclick = () => { controls.autoRotate = !controls.autoRotate; playDraw(); };
 $('fvScrub').addEventListener('input', e => { controls.autoRotate = false; anim = null; playDraw(); camsDraw(null); setAz(+e.target.value / 120 * 2 * Math.PI); });
 $('fvCams').onclick = e => { const b = e.target.closest('[data-c]'); if (!b || !model) return; controls.autoRotate = false; playDraw(); camTo(...CAMS[b.dataset.c]); camsDraw(b.dataset.c); };
@@ -570,7 +683,7 @@ function open(on) {
     $('vSpin').classList.toggle('on', controls.autoRotate);
   }
   paintBg(); visuals(); resize();
-  if (model) frame(model);
+  if (model) frameAll();
   applyMode(); shadeDraw(); toolDraw(); playDraw(); camsDraw(on ? 'q' : null); pinDraw(); showPane(pane);
   $('fvMsg').hidden = !!model; $('fvMsg').textContent = note;
   window.dispatchEvent(new Event('resize'));
@@ -594,7 +707,7 @@ window.viewer = {
     msg.textContent = 'Loading…'; msg.style.display = 'flex';
     note = 'Loading…'; $('fvMsg').textContent = note; $('fvMsg').hidden = false;
     const load = u => new Promise((res, rej) => new GLTFLoader().load(u, res, undefined, rej));
-    Promise.all([load(url)].concat(partUrls.map(u => load(u).catch(() => null)))).then(([gltf, ...extra]) => {
+    shown = Promise.all([load(url)].concat(partUrls.map(u => load(u).catch(() => null)))).then(([gltf, ...extra]) => {
       if (id !== loadId) return;
       drop(); THUMBS.clear();
       model = gltf.scene;
@@ -615,6 +728,24 @@ window.viewer = {
       msg.textContent = note = 'Could not load the model: ' + (err && err.message || err);
       $('fvMsg').textContent = note;
     });
+  },
+  // another version beside the object (History: Compare); null takes it away. Resolves false when it was superseded.
+  async compare(url, partUrls = []) {
+    if (!url) { cmpDrop(); if (model) frameAll(); return true; }
+    const id = ++cmpId;
+    await shown.catch(() => null);
+    const load = u => new Promise((res, rej) => new GLTFLoader().load(u, res, undefined, rej));
+    const [gltf, ...extra] = await Promise.all([load(url)].concat(partUrls.map(u => load(u).catch(() => null))));
+    if (id !== cmpId || !model) return false;
+    const keep = cmpId; cmpDrop(); cmpId = keep;
+    cmp = gltf.scene;
+    extra.filter(Boolean).forEach(p => cmp.add(p.scene));
+    cmp.traverse(o => { if (o.isMesh) { const m = o.material; o.castShadow = !(m.transmission > 0 || (m.transparent && m.opacity < 0.6)); } });
+    const s = box.getSize(new THREE.Vector3());
+    cmp.position.x = Math.max(s.x, s.z) * 1.35;                // to the right of the object, on the same floor
+    scene.add(cmp);
+    frameAll();
+    return true;
   },
   clear(text) {
     loadId++; drop(); renderer.clear(); visuals();
@@ -642,7 +773,7 @@ function setBg(light) {
 }
 bgBtn.onclick = () => setBg(!stage.classList.contains('light'));
 setBg(localStorage.getItem('mp.bg2') !== 'dark');          // light unless the user chose dark
-document.getElementById('vReset').onclick = () => { if (model) { resize(); frame(model); } };
+document.getElementById('vReset').onclick = () => { if (model) { resize(); frameAll(); } };
 $('fvLabels').innerHTML = '<span class="fvdim" hidden></span><span class="fvdim" hidden></span><span class="fvdim" hidden></span><span class="fvpin" hidden></span>';
 setTool('orbit'); speedDraw(); shadeDraw(); showPane(pane);
 window.dispatchEvent(new Event('viewer-ready'));

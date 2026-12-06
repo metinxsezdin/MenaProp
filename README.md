@@ -24,7 +24,7 @@ Built-in rules: the low-poly face limit is 500 to 50000 (5000 by default); the r
 | Program | Why | Notes |
 |---|---|---|
 | Windows 10 / 11 | | the window uses Microsoft Edge WebView2 (part of Windows 11) |
-| Blender | low-poly, colour bake, renders, Unity FBX | found automatically |
+| Blender | low-poly, colour bake, renders, Unity FBX | found automatically; **Install** on the setup screen gets Blender 5.2 (newest patch, the official portable zip, checked against blender.org's SHA-256) into `%LOCALAPPDATA%\PropPipeline\tools\` (about 400 MB, no administrator rights) |
 | Substance 3D Painter | the bakes | found automatically; start it once by hand after installing |
 | Substance 3D Designer (incl. `sbsrender`) | the material | expected in `C:\Program Files\Adobe\Adobe Substance 3D Designer\`; elsewhere: set `PROP_SBSRENDER` to `sbsrender.exe`. Without it the app falls back to a Painter material with a warning, and the Material tab cannot rebuild |
 | ImageMagick | map packing, picture sheets | **Install** on the setup screen gets it (below); found on PATH or in `C:\Program Files\ImageMagick-*` |
@@ -301,6 +301,35 @@ takes. **View** shows it in the 3D view (its GLB is made on the first look, abou
 to the latest"), **Bring back** makes it the result again (free, seconds; what it is now stays in the history), **Pin**
 keeps it for good. The newest 15 and the pinned ones are kept; stored files no version uses any more are removed. The
 full viewer's chip shows the version in use. Prism versions are separate: a version here becomes a Prism version only when it is sent to Prism.
+**Compare** (on every version not in use) puts that version beside the one in use in the same 3D view (to the right, on
+the same floor, same light, shadow and turntable); the bar says "Left: in use · right: vNNN" with "Stop comparing".
+
+## Material library, variations, texture budget, turntable
+
+**Looks** (`app/looks.py`, Material tab with Designer sliders): "+ Save this look" keeps the object's applied Designer
+values under a name (with a small picture) in `%LOCALAPPDATA%\PropPipeline\app\looks\`. A look keeps how the material
+looks (metal, oxide, polished edges, roughness, tints), not the thresholds that find the non-metal parts
+(`nonmetal_low/high`, `nonmetal_sat_low/high`): those depend on each object's colours. Clicking a look puts it into the
+sliders (with the live preview); Apply uses it. Several objects at once: select them (Ctrl+click) → **Look…** in the
+selection bar → each gets a material run with the look (seconds each, no credits; the earlier material stays in its
+History). The object's Claude sees the saved looks too ("make it like the Nav silver").
+
+**Variations…** (⋯ menu of a finished object; `app/variants.py`, server `variants_act`): new objects from this one,
+each with another material: Clean, Worn, Dark (on top of the object's own values) or a saved look. The run folder is
+copied under the new name (files and folders starting with the old name are renamed; paths and names inside
+`pair.json`, `summary.json` and the material's records are rewritten); the history, chats, viewer shots, Prism output,
+candidates and scratch work are not copied. Each variation is its own Prism asset beside the original
+(`Props/Nav/compass1_worn`), then gets its material run (seconds, no credits). A copy takes as much disk as the
+original's folder (the dialog says how much, typically 300-400 MB at 4K).
+
+**Texture budget** (full viewer → Stats): the texel density of the textured main mesh (pixels per metre: map size ×
+√(UV area used / surface area)), the share of UV space used, and against a target (256 / 512 / 1024 / 2048 px/m,
+512 by default, remembered) the map size that is enough, with **Make it 1K / 2K / 4K** (a re-run at that size: the
+bake, the material and the maps again, a few minutes, no credits; `POST /api/jobs/<id>/texsize`).
+
+**Turntable** (full viewer, top right): one full turn around the object on a plain background (the light or dark of the
+view), without the grid, axes or size box, saved in the object's `shots/` folder: **GIF** (48 frames at 480 px wide,
+looping, ImageMagick puts them together) or **Video** (WebM, the view's own size, 8 s, recorded by the window).
 
 ## Archive and delete
 

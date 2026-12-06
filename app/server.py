@@ -61,6 +61,8 @@ import trash  # noqa: E402
 import ben2  # noqa: E402
 import versions  # noqa: E402
 import parts  # noqa: E402
+import looks  # noqa: E402
+import variants  # noqa: E402
 from run_prop import MATERIAL_PARAMS, material_values, painter_open, PAINTER_OPEN, TRIPO_HOSTS  # noqa: E402
 import run_prop  # noqa: E402
 
@@ -604,6 +606,64 @@ def material_preview(j, d):
                 'seconds': round(time.time() - t, 2)}
     finally:
         lock.release()
+
+
+def _shot_name(j, ext):
+    d = os.path.join(j['out_dir'], 'shots')
+    os.makedirs(d, exist_ok=True)
+    base = '%s_turntable_%s' % (j['name'], time.strftime('%Y%m%d-%H%M%S'))
+    name, n = base + ext, 1
+    while os.path.exists(os.path.join(d, name)):
+        n += 1
+        name = '%s_%d%s' % (base, n, ext)
+    return d, name
+
+
+def turntable_save(j, kind, data):
+    """The full viewer's turntable into <object>/shots/: kind 'webm' = one video (data: URL, as the browser recorded it),
+    kind 'gif' = a list of PNG frames (data: URLs) that ImageMagick puts together (looping, ~16 frames a second)."""
+    if kind == 'webm':
+        head = 'data:video/webm;base64,'
+        if not isinstance(data, str) or not data.startswith(head):
+            raise ValueError('Not a WebM video.')
+        try:
+            raw = base64.b64decode(data[len(head):], validate=True)
+        except ValueError:
+            raise ValueError('Not a WebM video.')
+        if not raw.startswith(b'\x1a\x45\xdf\xa3') or len(raw) > 38 * 1024 * 1024:     # EBML (Matroska / WebM)
+            raise ValueError('Not a WebM video.')
+        d, name = _shot_name(j, '.webm')
+        with open(os.path.join(d, name), 'wb') as f:
+            f.write(raw)
+    elif kind == 'gif':
+        head = 'data:image/png;base64,'
+        if not isinstance(data, list) or not 8 <= len(data) <= 120:
+            raise ValueError('A turntable GIF needs 8 to 120 frames.')
+        d, name = _shot_name(j, '.gif')
+        tmp = os.path.join(d, '_frames_%s' % uuid.uuid4().hex[:6])
+        os.makedirs(tmp)
+        try:
+            for i, fr in enumerate(data):
+                if not isinstance(fr, str) or not fr.startswith(head):
+                    raise ValueError('Not a PNG frame.')
+                try:
+                    raw = base64.b64decode(fr[len(head):], validate=True)
+                except ValueError:
+                    raise ValueError('Not a PNG frame.')
+                if not raw.startswith(b'\x89PNG\r\n\x1a\n'):
+                    raise ValueError('Not a PNG frame.')
+                with open(os.path.join(tmp, 'f%03d.png' % i), 'wb') as f:
+                    f.write(raw)
+            p = subprocess.run(['magick', '-delay', '6', '-loop', '0', os.path.join(tmp, 'f*.png'), '-layers', 'Optimize',
+                                os.path.join(d, name)], capture_output=True, text=True, timeout=300, creationflags=NOWIN)
+            if p.returncode != 0 or not os.path.isfile(os.path.join(d, name)):
+                raise ValueError('ImageMagick could not make the GIF: %s' % (p.stderr or p.stdout).strip()[-200:])
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+    else:
+        raise ValueError('kind is gif or webm')
+    log(j, 'Turntable saved: shots/' + name)
+    return 'shots/' + name
 
 
 def shot_save(j, data):
@@ -1154,6 +1214,123 @@ def preview_glb(low, albedo, ms, normal, out_glb):
     if not os.path.isfile(out_glb):
         raise RuntimeError('Blender did not make the GLB: %s' % ((r.stdout + r.stderr).strip()[-200:]))
     return out_glb
+
+
+def material_full(j):
+    """Every Designer value of the object as its last material run used them: defaults < the run's automatic values
+    (substance/material/<name>_auto.json) < the values set by hand or by Claude."""
+    values = {k: v[0] for k, v in MATERIAL_PARAMS.items()}
+    try:
+        with open(os.path.join(j['out_dir'], 'substance', 'material', j['name'] + '_auto.json'), encoding='utf-8') as f:
+            values.update((json.load(f).get('values') or {}))
+    except (OSError, ValueError, AttributeError):
+        pass
+    values.update(j.get('material') or {})
+    return values
+
+
+def looks_act(d):
+    """POST /api/looks {action: list | save (job, name) | delete (id) | apply (id, jobs: [...])}."""
+    a = d.get('action') or 'list'
+    if a == 'save':
+        j = job(str(d.get('job') or ''))
+        if not j:
+            raise ValueError('Which object?')
+        if (j.get('settings') or {}).get('material', 'designer') != 'designer':
+            raise ValueError('Only a Designer material can be kept as a look (switch to Designer sliders first).')
+        e = looks.save(APP_DIR, d.get('name'), material_full(j), MATERIAL_PARAMS, j['name'],
+                       os.path.join(j['out_dir'], j['name'] + '_preview_front.png'))
+        log(j, 'Look "%s" kept in the material library' % e['name'])
+    elif a == 'delete':
+        looks.delete(APP_DIR, str(d.get('id') or ''))
+    elif a == 'apply':
+        e = looks.get(APP_DIR, str(d.get('id') or ''))
+        ids = d.get('jobs') if isinstance(d.get('jobs'), list) else [d.get('job')]
+        done, skipped = [], []
+        for jid in ids:
+            j = job(str(jid or ''))
+            if not j:
+                continue
+            if not os.path.isdir(os.path.join(j['out_dir'], 'substance')) or j['status'] == 'waiting':
+                skipped.append(j['name'])
+                continue
+            change_note(j, 'Look "%s"' % e['name'], 'you')
+            apply_actions(j, [{'type': 'set_material', 'params': dict(e['values']), 'summary': 'Look "%s"' % e['name']}])
+            done.append(j['name'])
+        if not done:
+            raise ValueError('None of them has a finished material yet.' if skipped else 'Which object?')
+        return {'applied': done, 'skipped': skipped}
+    elif a != 'list':
+        raise ValueError('unknown action')
+    out = []
+    for e in reversed(looks.load(APP_DIR)):
+        thumb = ''
+        if e.get('thumb'):
+            try:
+                with open(os.path.join(looks.folder(APP_DIR), e['thumb']), 'rb') as f:
+                    thumb = 'data:image/png;base64,' + base64.b64encode(f.read()).decode()
+            except OSError:
+                pass
+        out.append({'id': e['id'], 'name': e['name'], 'values': e['values'], 'from': e.get('from'), 't': e.get('t'), 'thumb': thumb})
+    return {'looks': out}
+
+
+VARIANT_PRESETS = {                     # quick variations, on top of the object's own values
+    'clean': ('Clean', {'oxide_amount': 0.08, 'polish_amount': 0.35}),
+    'worn': ('Worn', {'oxide_amount': 0.9, 'polish_amount': 0.85, 'cavity_reach': 1.0}),
+    'dark': ('Dark', {'silver_bright': 0.62, 'oxide_amount': 0.75, 'rough_metal': 0.5}),
+}
+
+
+def variants_act(j, d):
+    """POST /api/jobs/<id>/variants {action: info | make, items: [{name, kind: clean | worn | dark | look:<id>}]}.
+    make: new objects from this one's files, each with its own material run (seconds each, no credits)."""
+    if d.get('action') == 'info':
+        return {'presets': [{'kind': k, 'label': v[0]} for k, v in VARIANT_PRESETS.items()],
+                'bytes': variants.size(j['out_dir'])}
+    partial_guard(j)
+    if j['status'] in ('queued', 'tripo', 'pipeline', 'waiting') or not os.path.isdir(os.path.join(j['out_dir'], 'substance')):
+        raise ValueError('Make variations of a finished object.')
+    items = d.get('items')
+    if not isinstance(items, list) or not 1 <= len(items) <= 6:
+        raise ValueError('Pick one to six variations.')
+    plan, names = [], {x['name'].lower() for x in JOBS}
+    for it in items:
+        name, kind = str((it or {}).get('name') or '').strip(), str((it or {}).get('kind') or '')
+        if not re.fullmatch(r'[A-Za-z0-9_]{1,60}', name):
+            raise ValueError('"%s": a name can only have letters, digits and _ (60 at most).' % name)
+        if name.lower() in names:
+            raise ValueError('There is already an object called %s.' % name)
+        names.add(name.lower())
+        if kind in VARIANT_PRESETS:
+            label, params = VARIANT_PRESETS[kind]
+        elif kind.startswith('look:'):
+            lk = looks.get(APP_DIR, kind[5:])
+            label, params = 'Look "%s"' % lk['name'], dict(lk['values'])
+        else:
+            raise ValueError('unknown variation')
+        plan.append((name, label, params))
+    made = []
+    folder = '/'.join(prism_defaults(j)['asset_path'].split('/')[:-1])       # beside the original in the library
+    for name, label, params in plan:
+        out = os.path.join(os.path.dirname(j['out_dir']), name + '_tripo')
+        k = 2
+        while os.path.exists(out) or any(x.get('out_dir') == out for x in JOBS):
+            out = os.path.join(os.path.dirname(j['out_dir']), '%s_tripo_%d' % (name, k)); k += 1
+        variants.copy_run(j['out_dir'], j['name'], out, name)
+        v = variants.record(j, name, out, lambda t, n=name, o=out: variants.rewrite(t, j['out_dir'], o, j['name'], n))
+        v.update(id=uuid.uuid4().hex[:10], name=name, out_dir=out, created=now_ms(), finished=now_ms(), status='done',
+                 step='Done', error='', log=[], prism_asset=(folder + '/' + name) if folder else name,
+                 variant_of={'id': j['id'], 'name': j['name'], 'label': label})
+        with LOCK:
+            JOBS.insert(0, v)
+        save_jobs()
+        log(v, 'Variation of %s (%s): its files were copied, its material is made now' % (j['name'], label))
+        change_note(v, label, 'you')
+        apply_actions(v, [{'type': 'set_material', 'params': params, 'summary': '%s (variation of %s)' % (label, j['name'])}])
+        made.append(name)
+    chat_note(j, 'Variations made: %s.' % ', '.join(made))
+    return {'made': made}
 
 
 def version_glb(j, n):
@@ -2569,8 +2746,9 @@ def apply_actions(j, actions):
                 started = schedule(j, 'pipeline' if to_designer and not meshmaps else 'material')
                 if to_designer:
                     chat_note(j, 'The material now comes from the Designer sliders instead of the Painter material.')
-                chat_note(j, 'Material %s: %s' % ('resetting' if not new else 'changing',
-                                                  ', '.join('%s=%s' % (k, json.dumps(v)) for k, v in params.items()))
+                chat_note(j, ('Material: %s' % a['summary'] if a.get('summary') else
+                              'Material %s: %s' % ('resetting' if not new else 'changing',
+                                                   ', '.join('%s=%s' % (k, json.dumps(v)) for k, v in params.items())))
                           + ('' if started else ' (will run when the job finishes)'))
             elif kind == 'rerun':
                 s = dict(j['settings'])
@@ -2832,7 +3010,8 @@ def chat_turn(j, text, full=None, model=None, th='main'):
         view = dict(j, prism_defaults=prism_defaults(j),      # read-only copy with what the chat should know
                     rig_help=rig_help(), blender_exe=config().get('blender'),
                     chat_session=t['session'], chat_rev=t['rev'], chat=thread_messages(j, th),
-                    conversation=t['title'], conversations_here=here or None, other_objects=others or None)
+                    conversation=t['title'], conversations_here=here or None, other_objects=others or None,
+                    material_library=looks.load(APP_DIR))
         opts = chat_options(j, j['id'], on_tool, raw=text.startswith('/'))
         if model:
             opts['model'] = model
@@ -3383,6 +3562,8 @@ def setup_act(d, port):
         settings_set(setup_later=sorted(set(settings_get().get('setup_later') or []) | {a[6:]}))
     elif a == 'install:magick':
         machine.install_magick()
+    elif a == 'install:blender':
+        machine.install_blender(ROOT)
     elif a == 'claude-login':
         machine.claude_login()
     elif a == 'tripo-connect':
@@ -3863,7 +4044,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(404, {'error': 'file'})
             ext = os.path.splitext(p)[1].lower()
             ctype = {'.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp',
-                     '.glb': 'model/gltf-binary'}.get(ext)
+                     '.glb': 'model/gltf-binary', '.gif': 'image/gif', '.webm': 'video/webm'}.get(ext)   # + turntables
             if not ctype:
                 return self._send(404, {'error': 'type'})
             with open(p, 'rb') as f:
@@ -3951,6 +4132,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, app_notes_change(d))
             if u.path == '/api/prism/folder':
                 return self._send(200, prism_folder(d))
+            if u.path == '/api/looks':                # the material library: list / save / delete / apply
+                return self._send(200, looks_act(d))
             if u.path == '/api/move':                 # drag and drop in the library (Prism + Unity + app)
                 try:
                     return self._send(200, asset_move(d))
@@ -3969,7 +4152,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, prism_review(d))
             if u.path == '/api/prism-projects':
                 return self._send(200, prism_projects(force=bool(d.get('force'))))
-            m = re.fullmatch(r'/api/jobs/([0-9a-f]{10})/(cancel|resume|rerun|open|delete|chat|confirm|prism|material|chatset|chatstop|unity|edit|export|reveal|takeover|candidates|pick|final|rig|notes|shot|matpreview|teximage|hfrefs|versions|parts|threads)', u.path)
+            m = re.fullmatch(r'/api/jobs/([0-9a-f]{10})/(cancel|resume|rerun|open|delete|chat|confirm|prism|material|chatset|chatstop|unity|edit|export|reveal|takeover|candidates|pick|final|rig|notes|shot|matpreview|teximage|hfrefs|versions|parts|threads|texsize|turntable|variants)', u.path)
             if m:
                 j = job(m.group(1))
                 if not j:
@@ -3993,6 +4176,10 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(200, material_preview(j, d))
                 if act == 'shot':                     # a picture from the full 3D viewer, kept in the object's folder
                     return self._send(200, {'ok': True, 'file': shot_save(j, d.get('png'))})
+                if act == 'variants':                 # new objects from this one with another material (no credits)
+                    return self._send(200, variants_act(j, d))
+                if act == 'turntable':                # a 360° turn from the full viewer: GIF (from frames) or WebM video
+                    return self._send(200, {'ok': True, 'file': turntable_save(j, d.get('kind'), d.get('data'))})
                 if act == 'rig':                      # Claude rigs it in Blender (free)
                     rig_start(j, d)
                     return self._send(200, {'ok': True})
@@ -4028,6 +4215,16 @@ class Handler(BaseHTTPRequestHandler):
                                               "The material follows Claude's plan again" if d['engine'] == 'auto' else
                                               "The material is made in Painter again (nc's method)",
                                               'running now, a few minutes' if started else 'when this job finishes'))
+                    return self._send(200, {'ok': True})
+                if act == 'texsize':                  # texture budget (full viewer, Stats): the maps again at 1K / 2K / 4K
+                    n = int(d.get('sizeLog2') or 0)
+                    if n not in (10, 11, 12):
+                        raise ValueError('The texture size is 1K, 2K or 4K.')
+                    partial_guard(j)
+                    if j['status'] == 'waiting':
+                        raise ValueError('This object has not started yet.')
+                    change_note(j, 'Texture size %dK' % (2 ** n // 1024), 'you')
+                    apply_actions(j, [{'type': 'rerun', 'params': {'sizeLog2': n}}])
                     return self._send(200, {'ok': True})
                 if act == 'material':                 # the Materyal panel: same free path as the chat's set_material
                     partial_guard(j)
