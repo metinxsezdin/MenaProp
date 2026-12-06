@@ -1,6 +1,9 @@
 {
  "about": "What's new, newest first. Shown once after an update (the versions newer than settings.json whatsnew_seen); the version number in the top bar and the bell open it again. A tip's target is a CSS selector the Show me button points at; how says where to find it when it is not on the screen.",
  "versions": [
+  {"version": "0.29.0", "tips": [
+   {"title": "Clay render", "text": "New object: after you drop or pick an image, the clean image bar can redraw it as a clay render (plain grey primer on a pale pink background) as well as on white. Pick a redraw model, then the look; open Prompt to edit it (kept for next time, Reset brings the default back). A redrawn object's prompt can be edited again later under Higgsfield prompt….", "target": "#cleanBar", "how": "New object, drop or pick an image: the bar under it."}
+  ]},
   {"version": "0.28.0", "tips": [
    {"title": "A plan from the app notes", "text": "App notes has a Plan tab: Claude reads the open notes (and the app's files, changing nothing, no credits) and makes work items with what each would take. Approve, skip or comment on each; Copy the approved plan gives the list to whoever does the work.", "target": "#appNotesBtn", "how": "Open App notes in the library, then the Plan tab."}
   ]},

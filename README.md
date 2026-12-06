@@ -223,6 +223,14 @@ When the concept image has a scene behind it (its border is not one even colour)
 the same shapes and colours (`prompts/clean_prop_prompt.txt`). The model is asked every time (default **Nano Banana
 Pro**; GPT Image 2.6, Seedream 5.5, Nano Banana 2, FLUX.2 Pro), each shown with its Higgsfield credits (about 1.5-2),
 and confirmed before anything is made. The original and the clean image are then shown side by side and you pick one.
+
+**Looks and the prompt** (0.29.0): with a redraw model the bar also asks the look: **Clean, white background**
+(`prompts/clean_prop_prompt.txt`) or **Clay render: grey, pink background** (`prompts/clay_render_prompt.txt`: matte
+grey primer, soft even light, orthographic front view, flat #F2D4DC pink; the prompt the team used for Lantern_1).
+**Prompt** opens the look's prompt to edit; the edit is kept for that look (settings `clean_prompts`) and **Reset to
+the default** brings the file's text back. The last look is remembered on this computer. An object made from a redraw
+keeps the redraw's Higgsfield job as its source (`higgsfield.id`), so **Higgsfield prompt…** and `hf_image` in its chat
+work for it too (the original concept is the reference). The free BEN2 cut-out has no look or prompt.
 The clean image goes to Tripo; the original stays as `input/<name>_concept.*`, and the cost is listed under the
 object's paid jobs. Uses the app's Higgsfield connection, which may make only this (`higgsfield_mcp.WRITE`).
 Tried on 2026-12-06 with the lotus ship (sea, sky, reflections and sparks gone, about 35 seconds). Results vary

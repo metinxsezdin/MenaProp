@@ -305,7 +305,9 @@ def new_job(d):
                 with open(os.path.join(out, 'input', '%s_concept.%s' % (name, cm.group(1).replace('jpeg', 'jpg'))), 'wb') as f:
                     f.write(base64.b64decode(cm.group(2)))
             if isinstance(d.get('clean'), dict):
-                j['clean_image'] = {k: d['clean'].get(k) for k in ('model', 'label', 'job')}
+                j['clean_image'] = {k: d['clean'].get(k) for k in ('model', 'label', 'job', 'look') if k != 'look' or d['clean'].get(k)}
+                if d['clean'].get('model') not in ('ben2', 'crop') and re.fullmatch(r'[0-9a-f-]{36}', str(d['clean'].get('job') or '')):
+                    j['higgsfield'] = {'id': d['clean']['job']}   # the redraw is the source: its prompt can be edited later
         elif mode == 'files':
             hf, lf = str(d.get('highFile', '')).strip('" '), str(d.get('lowFile', '')).strip('" ')
             for p in (hf, lf) if lf else (hf,):        # low optional: without it the low is made from the high
@@ -3697,13 +3699,44 @@ CLEAN_MODELS = [('nano_banana_pro', 'Nano Banana Pro', {'resolution': '2k', 'asp
 CLEAN_PRICES = {}
 
 
-def clean_prompt():
+# the looks of the clean image (2026-12-07, Naci: "pink-background version with an editable prompt"): the prompt of
+# each is a file in prompts/; the team's own edit of a look's prompt is kept in settings "clean_prompts" (Reset = file)
+CLEAN_LOOKS = [('white', 'Clean, white background', 'clean_prop_prompt.txt'),
+               ('clay', 'Clay render: grey, pink background', 'clay_render_prompt.txt')]
+
+
+def clean_look_default(look):
+    f = next((x[2] for x in CLEAN_LOOKS if x[0] == look), CLEAN_LOOKS[0][2])
     try:
-        with open(os.path.join(ROOT, 'prompts', 'clean_prop_prompt.txt'), encoding='utf-8') as f:
-            return ' '.join(f.read().split())
+        with open(os.path.join(ROOT, 'prompts', f), encoding='utf-8') as fh:
+            return fh.read().strip()
     except OSError:
         return ('Redraw the prop from the reference image alone on a plain pure white background, whole and centered, '
                 'three-quarter view, soft even light, no shadows. Keep its shapes, colours and detail exactly.')
+
+
+def clean_prompt(look='white'):
+    saved = (settings_get().get('clean_prompts') or {}).get(look)
+    return saved if isinstance(saved, str) and saved.strip() else clean_look_default(look)
+
+
+def clean_looks():
+    return [{'id': k, 'label': lbl, 'prompt': clean_prompt(k), 'default': clean_look_default(k)} for k, lbl, _ in CLEAN_LOOKS]
+
+
+def clean_prompt_set(look, text):
+    """The team's edit of a look's prompt (kept for next time); the default text or '' goes back to the file."""
+    if look not in [x[0] for x in CLEAN_LOOKS]:
+        raise ValueError('unknown look')
+    text = str(text or '').strip()
+    if len(text) > 4000:
+        raise ValueError('The prompt is too long (4000 characters at most).')
+    cp = dict(settings_get().get('clean_prompts') or {})
+    if not text or text == clean_look_default(look):
+        cp.pop(look, None)
+    else:
+        cp[look] = text
+    settings_set(clean_prompts=cp)
 
 
 def ben2_entry():
@@ -3753,9 +3786,12 @@ def clean_image(d):
     model ben2 (and action ben2_*): the free cut-out on this computer, also without Higgsfield."""
     if d.get('model') == 'ben2' or str(d.get('action') or '').startswith('ben2'):
         return ben2_clean(d)
+    if d.get('action') == 'prompt':                      # save a look's edited prompt, or reset it ('' = the default)
+        clean_prompt_set(d.get('look'), d.get('prompt'))
+        return {'looks': clean_looks()}
     if not higgsfield_mcp.connected():
         if d.get('action') == 'price':                   # without Higgsfield the free cut-out is still there
-            return {'models': [ben2_entry()], 'default': 'ben2'}
+            return {'models': [ben2_entry()], 'default': 'ben2', 'looks': clean_looks()}
         raise ValueError('Connect Higgsfield first (setup screen, or "Pick from Higgsfield").')
     models = {m[0]: m for m in CLEAN_MODELS}
     if d.get('action') == 'price':
@@ -3768,8 +3804,12 @@ def clean_image(d):
                 except higgsfield_mcp.HfError:
                     CLEAN_PRICES[mid] = (None, time.time())
             out.append({'id': mid, 'label': label, 'credits': CLEAN_PRICES[mid][0]})
-        return {'models': out, 'default': 'ben2'}         # the free cut-out first; the redraw models after it
+        return {'models': out, 'default': 'ben2', 'looks': clean_looks()}   # the free cut-out first; the redraw models after it
     model = d.get('model') if d.get('model') in models else CLEAN_MODELS[0][0]
+    look = d.get('look') if d.get('look') in [x[0] for x in CLEAN_LOOKS] else 'white'
+    if d.get('prompt') is not None:
+        clean_prompt_set(look, d.get('prompt'))           # the edited prompt is kept for this look
+    prompt = clean_prompt(look)
     if not (CLEAN_PRICES.get(model) or (None,))[0]:        # what it costs, for the object's paid jobs
         try:
             CLEAN_PRICES[model] = (higgsfield_mcp.estimate(model, models[model][2]), time.time())
@@ -3789,7 +3829,7 @@ def clean_image(d):
             if len(data) > 20 * 1024 * 1024:
                 raise ValueError('The image is over the 20 MB limit.')
             ref = higgsfield_mcp.upload_image(data, m.group(1))
-        jid = higgsfield_mcp.generate(model, models[model][2], ref, clean_prompt())
+        jid = higgsfield_mcp.generate(model, models[model][2], ref, prompt)
         url = higgsfield_mcp.wait(jid)
         img = hf_fetch(url)
     except higgsfield_mcp.HfError as e:
@@ -3798,7 +3838,8 @@ def clean_image(d):
         credits.WAKE.set()                               # the Higgsfield balance in the top bar moves
     ext = url.lower().rsplit('.', 1)[-1].replace('jpg', 'jpeg')
     return {'image': 'data:image/%s;base64,%s' % (ext if ext in ('png', 'jpeg', 'webp') else 'png', base64.b64encode(img).decode()),
-            'model': model, 'label': models[model][1], 'credits': (CLEAN_PRICES.get(model) or (None,))[0], 'job': jid}
+            'model': model, 'label': models[model][1] + ('' if look == 'white' else ' · clay render'),
+            'credits': (CLEAN_PRICES.get(model) or (None,))[0], 'job': jid, 'look': look}
 
 
 def hf_fetch(url, limit=25 * 1024 * 1024):

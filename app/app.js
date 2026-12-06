@@ -1379,7 +1379,15 @@ async function cleanOffer(src) {
   CLEAN.plain = await bgCheck(src);
   CLEAN.original = src;
   cleanDraw('offer');
-  if (!CLEAN.models) { try { const r = await api('/api/clean', {action: 'price'}); CLEAN.models = r.models; CLEAN.model = r.default; cleanDraw('offer'); } catch (e) { /* prices stay unknown */ } }
+  if (!CLEAN.models) { try { const r = await api('/api/clean', {action: 'price'}); CLEAN.models = r.models; CLEAN.model = r.default; CLEAN.looks = r.looks || null; cleanDraw('offer'); } catch (e) { /* prices stay unknown */ } }
+}
+// a redraw's look (white / clay render on pink) and its prompt, editable; the edit is kept for that look (Reset: the default)
+CLEAN.look = localStorage.getItem('mp_clean_look') || 'white';
+function cleanLookRow(cur) {
+  const ls = CLEAN.looks; if (!ls || !ls.length) return '';
+  const lk = ls.find(x => x.id === CLEAN.look) || ls[0];
+  return `<select id="cleanLook" data-native${cur.free ? ' hidden' : ''} title="How the redraw looks">${ls.map(x => `<option value="${x.id}"${x.id === lk.id ? ' selected' : ''}>${esc(x.label)}</option>`).join('')}</select>`
+    + `<details class="cprompt"${cur.free ? ' hidden' : ''}><summary>Prompt${lk.prompt !== lk.default ? ' (edited)' : ''}</summary><textarea id="cleanPrompt" spellcheck="false">${esc(lk.prompt)}</textarea><button type="button" class="link" id="cleanPromptReset"${lk.prompt === lk.default ? ' hidden' : ''}>Reset to the default</button></details>`;
 }
 function cleanDraw(state, extra) {
   const bar = $('cleanBar'); bar.hidden = false;
@@ -1389,7 +1397,7 @@ function cleanDraw(state, extra) {
   if (state === 'offer') bar.innerHTML = (CLEAN.plain ? `<div class="ct">The background looks plain already. You can still cut the prop out (it is also cropped and centred).</div>`
       : `<div class="ct"><b>This image has a background.</b> A clean prop image on white usually gives Tripo a better model.</div>`)
     + `<div class="cr"><select id="cleanModel" data-native>${ms.map(m => `<option value="${m.id}"${m.id === CLEAN.model ? ' selected' : ''}>${opt(m)}</option>`).join('')}</select>
-    <button class="btn${CLEAN.plain ? '' : ' pri'}" id="cleanGo">${cur.free ? (CLEAN.plain ? 'Cut it out anyway' : 'Cut it out') : 'Make a clean image'}</button><button class="btn" id="cropGo" title="Several objects in one image? Pick one (found by itself on a plain background) or draw a box">Crop…</button><button class="link" id="cleanNo">${CLEAN.plain ? 'Not needed' : 'Keep this one'}</button></div>`
+    ${cleanLookRow(cur)}<button class="btn${CLEAN.plain ? '' : ' pri'}" id="cleanGo">${cur.free ? (CLEAN.plain ? 'Cut it out anyway' : 'Cut it out') : 'Make a clean image'}</button><button class="btn" id="cropGo" title="Several objects in one image? Pick one (found by itself on a plain background) or draw a box">Crop…</button><button class="link" id="cleanNo">${CLEAN.plain ? 'Not needed' : 'Keep this one'}</button></div>`
     + (CLEAN.crop ? `<div class="ct ok">Cropped from the full image (kept next to it as the concept). <button class="link" id="cropUndo">Back to the full image</button></div>` : '');
   if (state === 'busy') bar.innerHTML = `<div class="ct"><span class="spin"></span> ${cur.free ? 'BEN2 is cutting the prop out… (seconds on the graphics card, about 20 s without one)' : esc(cur.label) + ' is making the clean image… (about a minute)'}</div>`;
   if (state === 'download') bar.innerHTML = `<div class="ct"><span class="spin"></span> Downloading the BEN2 model, once: ${extra}</div>`;
@@ -1421,20 +1429,40 @@ $('cleanBar').addEventListener('change', e => {
   CLEAN.model = e.target.value;
   const m = (CLEAN.models || []).find(x => x.id === CLEAN.model) || {}, b = $('cleanGo');
   if (b) b.textContent = m.free ? (CLEAN.plain ? 'Cut it out anyway' : 'Cut it out') : 'Make a clean image';
+  const l = $('cleanLook'), pr = document.querySelector('#cleanBar .cprompt');     // a look and a prompt only for a redraw
+  if (l) l.hidden = !!m.free; if (pr) pr.hidden = !!m.free;
+});
+$('cleanBar').addEventListener('change', e => {
+  if (e.target.id !== 'cleanLook') return;
+  const ta = $('cleanPrompt'), cur = (CLEAN.looks || []).find(x => x.id === CLEAN.look);
+  if (cur && ta) cur.prompt = ta.value;                 // what was typed for the other look stays until the page changes
+  CLEAN.look = e.target.value; localStorage.setItem('mp_clean_look', CLEAN.look);
+  const lk = (CLEAN.looks || []).find(x => x.id === CLEAN.look);
+  if (lk && ta) { ta.value = lk.prompt; const r = $('cleanPromptReset'); if (r) r.hidden = lk.prompt === lk.default; }
 });
 $('cleanBar').addEventListener('click', async e => {
   const t = e.target.closest('button, figure'); if (!t || CLEAN.busy) return;
   if (t.id === 'cropGo') { cropDialog(CLEAN.original || image); return; }
   if (t.id === 'cropUndo' && CLEAN.crop) { const c = CLEAN.crop; CLEAN.crop = null; setImage(c.full, c.hfId); cleanOffer(c.full); return; }
   if (t.id === 'cleanNo') { cleanReset(); return; }
+  if (t.id === 'cleanPromptReset') {
+    try { const r = await api('/api/clean', {action: 'prompt', look: CLEAN.look, prompt: ''}); CLEAN.looks = r.looks; cleanDraw('offer'); const d = document.querySelector('#cleanBar .cprompt'); if (d) d.open = true; }
+    catch (err) { alert(err.message); }
+    return;
+  }
   if (t.id === 'cleanGo' || t.id === 'cleanRetry') {
     const sel = $('cleanModel'); if (sel) CLEAN.model = sel.value;
     const m = (CLEAN.models || []).find(x => x.id === CLEAN.model) || {label: CLEAN.model};
     if (m.free && !await ben2Ready()) return;
-    if (!m.free && !await uiConfirm(`Make a clean prop image with ${m.label}?\n\n${m.credits != null ? '≈ ' + m.credits + ' Higgsfield credits. ' : ''}The object is redrawn alone on a white background with the same shapes and colours; you then pick the original or the clean one.`, 'Make it')) return;
+    const lk = (CLEAN.looks || []).find(x => x.id === CLEAN.look), ta = $('cleanPrompt'), prompt = ta ? ta.value.trim() : null;
+    if (!m.free && ta && !prompt) { alert('Write the prompt, or reset it to the default.'); return; }
+    if (!m.free && CLEAN.look === 'clay' && !await uiConfirm(`Make a clay render with ${m.label}?\n\n${m.credits != null ? '≈ ' + m.credits + ' Higgsfield credits. ' : ''}The object is redrawn in plain grey primer on a pale pink background, same shapes; you then pick the original or the clay render.`, 'Make it')) return;
+    if (!m.free && CLEAN.look !== 'clay' && !await uiConfirm(`Make a clean prop image with ${m.label}?\n\n${m.credits != null ? '≈ ' + m.credits + ' Higgsfield credits. ' : ''}The object is redrawn alone on a white background with the same shapes and colours; you then pick the original or the clean one.`, 'Make it')) return;
     CLEAN.busy = true; cleanDraw('busy');
     try {
-      const body = hfId ? {action: 'make', model: CLEAN.model, higgsfield_id: hfId} : {action: 'make', model: CLEAN.model, image};
+      const body = Object.assign(hfId ? {action: 'make', model: CLEAN.model, higgsfield_id: hfId} : {action: 'make', model: CLEAN.model, image},
+        m.free ? {} : {look: CLEAN.look, prompt: prompt === null ? undefined : prompt});
+      if (!m.free && lk && prompt !== null) lk.prompt = prompt;
       const r = await api('/api/clean', body);
       CLEAN.result = r; cleanDraw('pick', r);
     } catch (err) { cleanDraw('error', err.message); }
@@ -1445,7 +1473,7 @@ $('cleanBar').addEventListener('click', async e => {
   if (t.id === 'cleanKeep') { cleanReset(); return; }
   if (t.id === 'cleanUse' && CLEAN.result) {
     const r = CLEAN.result, orig = image;
-    CLEAN.meta = {model: r.model, label: r.label, credits: r.credits, job: r.job};
+    CLEAN.meta = {model: r.model, label: r.label, credits: r.credits, job: r.job, look: r.look};
     CLEAN.concept = orig && orig.startsWith('data:') ? orig : null;
     image = r.image; hfId = null;
     const d = $('drop'); d.querySelectorAll('img').forEach(x => x.remove());

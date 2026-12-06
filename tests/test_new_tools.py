@@ -635,3 +635,60 @@ class NotesPlan(Clean):
             server.app_notes_change({'action': 'done', 'id': n['id'], 'done': True})
         with self.assertRaises(ValueError):
             server.app_notes_change({'action': 'plan'})                              # nothing open to plan
+
+
+class CleanLooks(Clean):
+    """The clean image's looks (white / clay render on pink), each prompt editable and kept; a redraw becomes the
+    object's Higgsfield source so its prompt can be edited later."""
+
+    def setUp(self):
+        super().setUp()
+        server.settings_set(clean_prompts={})
+
+    def test_two_looks_from_the_prompt_files_and_the_edit_is_kept(self):
+        ls = {x['id']: x for x in server.clean_looks()}
+        self.assertEqual(set(ls), {'white', 'clay'})
+        self.assertIn('pale pink', ls['clay']['prompt'])
+        self.assertIn('white background', ls['white']['prompt'])
+        server.clean_image({'action': 'prompt', 'look': 'clay', 'prompt': 'grey clay, pink, taller'})
+        self.assertEqual(server.clean_prompt('clay'), 'grey clay, pink, taller')
+        self.assertEqual(server.clean_prompt('white'), ls['white']['default'])        # the other look is untouched
+        server.clean_image({'action': 'prompt', 'look': 'clay', 'prompt': ''})          # reset
+        self.assertEqual(server.clean_prompt('clay'), ls['clay']['default'])
+        self.assertNotIn('clay', server.settings_get()['clean_prompts'])
+        with self.assertRaises(ValueError):
+            server.clean_image({'action': 'prompt', 'look': 'neon', 'prompt': 'x'})
+
+    def test_make_sends_the_look_s_edited_prompt(self):
+        import uuid
+        jid = str(uuid.uuid4())
+        with mock.patch.object(server.higgsfield_mcp, 'connected', lambda: True), \
+                mock.patch.object(server.higgsfield_mcp, 'estimate', lambda m, p: 2), \
+                mock.patch.object(server.higgsfield_mcp, 'upload_image', lambda data, ext: 'media-1'), \
+                mock.patch.object(server.higgsfield_mcp, 'generate', return_value=jid) as gen, \
+                mock.patch.object(server.higgsfield_mcp, 'wait', lambda j: 'https://d1.cloudfront.net/out.png'), \
+                mock.patch.object(server, 'hf_fetch', lambda u: tiny_png()):
+            r = server.clean_image({'action': 'make', 'model': 'nano_banana_2', 'look': 'clay', 'prompt': 'my clay prompt',
+                                    'image': 'data:image/png;base64,' + base64.b64encode(tiny_png()).decode()})
+            self.assertEqual(gen.call_args[0][3], 'my clay prompt')
+            self.assertEqual((r['look'], r['job']), ('clay', jid))
+            self.assertIn('clay render', r['label'])
+            self.assertEqual(server.clean_prompt('clay'), 'my clay prompt')             # kept for next time
+            server.clean_image({'action': 'make', 'model': 'nano_banana_2',
+                                'image': 'data:image/png;base64,' + base64.b64encode(tiny_png()).decode()})
+            self.assertEqual(gen.call_args[0][3], server.clean_prompt('white'))        # no look: the white one
+            p = server.clean_image({'action': 'price'})
+            self.assertEqual([x['id'] for x in p['looks']], ['white', 'clay'])
+
+    def test_a_redraw_becomes_the_object_s_higgsfield_source(self):
+        import uuid
+        jid = str(uuid.uuid4())
+        img = 'data:image/png;base64,' + base64.b64encode(tiny_png()).decode()
+        with mock.patch.object(server, 'cost_add'), mock.patch.object(server.higgsfield_mcp, 'connected', lambda: False):
+            j = server.new_job({'mode': 'tripo', 'name': 'claytest', 'image': img, 'provider': 'tripo',
+                                'clean': {'model': 'nano_banana_2', 'label': 'Nano Banana 2 · clay render', 'job': jid, 'look': 'clay', 'credits': 2}})
+            k = server.new_job({'mode': 'tripo', 'name': 'bentest', 'image': img, 'provider': 'tripo',
+                                'clean': {'model': 'ben2', 'label': 'BEN2', 'job': None}})
+        self.assertEqual(j['higgsfield'], {'id': jid})
+        self.assertEqual(j['clean_image']['look'], 'clay')
+        self.assertNotIn('higgsfield', k)                                             # a free cut-out has no prompt

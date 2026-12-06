@@ -1,0 +1,11 @@
+Redraw the attached reference image for 3D reconstruction. Keep every piece exactly as it is in the reference: same shapes, proportions, ornament, carving, position, size and layout. Do not add, remove, merge, split or redesign anything.
+
+Material: plain matte light grey primer on every piece, like unpainted resin. One uniform grey, no colour, no metal, no shine, no reflections, no specular highlights, no gem sparkle, no painted patterns or texture.
+
+Lighting: soft, even, diffuse studio light from the front, slightly from the upper left. Gentle form shading and soft ambient occlusion in every recess, so each relief, groove, edge and depth reads clearly. Crisp, sharp edges. No cast shadows, no drop shadows, no rim light, no glow.
+
+Camera: orthographic, straight front view, the same framing as the reference, nothing cropped.
+
+Background: one flat, solid pale pink colour (#F2D4DC), perfectly even, no gradient, no floor, no shadow, with clear space around every piece.
+
+Square image, high resolution, sharp focus. No text, no labels, no numbers, no extra objects.
