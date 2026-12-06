@@ -581,8 +581,11 @@ Set up once per PC (bell menu, **Companion (iPad)…**):
    checked against the SHA-256 GitHub lists, into `PropPipeline/tools`), then **On**.
 
 Three locks:
-- **Cloudflare Access**: a request through the tunnel without Access's header (`Cf-Access-Jwt-Assertion`) is refused,
-  so the app is never reachable without the e-mail gate.
+- **Cloudflare Access**: every request through the tunnel must carry Access's signed token
+  (`Cf-Access-Jwt-Assertion`, RS256). The app checks its signature with the team's public keys
+  (`https://<team>.cloudflareaccess.com/cdn-cgi/access/certs`, cached, fetched again for a new key), that it is for
+  this Access application (its **AUD tag**), from the team's issuer and not expired. The team name and AUD tag are set
+  in the dialog; without them the tunnel lets nothing in. A made-up or copied header does not work.
 - **A paired device**: **Pair a device** on the PC shows a 6-digit code (5 minutes, 5 tries, once); typed on the device
   it gives that browser a random key in a Secure, HttpOnly cookie. Only the key's SHA-256 is kept
   (`companion_devices.json`, on the project drive when sharing is on, so one pairing works on every PC of the team).

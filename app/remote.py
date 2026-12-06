@@ -1,8 +1,8 @@
 # Companion mode (2026-12-07): MenaProp on an iPad (or any browser) through a Cloudflare Tunnel to a PC where the app
 # is open. The app itself stays bound to 127.0.0.1; cloudflared (Cloudflare's connector, run by the app with the
 # tunnel's token) carries the requests for this PC's public name (e.g. pc1.menaworks.xyz) to it. Three locks:
-#   1. Cloudflare Access in front of the name (the team's e-mails only): a request through the tunnel without Access's
-#      header (Cf-Access-Jwt-Assertion) is refused, so the app is never used without that gate.
+#   1. Cloudflare Access in front of the name (the team's e-mails only): every request through the tunnel must carry
+#      Access's signed token (Cf-Access-Jwt-Assertion), checked here with the team's public keys and AUD tag.
 #   2. A paired device: a 6-digit code shown on the PC (5 minutes, 5 tries) gives the browser a long random key in a
 #      cookie; only its SHA-256 is kept (devices.json next to the shared objects when sharing is on, so one pairing
 #      works on every PC of the team; else in the app folder). Any device can be removed on a PC.
