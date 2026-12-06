@@ -1237,6 +1237,24 @@ class Http(AppTest):
         self.assertFalse(d['higgsfield_direct'])
         self.assertEqual(self.req('GET', '/api/state?t=' + server.TOKEN, token=False)[0], 200)
 
+    def test_viewer_shot(self):
+        """The full viewer's camera button: a PNG into <object>/shots/, never anything that is not a PNG."""
+        j = make_job()
+        os.makedirs(j['out_dir'], exist_ok=True)
+        png = base64.b64encode(b'\x89PNG\r\n\x1a\n' + b'\0' * 32).decode()
+        path = '/api/jobs/%s/shot' % j['id']
+        st, _, d = self.req('POST', path, {'png': 'data:image/png;base64,' + png})
+        self.assertEqual(st, 200, d)
+        self.assertTrue(d['file'].startswith('shots/obj_') and d['file'].endswith('.png'), d)
+        with open(os.path.join(j['out_dir'], *d['file'].split('/')), 'rb') as f:
+            self.assertTrue(f.read().startswith(b'\x89PNG'))
+        d2 = self.req('POST', path, {'png': 'data:image/png;base64,' + png})[2]
+        self.assertNotEqual(d2['file'], d['file'])                     # same second: its own name, nothing overwritten
+        for bad in ('data:image/jpeg;base64,' + png, 'data:image/png;base64,' + base64.b64encode(b'GIF89a....').decode(),
+                    'data:image/png;base64,@@@', None, 5):
+            self.assertEqual(self.req('POST', path, {'png': bad})[0], 400, bad)
+        self.assertEqual(len(os.listdir(os.path.join(j['out_dir'], 'shots'))), 2)
+
     def test_wrong_host_refused(self):
         for host in ('evil.example', 'localhost.evil.example', '127.0.0.1.nip.io', ''):
             self.assertEqual(self.req('GET', '/api/state', headers={'Host': host})[0], 403, host)

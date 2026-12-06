@@ -269,7 +269,24 @@ Objects not in Prism yet appear with a dashed "new" badge.
 
 **Right: the panel**, with tabs:
 - **3D**: the finished low-poly with its maps. Views Material, Base colour, Normal, Clay; Wireframe, Rotate,
-  light/dark background, Centre. "Enlarge" makes the panel big.
+  light/dark background, Centre.
+- **Open full viewer** (or "3D" in the object's title bar) puts the model over the whole window; Esc goes back.
+  - Top: the object (name, folder, how its material is made; the chip's menu switches Claude decides / Naci's silver /
+    Designer sliders), view modes **Lit / Clay / Wire / UV** (a lettered checker: stretching, seams and mirrored
+    islands show) **/ Normals**, a picture of the view (PNG with a transparent background, into the object's
+    `shots/` folder), Send to Prism.
+  - Left: rotate / move / zoom for the mouse, the size box (width, height, depth), the sun (drag on the view to move
+    the light), floor grid, axes; the axis ball (click an axis to look along it); triangles, vertices, materials,
+    maps and fps.
+  - Right, **Material**: the GLB's materials, preview sliders (roughness, metallic, normal strength, reflections: the
+    view only) and its maps (click one to see it on the model). "Ask for this look" sends the preview values to the
+    object's chat; with the Designer material, Wear and Patina sliders are saved for real ("Save", seconds, free).
+    **Light**: background (blurred render, light, dark), exposure, studio and key light, light angle and height.
+    **Stats**: the model's numbers and the pipeline's (faces, high-poly, low-high gap, Painter checks).
+  - Bottom: turntable (play, turn by hand, speed), cameras Front / Side / Back / ¾ / Top, and **Ask for a change**:
+    a message to the object's chat. Alt + click on the model pins a spot first; the message then says where it is
+    (top / bottom, left / right, front / back, the material and the point).
+  - Preview changes (sliders, light) are dropped when you leave the viewer; nothing in the files changes.
 - **Images**: renders, the low-poly sheet, the concept, the maps (and the four views, when used).
 - **Material**: sliders and colour pickers for the 15 material values (metal / non-metal thresholds, oxide, polish,
   roughness). Apply rebuilds the material in a few seconds, free.

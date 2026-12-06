@@ -1,87 +1,590 @@
 // MenaProp 3D viewer (served as /viewer.js, an ES module; three.js comes from /vendor through the import map).
-// Embedded 3D view of the selected prop: its preview GLB (low-poly + the Unity maps) in a studio environment.
+// One renderer for two places: the small view of the selected prop in the right panel (#stage), and the full viewer
+// over the whole window (#fv, design "MenaProp — Fullscreen 3D Viewer"). The model is its preview GLB (low-poly + the
+// Unity maps). Object facts and actions come from app.js through window.mpViewInfo() and window.mpView.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
-const stage = document.getElementById('stage'), msg = document.getElementById('vMsg');
-const original = new Map();
-let model = null, home = null, loadId = 0;
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const stage = $('stage'), msg = $('vMsg'), fv = $('fv'), fvStage = $('fvStage');
+const original = new Map();                 // mesh -> its own material (the view modes swap in others)
+let model = null, home = null, loadId = 0, box = null, full = false, note = 'Select an object';
+let MATS = [], BASE = new Map(), STATS = null, info = null, infoKey = '', infoId = null;
 
-const renderer = new THREE.WebGLRenderer({antialias: true});
+const renderer = new THREE.WebGLRenderer({antialias: true, alpha: true});
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.setClearColor(0x1a1a1a);
 stage.prepend(renderer.domElement);
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x1a1a1a);
 scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
-const key = new THREE.DirectionalLight(0xffffff, 1.4); key.position.set(2, 3, 2.5); scene.add(key);
+const key = new THREE.DirectionalLight(0xffffff, 1.4); scene.add(key, key.target);
 const camera = new THREE.PerspectiveCamera(35, 1, 0.001, 1000);
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true; controls.autoRotate = true; controls.autoRotateSpeed = 1.2;
 
+// helpers of the full viewer: floor grid, axes, size box
+const grid = new THREE.GridHelper(1, 24, 0xffffff, 0xffffff);
+grid.material.transparent = true; grid.material.opacity = 0.55; grid.material.depthWrite = false; grid.visible = false; scene.add(grid);
+const axes = new THREE.AxesHelper(1); axes.material.depthTest = false; axes.renderOrder = 2; axes.visible = false; scene.add(axes);
+const sizeBox = new THREE.Box3Helper(new THREE.Box3(), 0xe86a3e); sizeBox.visible = false; scene.add(sizeBox);
+
+// light: the key light around the object (angle and height), the studio environment, exposure
+const LIGHT0 = {az: 0.675, el: 0.753, key: 1.4, env: 1, exposure: 1};
+const LIGHT = Object.assign({}, LIGHT0);
+function placeLight() {
+  const r = home ? home.dist : 3, c = home ? home.target : new THREE.Vector3();
+  key.target.position.copy(c);
+  key.position.set(Math.sin(LIGHT.az) * Math.cos(LIGHT.el), Math.sin(LIGHT.el), Math.cos(LIGHT.az) * Math.cos(LIGHT.el)).multiplyScalar(r).add(c);
+  key.intensity = LIGHT.key; scene.environmentIntensity = LIGHT.env; renderer.toneMappingExposure = LIGHT.exposure;
+}
+
+const host = () => full ? fvStage : stage;
 function resize() {
-  const w = stage.clientWidth, h = stage.clientHeight;
-  if (!w || !h) return;
-  renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix();
+  const h = host(), w = h.clientWidth, hh = h.clientHeight;
+  if (!w || !hh) return;
+  renderer.setSize(w, hh, false); camera.aspect = w / hh; camera.updateProjectionMatrix();
 }
 new ResizeObserver(resize).observe(stage);
+new ResizeObserver(resize).observe(fvStage);
 window.addEventListener('resize', resize);
 function frame(obj) {
   // Fit height into the vertical and width into the horizontal field of view (the panel is often taller than wide),
-  // from the front of the box, with a margin for the 3/4 view and the toolbar.
+  // from the front of the box, with a margin for the 3/4 view and the toolbars.
   const b = new THREE.Box3().setFromObject(obj), c = b.getCenter(new THREE.Vector3()), s = b.getSize(new THREE.Vector3());
   const vfov = THREE.MathUtils.degToRad(camera.fov), hfov = 2 * Math.atan(Math.tan(vfov / 2) * camera.aspect);
   const wide = Math.max(s.x, s.z);
-  const d = (Math.max((s.y / 2) / Math.tan(vfov / 2), (wide / 2) / Math.tan(hfov / 2)) + wide / 2) * 1.12;
+  const d = (Math.max((s.y / 2) / Math.tan(vfov / 2), (wide / 2) / Math.tan(hfov / 2)) + wide / 2) * (full ? 1.3 : 1.12);
   camera.near = d / 100; camera.far = d * 100; camera.updateProjectionMatrix();
-  home = {pos: c.clone().add(new THREE.Vector3(0.35, 0.25, 1).normalize().multiplyScalar(d)), target: c};
+  home = {pos: c.clone().add(new THREE.Vector3(0.35, 0.25, 1).normalize().multiplyScalar(d)), target: c, dist: d};
   camera.position.copy(home.pos); controls.target.copy(c); controls.update();
+  anim = null; placeLight();
 }
-function applyMode(mode) {
-  if (!model) return;
+
+// ---------------------------------------------------------------- view modes
+const VS = 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }';
+const FS = 'uniform sampler2D t; uniform int ch; varying vec2 vUv; void main() { vec4 c = texture2D(t, vUv);'
+         + ' float v = ch == 0 ? c.r : ch == 1 ? c.g : c.b; gl_FragColor = ch == 3 ? vec4(c.rgb, 1.0) : vec4(vec3(v), 1.0); }';
+function chan(tex, ch, k) {     // one channel of a data map (roughness G, metal B, AO R) or a map's raw colours, unconverted
+  if (!tex) return new THREE.MeshBasicMaterial({color: new THREE.Color().setScalar(k ?? 0.5)});
+  return new THREE.ShaderMaterial({uniforms: {t: {value: tex}, ch: {value: ch}}, vertexShader: VS, fragmentShader: FS});
+}
+let CHECKER = null;
+function checker() {
+  if (CHECKER) return CHECKER;
+  const c = document.createElement('canvas'); c.width = c.height = 512;
+  const g = c.getContext('2d');
+  g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = '600 17px Manrope, sans-serif';
+  for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) {
+    const odd = (x + y) % 2;
+    g.fillStyle = odd ? `hsl(${14 + x * 42} 52% 60%)` : '#f4efe9'; g.fillRect(x * 64, y * 64, 64, 64);
+    g.fillStyle = odd ? '#fff' : '#1f1d1b'; g.fillText(String.fromCharCode(65 + x) + (y + 1), x * 64 + 32, y * 64 + 32);
+  }
+  CHECKER = new THREE.CanvasTexture(c); CHECKER.colorSpace = THREE.SRGBColorSpace; CHECKER.flipY = false;
+  CHECKER.wrapS = CHECKER.wrapT = THREE.RepeatWrapping; CHECKER.repeat.set(2, 2);
+  return CHECKER;
+}
+function derived(mode, m) {
+  const d = derive(mode, m);
+  if (d !== m) d.side = m.side;                           // double-sided parts stay visible in every mode
+  return d;
+}
+function derive(mode, m) {
+  switch (mode) {
+    case 'pbr': case 'lit': return m;
+    case 'basecolor': case 'map:base': return new THREE.MeshBasicMaterial({map: m.map, color: m.map ? 0xffffff : m.color});
+    case 'normal': case 'normals': return new THREE.MeshNormalMaterial({normalMap: m.normalMap, normalScale: m.normalScale});
+    case 'uv': return new THREE.MeshBasicMaterial({map: checker()});
+    case 'map:rough': return chan(m.roughnessMap, 1, m.roughness);
+    case 'map:metal': return chan(m.metalnessMap, 2, m.metalness);
+    case 'map:ao': return chan(m.aoMap, 0, 1);
+    case 'map:normal': return chan(m.normalMap, 3, 0.5);
+    default: return new THREE.MeshStandardMaterial({color: 0xbdbab5, roughness: 0.65, metalness: 0, normalMap: m.normalMap});   // clay, wire
+  }
+}
+const wireMat = new THREE.MeshBasicMaterial({color: 0x1f1d1b, wireframe: true, transparent: true, opacity: 0.32});
+function wires(on) {
   model.traverse(o => {
-    if (!o.isMesh) return;
-    if (!original.has(o)) original.set(o, o.material);
-    const m = original.get(o);
-    if (mode === 'pbr') o.material = m;
-    else if (mode === 'basecolor') o.material = new THREE.MeshBasicMaterial({map: m.map});
-    else if (mode === 'normal') o.material = new THREE.MeshNormalMaterial({normalMap: m.normalMap});
-    else o.material = new THREE.MeshStandardMaterial({color: 0xbdbab5, roughness: 0.65, metalness: 0, normalMap: m.normalMap});
-    o.material.wireframe = document.getElementById('vWire').classList.contains('on');
+    if (!o.isMesh || o.userData.overlay) return;
+    let w = o.userData.wire;
+    if (on && !w) { w = new THREE.Mesh(o.geometry, wireMat); w.userData.overlay = true; o.add(w); o.userData.wire = w; }
+    if (w) w.visible = on;
   });
 }
-function drop() { if (model) { scene.remove(model); original.clear(); model = null; } }
-renderer.setAnimationLoop(() => { if (model && stage.clientWidth) { controls.update(); renderer.render(scene, camera); } });
+let shade = 'lit', mapView = null;
+function applyMode() {
+  if (!model) return;
+  const mode = full ? (mapView ? 'map:' + mapView : shade) : $('vMode').value;
+  const wire = !full && $('vWire').classList.contains('on');
+  model.traverse(o => {
+    if (!o.isMesh || o.userData.overlay) return;
+    if (!original.has(o)) original.set(o, o.material);
+    const m = original.get(o);
+    if (o.material !== m) o.material.dispose();
+    o.material = derived(mode, m);
+    m.wireframe = wire && o.material === m;
+    if (o.material !== m) o.material.wireframe = wire;
+  });
+  wires(full && mode === 'wire');
+}
+function drop() {
+  if (!model) return;
+  scene.remove(model);
+  model.traverse(o => { if (o.isMesh && !o.userData.overlay && original.has(o) && o.material !== original.get(o)) o.material.dispose(); });
+  original.clear(); model = null; box = null; MATS = []; BASE = new Map(); STATS = null; mapView = null; pin = null;
+}
+function collect() {             // what the stats and the inspector show: triangles, vertices, materials, maps
+  let tris = 0, verts = 0, meshes = 0;
+  const geos = new Set(), tex = new Set();
+  model.traverse(o => {
+    if (!o.isMesh || o.userData.overlay) return;
+    meshes++;
+    const g = o.geometry;
+    if (!geos.has(g)) { geos.add(g); verts += g.attributes.position.count; tris += (g.index ? g.index.count : g.attributes.position.count) / 3; }
+    const m = original.get(o) || o.material;
+    if (!MATS.includes(m)) {
+      MATS.push(m);
+      BASE.set(m, {roughness: m.roughness, metalness: m.metalness, env: m.envMapIntensity ?? 1, ns: m.normalScale ? m.normalScale.clone() : null});
+    }
+    ['map', 'roughnessMap', 'metalnessMap', 'normalMap', 'aoMap', 'emissiveMap'].forEach(k => { if (m[k]) tex.add(m[k]); });
+  });
+  const s = box.getSize(new THREE.Vector3());
+  STATS = {tris: Math.round(tris), verts, meshes, mats: MATS.length, maps: tex.size,
+           px: Math.max(0, ...[...tex].map(t => (t.image && t.image.width) || 0)), size: s};
+}
+function helpers() {
+  const c = box.getCenter(new THREE.Vector3()), s = box.getSize(new THREE.Vector3()), big = Math.max(s.x, s.y, s.z);
+  grid.scale.setScalar(Math.max(s.x, s.z) * 3); grid.position.set(c.x, box.min.y, c.z);
+  axes.scale.setScalar(big * 0.7);
+  sizeBox.box.copy(box);
+}
+
+// ---------------------------------------------------------------- full viewer: state
+const TOG = Object.assign({ruler: false, grid: true, axes: false}, JSON.parse(localStorage.getItem('mp.fvtog') || '{}'));
+let tool = 'orbit', pane = localStorage.getItem('mp.fvpane') || 'mat', selMat = 0, desDraft = {}, pin = null, anim = null;
+let bgMode = localStorage.getItem('mp.fvbg') || 'blur';
+const SPEEDS = [0.25, 0.5, 1, 2];
+let speed = +(localStorage.getItem('mp.fvspeed') || 1); if (!SPEEDS.includes(speed)) speed = 1;
+const CAMS = {front: [0, Math.PI / 2], side: [Math.PI / 2, Math.PI / 2], back: [Math.PI, Math.PI / 2], q: [0.337, 1.341], top: [0, 0.0001]};
+const fmtLen = v => v < 1 ? (v * 100).toFixed(1) + ' cm' : v.toFixed(2) + ' m';
+const kpx = px => !px ? '' : px >= 1024 ? Math.round(px / 1024) + 'K' : px + ' px';
+
+function paintBg() {
+  if (full) { scene.background = null; renderer.setClearColor(0x000000, 0); }
+  else { const col = stage.classList.contains('light') ? 0xeeedeb : 0x1a1a1a; scene.background = new THREE.Color(col); renderer.setClearColor(col, 1); }
+  fv.dataset.bg = bgMode;
+  grid.material.opacity = bgMode === 'dark' ? 0.16 : 0.55;
+}
+function visuals() {
+  grid.visible = full && TOG.grid && !!model; axes.visible = full && TOG.axes && !!model; sizeBox.visible = full && TOG.ruler && !!model;
+  $('fvLabels').querySelectorAll('.fvdim').forEach(d => d.hidden = !sizeBox.visible);
+}
+function toolDraw() {
+  document.querySelectorAll('#fvRail [data-t]').forEach(b => b.classList.toggle('on', b.dataset.t in TOG ? TOG[b.dataset.t] : b.dataset.t === tool));
+}
+function setTool(t) {
+  if (t in TOG) { TOG[t] = !TOG[t]; localStorage.setItem('mp.fvtog', JSON.stringify(TOG)); visuals(); }
+  else {
+    tool = t;
+    controls.mouseButtons.LEFT = t === 'pan' ? THREE.MOUSE.PAN : t === 'zoom' ? THREE.MOUSE.DOLLY : THREE.MOUSE.ROTATE;
+    fvStage.dataset.tool = t;
+    if (t === 'light') showPane('light');
+  }
+  toolDraw();
+}
+function shadeDraw() { document.querySelectorAll('#fvShade [data-s]').forEach(b => b.classList.toggle('on', !mapView && b.dataset.s === shade)); }
+
+// camera: presets and the turntable
+function camTo(az, polar) {
+  const s = new THREE.Spherical().setFromVector3(camera.position.clone().sub(controls.target));
+  let da = az - s.theta; da = Math.atan2(Math.sin(da), Math.cos(da));
+  anim = {t0: performance.now(), th: s.theta, ph: s.phi, da, dp: polar - s.phi, r: s.radius};
+}
+function stepAnim(now) {
+  if (!anim) return;
+  const k = Math.min(1, (now - anim.t0) / 450), e = k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
+  const sp = new THREE.Spherical(anim.r, anim.ph + anim.dp * e, anim.th + anim.da * e);
+  camera.position.setFromSpherical(sp).add(controls.target); camera.lookAt(controls.target);
+  if (k >= 1) anim = null;
+}
+function setAz(a) {
+  const s = new THREE.Spherical().setFromVector3(camera.position.clone().sub(controls.target));
+  s.theta = a; camera.position.setFromSpherical(s).add(controls.target); camera.lookAt(controls.target);
+}
+const ICON_PLAY = '<path d="M6 3l14 9-14 9z"/>', ICON_PAUSE = '<rect x="14" y="4" width="4" height="16" rx="1"/><rect x="6" y="4" width="4" height="16" rx="1"/>';
+function playDraw() { $('fvPlay').firstElementChild.innerHTML = controls.autoRotate ? ICON_PAUSE : ICON_PLAY; $('fvPlay').classList.toggle('on', controls.autoRotate); }
+function camsDraw(c) { document.querySelectorAll('#fvCams [data-c]').forEach(b => b.classList.toggle('on', b.dataset.c === c)); }
+let lastFrame = -1;
+function scrubTick() {
+  let a = controls.getAzimuthalAngle() / (2 * Math.PI); a = ((a % 1) + 1) % 1;
+  const f = Math.round(a * 120) % 120;
+  if (f === lastFrame) return;
+  lastFrame = f;
+  const sc = $('fvScrub'); sc.value = f; sc.style.setProperty('--p', (f / 119 * 100) + '%');
+  $('fvFrame').textContent = String(f).padStart(3, '0') + ' / 120';
+}
+
+// ---------------------------------------------------------------- full viewer: overlays (stats, size labels, pin, gizmo)
+let fpsN = 0, fpsT = 0, fps = 0;
+function statsDraw() {
+  const el = $('fvStats');
+  if (!STATS) { el.innerHTML = ''; return; }
+  el.innerHTML = [`${STATS.tris.toLocaleString('en-US')} tris`, `${STATS.verts.toLocaleString('en-US')} verts`,
+    `${STATS.mats} material${STATS.mats === 1 ? '' : 's'}`, STATS.maps ? `${kpx(STATS.px)} · ${STATS.maps} map${STATS.maps === 1 ? '' : 's'}` : 'no maps',
+    `${fps} fps`].map(t => `<span>${t}</span>`).join('');
+}
+function project(p) {
+  const v = p.clone().project(camera);
+  return [(v.x + 1) / 2 * fvStage.clientWidth, (1 - v.y) / 2 * fvStage.clientHeight, v.z < 1];
+}
+function place(el, p) { const [x, y, ok] = project(p); el.style.transform = `translate(${x}px,${y}px)`; el.style.visibility = ok ? '' : 'hidden'; }
+function labelsTick() {
+  const L = $('fvLabels');
+  if (sizeBox.visible && box) {
+    const b = box, c = b.getCenter(new THREE.Vector3()), s = b.getSize(new THREE.Vector3()), d = L.querySelectorAll('.fvdim');
+    place(d[0], new THREE.Vector3(c.x, b.min.y, b.max.z)); d[0].textContent = 'W ' + fmtLen(s.x);
+    place(d[1], new THREE.Vector3(b.max.x, c.y, b.max.z)); d[1].textContent = 'H ' + fmtLen(s.y);
+    place(d[2], new THREE.Vector3(b.max.x, b.min.y, c.z)); d[2].textContent = 'D ' + fmtLen(s.z);
+  }
+  const pe = L.querySelector('.fvpin');
+  pe.hidden = !pin; if (pin) place(pe, pin.p);
+}
+const GZ = [['x', '#B85C4A', new THREE.Vector3(1, 0, 0)], ['y', '#5F8A63', new THREE.Vector3(0, 1, 0)], ['z', '#4F6F95', new THREE.Vector3(0, 0, 1)]];
+const gsvg = $('fvGizmoSvg');
+gsvg.innerHTML = GZ.map(([n, c]) => `<g data-ax="${n}"><line x1="32" y1="32" stroke="${c}" stroke-width="2" stroke-linecap="round"/><circle r="6" fill="${c}"/><text fill="#fff" font-size="7.5" font-weight="700" text-anchor="middle" dominant-baseline="central">${n.toUpperCase()}</text></g>`).join('');
+let gq = '';
+function gizmoTick() {
+  const q = camera.quaternion, k = [q.x, q.y, q.z, q.w].map(v => v.toFixed(3)).join();
+  if (k === gq) return;
+  gq = k;
+  const inv = q.clone().invert();
+  GZ.map(([n, , v]) => [n, v.clone().applyQuaternion(inv)]).sort((a, b) => a[1].z - b[1].z).forEach(([n, v]) => {
+    const g = gsvg.querySelector(`[data-ax="${n}"]`), x = 32 + v.x * 20, y = 32 - v.y * 20;
+    const l = g.firstChild; l.setAttribute('x2', x); l.setAttribute('y2', y);
+    g.children[1].setAttribute('cx', x); g.children[1].setAttribute('cy', y);
+    g.children[2].setAttribute('x', x); g.children[2].setAttribute('y', y + 0.5);
+    g.style.opacity = v.z < -0.2 ? 0.55 : 1;
+    gsvg.appendChild(g);                                  // the nearest axis drawn last
+  });
+}
+
+// ---------------------------------------------------------------- full viewer: inspector
+const PREV = [['roughness', 'Roughness', 0, 1, 0.01], ['metalness', 'Metallic', 0, 1, 0.01], ['normal', 'Normal strength', 0, 2, 0.01], ['env', 'Reflections', 0, 2, 0.01]];
+const DES = [['polish_amount', 'Wear (polished edges)'], ['oxide_amount', 'Patina (oxide)']];
+const LROWS = [['exposure', 'Exposure', 0.2, 2, 0.01], ['env', 'Studio light', 0, 2, 0.01], ['key', 'Key light', 0, 4, 0.01],
+               ['az', 'Light angle', -Math.PI, Math.PI, 0.01], ['el', 'Light height', 0.05, 1.5, 0.01]];
+function matVal(m, k) { return k === 'normal' ? (m.normalScale ? Math.abs(m.normalScale.x) : 1) : k === 'env' ? (m.envMapIntensity ?? 1) : m[k]; }
+function matBase(m, k) { const b = BASE.get(m); return k === 'normal' ? (b.ns ? Math.abs(b.ns.x) : 1) : b[k]; }
+function setMatVal(m, k, v) {
+  if (k === 'normal') { const b = BASE.get(m).ns; if (m.normalScale && b) m.normalScale.set(Math.sign(b.x || 1) * v, Math.sign(b.y || 1) * v); }
+  else if (k === 'env') m.envMapIntensity = v;
+  else m[k] = v;
+}
+const previewChanged = () => MATS.filter(m => PREV.some(([k]) => Math.abs(matVal(m, k) - matBase(m, k)) > 0.001));
+function resetPreview() { MATS.forEach(m => PREV.forEach(([k]) => setMatVal(m, k, matBase(m, k)))); }
+const fmtVal = (k, v) => k === 'az' ? Math.round(THREE.MathUtils.radToDeg(v)) + '°' : k === 'el' ? Math.round(THREE.MathUtils.radToDeg(v)) + '°' : (+v).toFixed(2);
+const slider = (attr, k, label, a, b, st, v, changed, tip) => `<div class="fvsl${changed ? ' changed' : ''}"${tip ? ` title="${esc(tip)}"` : ''}><div class="fvslh"><span>${esc(label)}</span><b data-o="${k}">${fmtVal(k, v)}</b></div>
+  <input type="range" ${attr}="${k}" min="${a}" max="${b}" step="${st}" value="${v}" style="--p:${((v - a) / (b - a) * 100).toFixed(1)}%"></div>`;
+function thumb(tex, ch) {           // a small picture of a map; for data maps only the channel that matters
+  const c = document.createElement('canvas'); c.width = 128; c.height = 96;
+  const g = c.getContext('2d', {willReadFrequently: true}), img = tex && tex.image;
+  if (!img || !img.width) { g.fillStyle = '#e9e2de'; g.fillRect(0, 0, 128, 96); return c.toDataURL(); }
+  g.drawImage(img, 0, (img.height - img.width * 0.75) / 2, img.width, img.width * 0.75, 0, 0, 128, 96);
+  if (ch >= 0 && ch <= 2) {
+    const d = g.getImageData(0, 0, 128, 96), p = d.data;
+    for (let i = 0; i < p.length; i += 4) { const v = p[i + ch]; p[i] = p[i + 1] = p[i + 2] = v; }
+    g.putImageData(d, 0, 0);
+  }
+  return c.toDataURL('image/jpeg', 0.85);
+}
+const THUMBS = new Map();
+function maps(m) {
+  if (THUMBS.has(m)) return THUMBS.get(m);
+  const list = [['base', 'Base', m.map, -1], ['rough', 'Rough', m.roughnessMap, 1], ['metal', 'Metal', m.metalnessMap, 2],
+                ['normal', 'Normal', m.normalMap, -1], ['ao', 'AO', m.aoMap, 0]].filter(x => x[2]).map(([k, l, t, ch]) => ({k, l, src: thumb(t, ch)}));
+  THUMBS.set(m, list);
+  return list;
+}
+function swatch(m) {
+  if (m.map && m.map.image && m.map.image.width) {
+    const c = document.createElement('canvas'); c.width = c.height = 1;
+    const g = c.getContext('2d'); g.drawImage(m.map.image, 0, 0, 1, 1);
+    const d = g.getImageData(0, 0, 1, 1).data;
+    return `rgb(${d[0]},${d[1]},${d[2]})`;
+  }
+  return '#' + m.color.getHexString(THREE.SRGBColorSpace);
+}
+function showPane(p) {
+  pane = p; localStorage.setItem('mp.fvpane', p);
+  document.querySelectorAll('#fvTabs [data-p]').forEach(b => b.classList.toggle('on', b.dataset.p === p));
+  document.querySelectorAll('#fvInsp .fvpane').forEach(el => el.hidden = el.dataset.p !== p);
+  renderPane();
+}
+function renderPane() {
+  if (!full) return;
+  if (pane === 'mat') renderMat(); else if (pane === 'light') renderLight(); else renderInfo();
+}
+function matFoot() {
+  const des = Object.keys(desDraft).length, prev = previewChanged().length, busy = info && info.busy;
+  const [act, label, tip] = des ? ['save', 'Save · make the maps again', 'The Designer material with these values (free, seconds)']
+    : prev ? ['ask', 'Ask for this look', "Sends these values to the object's chat: Claude changes the material to match"]
+    : ['none', 'Preview only', 'Move a slider: the view changes at once'];
+  return `<div class="fvfoot"><button class="fvreset" data-mact="reset"${des || prev ? '' : ' disabled'}>Reset</button><button class="fvsave" data-mact="${act}" title="${esc(tip)}"${act === 'none' || (act === 'save' && busy) ? ' disabled' : ''}>${esc(label)}</button></div>`;
+}
+function renderMat() {
+  const el = $('fvMat');
+  if (!model || !MATS.length) { el.innerHTML = `<div class="fvempty">${esc(note)}</div>`; return; }
+  if (selMat >= MATS.length) selMat = 0;
+  const m = MATS[selMat], how = info ? `<div class="fvhow">${esc(info.engineLabel)}${info.look ? ` · ${esc(info.look)}` : ''}</div>` : '';
+  const pills = `<div class="fvmats">${MATS.map((x, i) => `<button class="fvpill${i === selMat ? ' on' : ''}" data-m="${i}"><i style="background:${swatch(x)}"></i>${esc(x.name || 'Material ' + (i + 1))}</button>`).join('')}</div>`;
+  const prev = PREV.map(([k, l, a, b, st]) => slider('data-pk', k, l, a, b, st, matVal(m, k), Math.abs(matVal(m, k) - matBase(m, k)) > 0.001)).join('');
+  const des = info && info.engine === 'designer' && info.mat
+    ? `<div class="fvlbl">DESIGNER MATERIAL</div>` + DES.filter(([k]) => k in info.mat).map(([k, l]) => slider('data-dk', k, l, 0, 1, 0.01, k in desDraft ? desDraft[k] : info.mat[k], k in desDraft, 'Made again by Substance Designer when you save')).join('') : '';
+  const tiles = maps(m);
+  const mp = tiles.length ? `<div class="fvlbl">TEXTURE MAPS · ${kpx(Math.max(...[m.map, m.roughnessMap, m.normalMap].filter(Boolean).map(t => (t.image && t.image.width) || 0)))}</div>
+    <div class="fvmaps">${tiles.map(t => `<button class="fvmap${mapView === t.k ? ' on' : ''}" data-map="${t.k}" title="Show the ${t.l.toLowerCase()} map on the model (click again for the full material)"><img src="${t.src}" alt=""><span>${t.l}</span></button>`).join('')}</div>` : '';
+  el.innerHTML = how + pills + `<div class="fvlbl">PREVIEW</div>` + prev + des + mp + matFoot();
+}
+function renderLight() {
+  $('fvLight').innerHTML = `<div class="fvlbl">BACKGROUND</div><div class="fvseg">${[['blur', 'Blurred'], ['light', 'Light'], ['dark', 'Dark']].map(([k, l]) => `<button data-bg="${k}" class="${bgMode === k ? 'on' : ''}">${l}</button>`).join('')}</div>
+    <div class="fvlbl">LIGHT</div>${LROWS.map(([k, l, a, b, st]) => slider('data-lk', k, l, a, b, st, LIGHT[k], Math.abs(LIGHT[k] - LIGHT0[k]) > 0.001)).join('')}
+    <p class="fvhint">Or pick the sun on the left and drag on the view to move the light. The view only: nothing in the files changes.</p>
+    <div class="fvfoot"><button class="fvreset" data-lact="reset">Reset light</button></div>`;
+}
+function renderInfo() {
+  const rows = STATS ? [['Triangles', STATS.tris.toLocaleString('en-US')], ['Vertices', STATS.verts.toLocaleString('en-US')], ['Meshes', STATS.meshes],
+    ['Materials', STATS.mats], ['Maps', STATS.maps ? `${STATS.maps} · ${kpx(STATS.px)}` : 'none'],
+    ['Size', `${fmtLen(STATS.size.x)} × ${fmtLen(STATS.size.y)} × ${fmtLen(STATS.size.z)}`]] : [];
+  const kv = rows.length ? `<div class="fvkv">${rows.map(([a, b]) => `<span>${a}</span><b>${esc(b)}</b>`).join('')}</div>` : `<div class="fvempty">${esc(note)}</div>`;
+  const pipe = info && info.stats && info.stats.length ? `<div class="fvlbl">PIPELINE</div><div class="fvpipe">${info.stats.map(s => `<span>${s}</span>`).join('')}</div>` : '';
+  $('fvInfo').innerHTML = `<div class="fvlbl">THIS MODEL</div>` + kv + pipe;
+}
+function sliderOut(input) {
+  const o = input.closest('.fvsl').querySelector('[data-o]'), k = o.dataset.o;
+  o.textContent = fmtVal(k, +input.value);
+}
+$('fvInsp').addEventListener('input', e => {
+  const t = e.target, m = MATS[selMat];
+  if (t.dataset.pk && m) { setMatVal(m, t.dataset.pk, +t.value); sliderOut(t); t.closest('.fvsl').classList.toggle('changed', Math.abs(+t.value - matBase(m, t.dataset.pk)) > 0.001); footSync(); }
+  else if (t.dataset.dk && info) { const k = t.dataset.dk; if (Math.abs(+t.value - info.mat[k]) > 0.001) desDraft[k] = +t.value; else delete desDraft[k]; sliderOut(t); t.closest('.fvsl').classList.toggle('changed', k in desDraft); footSync(); }
+  else if (t.dataset.lk) { LIGHT[t.dataset.lk] = +t.value; placeLight(); sliderOut(t); }
+});
+function footSync() { const f = $('fvMat').querySelector('.fvfoot'); if (f) f.outerHTML = matFoot(); }
+$('fvInsp').addEventListener('click', async e => {
+  const tb = e.target.closest('#fvTabs [data-p]'); if (tb) { showPane(tb.dataset.p); return; }
+  const pl = e.target.closest('[data-m]'); if (pl) { selMat = +pl.dataset.m; mapView = null; applyMode(); shadeDraw(); renderMat(); return; }
+  const mp = e.target.closest('[data-map]'); if (mp) { mapView = mapView === mp.dataset.map ? null : mp.dataset.map; applyMode(); shadeDraw(); renderMat(); return; }
+  const bg = e.target.closest('[data-bg]'); if (bg) { bgMode = bg.dataset.bg; localStorage.setItem('mp.fvbg', bgMode); paintBg(); renderLight(); return; }
+  if (e.target.closest('[data-lact="reset"]')) { Object.assign(LIGHT, LIGHT0); placeLight(); renderLight(); return; }
+  const ma = e.target.closest('[data-mact]'); if (!ma || ma.disabled) return;
+  if (ma.dataset.mact === 'reset') { resetPreview(); desDraft = {}; renderMat(); return; }
+  if (ma.dataset.mact === 'save' && info) {
+    ma.disabled = true;
+    try { await window.mpView.material(info.id, desDraft); desDraft = {}; toast('Saved. The maps are made again: the model reloads when they are ready.'); }
+    catch (err) { toast(err.message); }
+    renderMat(); return;
+  }
+  if (ma.dataset.mact === 'ask' && info) {
+    const lines = previewChanged().map(m => `"${m.name || 'material'}": ` + PREV.filter(([k]) => Math.abs(matVal(m, k) - matBase(m, k)) > 0.001)
+      .map(([k, l]) => `${l.toLowerCase()} ${matVal(m, k).toFixed(2)} (now ${matBase(m, k).toFixed(2)})`).join(', '));
+    const text = `In the 3D viewer it looked better with these material values: ${lines.join('; ')}. Change the material so it looks like that.`;
+    ma.disabled = true;
+    try { await window.mpView.ask(text); toast("Sent to the object's chat: Claude answers there."); } catch (err) { toast(err.message); ma.disabled = false; }
+  }
+});
+
+// ---------------------------------------------------------------- full viewer: top bar, rail, turntable, ask
+let toastH = 0;
+function toast(text, folder) {
+  const t = $('fvToast');
+  t.innerHTML = esc(text) + (folder ? ' <button data-folder>Open folder</button>' : ''); t.hidden = false;
+  clearTimeout(toastH); toastH = setTimeout(() => { t.hidden = true; }, 6000);
+}
+$('fvToast').addEventListener('click', async e => { if (e.target.closest('[data-folder]') && info) { try { await window.mpView.folder(info.id); } catch (err) { toast(err.message); } } });
+function infoSync() {
+  const i = window.mpViewInfo ? window.mpViewInfo() : null, k = JSON.stringify(i);
+  if (k === infoKey) return;
+  infoKey = k; info = i;
+  if ((i && i.id) !== infoId) { infoId = i && i.id; desDraft = {}; selMat = 0; }
+  $('fvName').textContent = i ? i.name : 'No object';
+  $('fvPath').textContent = i ? i.path : '';
+  $('fvThumb').hidden = !(i && i.thumb); if (i && i.thumb) $('fvThumb').src = i.thumb;
+  $('fvVer').hidden = !(i && i.engineLabel); $('fvVerTxt').textContent = i ? i.engineLabel : '';
+  $('fvBg').style.backgroundImage = i && i.backdrop ? `url("${i.backdrop}")` : 'none';
+  $('fvShare').hidden = !(i && i.canPrism);
+  $('fvAsk').hidden = !i;
+  renderPane();
+}
+function menu(on) {
+  const mm = $('fvMenu');
+  if (!on || !info) { mm.hidden = true; return; }
+  const E = [['auto', 'Claude decides', 'Claude picks the material from the look (asks you first)'], ['painter', "Naci's silver", 'His smart material in Painter'],
+             ['designer', 'Designer sliders', 'Substance Designer, tuned with sliders']];
+  mm.innerHTML = `<div class="fvmh">Material</div>` + E.map(([k, l, d]) => `<button data-eng="${k}"${info.engine === k ? ' class="on"' : ''}${info.busy ? ' disabled' : ''}><b>${l}</b><small>${d}</small></button>`).join('')
+    + (info.busy ? '<div class="fvmh">Running: change it when the run is over</div>' : '');
+  mm.hidden = false;
+}
+$('fvVer').onclick = e => { e.stopPropagation(); menu($('fvMenu').hidden); };
+$('fvMenu').addEventListener('click', async e => {
+  const b = e.target.closest('[data-eng]'); if (!b || b.disabled) return;
+  menu(false);
+  if (b.classList.contains('on')) return;
+  try { await window.mpView.engine(b.dataset.eng); } catch (err) { toast(err.message); }
+});
+document.addEventListener('click', e => { if (!e.target.closest('#fvMenu,#fvVer')) menu(false); });
+$('fvShade').onclick = e => { const b = e.target.closest('[data-s]'); if (!b) return; shade = b.dataset.s; mapView = null; applyMode(); shadeDraw(); if (pane === 'mat') renderMat(); };
+$('fvRail').onclick = e => { const b = e.target.closest('[data-t]'); if (b) setTool(b.dataset.t); };
+$('fvBack').onclick = $('fvMin').onclick = () => open(false);
+$('fvShare').onclick = () => { open(false); window.mpView.prism(); };
+$('fvShot').onclick = async () => {
+  if (!model || !info) return;
+  const keep = [grid.visible, axes.visible, sizeBox.visible];
+  grid.visible = axes.visible = sizeBox.visible = false;
+  renderer.render(scene, camera);
+  const url = renderer.domElement.toDataURL('image/png');
+  [grid.visible, axes.visible, sizeBox.visible] = keep;
+  try { const r = await window.mpView.shot(info.id, url); toast('Saved: ' + r.file, true); } catch (err) { toast(err.message); }
+};
+$('fvPlay').onclick = () => { controls.autoRotate = !controls.autoRotate; playDraw(); };
+$('fvScrub').addEventListener('input', e => { controls.autoRotate = false; anim = null; playDraw(); camsDraw(null); setAz(+e.target.value / 120 * 2 * Math.PI); });
+$('fvCams').onclick = e => { const b = e.target.closest('[data-c]'); if (!b || !model) return; controls.autoRotate = false; playDraw(); camTo(...CAMS[b.dataset.c]); camsDraw(b.dataset.c); };
+function speedDraw() { $('fvSpeedTxt').textContent = speed + '×'; if (full) controls.autoRotateSpeed = 1.2 * speed; }
+$('fvSpeed').onclick = () => { speed = SPEEDS[(SPEEDS.indexOf(speed) + 1) % SPEEDS.length]; localStorage.setItem('mp.fvspeed', speed); speedDraw(); };
+gsvg.addEventListener('click', e => {
+  const g = e.target.closest('[data-ax]'); if (!g || !model) return;
+  controls.autoRotate = false; playDraw();
+  camTo(...{x: CAMS.side, y: CAMS.top, z: CAMS.front}[g.dataset.ax]); camsDraw({x: 'side', y: 'top', z: 'front'}[g.dataset.ax]);
+});
+controls.addEventListener('start', () => { anim = null; camsDraw(null); });
+
+// pointer on the view: Alt + click pins a spot; with the sun tool a drag moves the light (both before OrbitControls)
+const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
+let ldrag = null;
+function where(p) {
+  const s = box.getSize(new THREE.Vector3()), r = p.clone().sub(box.min).divide(s);
+  const pick = (x, a) => x < 0.34 ? a[0] : x > 0.66 ? a[2] : a[1];
+  const parts = [pick(r.y, ['bottom', 'middle', 'top']), pick(r.x, ['left', '', 'right']), pick(r.z, ['back', '', 'front'])].filter(Boolean);
+  return parts.join(' ') + (parts.length === 1 && parts[0] === 'middle' ? ' (centre)' : '');
+}
+function pinDraw() {
+  const sub = $('fvAskSub');
+  sub.classList.toggle('pinned', !!pin);
+  sub.textContent = pin ? `Pinned: ${pin.where}, on "${pin.mat}" ×` : 'Alt + click to pin a spot';
+  sub.title = pin ? 'Remove the pin' : '';
+}
+$('fvAskSub').onclick = () => { if (pin) { pin = null; pinDraw(); } };
+fvStage.addEventListener('pointerdown', e => {
+  if (e.button !== 0 || !model) return;
+  if (e.altKey) {
+    e.stopPropagation(); e.preventDefault();
+    const r = renderer.domElement.getBoundingClientRect();
+    ndc.set((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1);
+    ray.setFromCamera(ndc, camera);
+    const hit = ray.intersectObject(model, true).find(h => h.object.isMesh && !h.object.userData.overlay);
+    if (hit) { const m = original.get(hit.object) || hit.object.material; pin = {p: hit.point.clone(), mat: m.name || 'material', where: where(hit.point)}; $('fvAskIn').focus(); }
+    else pin = null;
+    pinDraw(); return;
+  }
+  if (tool === 'light') { e.stopPropagation(); ldrag = {x: e.clientX, y: e.clientY, az: LIGHT.az, el: LIGHT.el}; fvStage.setPointerCapture(e.pointerId); }
+}, true);
+fvStage.addEventListener('pointermove', e => {
+  if (!ldrag) return;
+  LIGHT.az = ldrag.az - (e.clientX - ldrag.x) * 0.01; LIGHT.az = Math.atan2(Math.sin(LIGHT.az), Math.cos(LIGHT.az));
+  LIGHT.el = clamp(ldrag.el - (e.clientY - ldrag.y) * 0.01, 0.05, 1.5);       // drag up: the light goes up
+  placeLight(); if (pane === 'light') renderLight();
+});
+fvStage.addEventListener('pointerup', () => { ldrag = null; });
+$('fvAsk').addEventListener('submit', async e => {
+  e.preventDefault();
+  const inp = $('fvAskIn'), t = inp.value.trim(); if (!t || !info) return;
+  let text = t;
+  if (pin) text += `\n\n(The spot I pinned in the 3D viewer: the ${pin.where} of the object, on the "${pin.mat}" material, at x ${pin.p.x.toFixed(3)}, y ${pin.p.y.toFixed(3)}, z ${pin.p.z.toFixed(3)} m. Left and right as seen from the front.)`;
+  inp.disabled = true;
+  try { await window.mpView.ask(text); inp.value = ''; pin = null; pinDraw(); toast("Sent to the object's chat: Claude answers there."); }
+  catch (err) { toast(err.message); }
+  inp.disabled = false; inp.focus();
+});
+document.addEventListener('keydown', e => {
+  if (!full || e.key !== 'Escape' || document.querySelector('.dlg')) return;
+  if (!$('fvMenu').hidden) { menu(false); return; }
+  open(false);
+});
+
+function open(on) {
+  if (on === full) return;
+  full = on; fv.hidden = !on;
+  (on ? fvStage : stage).prepend(renderer.domElement);
+  if (on) { infoKey = ''; infoSync(); speedDraw(); }
+  else {
+    resetPreview(); Object.assign(LIGHT, LIGHT0); desDraft = {}; mapView = null; pin = null; menu(false);
+    controls.autoRotateSpeed = 1.2; controls.mouseButtons.LEFT = THREE.MOUSE.ROTATE; tool = 'orbit';
+    $('vSpin').classList.toggle('on', controls.autoRotate);
+  }
+  paintBg(); visuals(); resize();
+  if (model) frame(model);
+  applyMode(); shadeDraw(); toolDraw(); playDraw(); camsDraw(on ? 'q' : null); pinDraw(); showPane(pane);
+  $('fvMsg').hidden = !!model; $('fvMsg').textContent = note;
+  window.dispatchEvent(new Event('resize'));
+}
+
+renderer.setAnimationLoop(now => {
+  if (!model || !host().clientWidth) return;
+  controls.update(); stepAnim(now);
+  renderer.render(scene, camera);
+  if (!full) return;
+  fpsN++;
+  if (now - fpsT > 500) { fps = Math.round(fpsN * 1000 / (now - fpsT)); fpsN = 0; fpsT = now; statsDraw(); }
+  scrubTick(); labelsTick(); gizmoTick();                 // each returns early when nothing moved
+});
 
 window.viewer = {
   show(url) {
     const id = ++loadId;
     msg.textContent = 'Loading…'; msg.style.display = 'flex';
+    note = 'Loading…'; $('fvMsg').textContent = note; $('fvMsg').hidden = false;
     new GLTFLoader().load(url, gltf => {
       if (id !== loadId) return;
-      drop(); model = gltf.scene; scene.add(model); resize(); frame(model);
-      applyMode(document.getElementById('vMode').value);
-      msg.style.display = 'none';
-    }, undefined, err => { if (id === loadId) msg.textContent = 'Could not load the model: ' + (err && err.message || err); });
+      drop(); THUMBS.clear();
+      model = gltf.scene; scene.add(model);
+      box = new THREE.Box3().setFromObject(model);
+      model.traverse(o => { if (o.isMesh) original.set(o, o.material); });
+      collect(); helpers(); resize(); frame(model); applyMode(); visuals();
+      msg.style.display = 'none'; $('fvMsg').hidden = true; lastFrame = -1;
+      statsDraw(); renderPane();
+    }, undefined, err => {
+      if (id !== loadId) return;
+      msg.textContent = note = 'Could not load the model: ' + (err && err.message || err);
+      $('fvMsg').textContent = note;
+    });
   },
-  clear(text) { loadId++; drop(); renderer.clear(); msg.textContent = text; msg.style.display = 'flex'; },
+  clear(text) {
+    loadId++; drop(); renderer.clear(); visuals();
+    msg.textContent = note = text; msg.style.display = 'flex';
+    $('fvMsg').textContent = text; $('fvMsg').hidden = false; statsDraw(); renderPane();
+  },
+  full: open,
+  isFull: () => full,
+  info() { if (full) infoSync(); },
 };
+
+// ---------------------------------------------------------------- small viewer controls (right panel)
 document.getElementById('vSpin').onclick = e => { controls.autoRotate = !controls.autoRotate; e.target.classList.toggle('on', controls.autoRotate); };
-document.getElementById('vWire').onclick = e => { e.target.classList.toggle('on'); applyMode(document.getElementById('vMode').value); };
+document.getElementById('vWire').onclick = e => { e.target.classList.toggle('on'); applyMode(); };
 const modeSel = document.getElementById('vMode');
-modeSel.onchange = () => { modeSel.dataset.mode = modeSel.value; applyMode(modeSel.value); };
+modeSel.onchange = () => { modeSel.dataset.mode = modeSel.value; applyMode(); };
 const bgBtn = document.getElementById('vBg');
 function setBg(light) {
   stage.classList.toggle('light', light);
-  const col = light ? 0xeeedeb : 0x1a1a1a;
-  scene.background = new THREE.Color(col); renderer.setClearColor(col);
+  paintBg();
   bgBtn.textContent = light ? 'Dark' : 'Light';
   localStorage.setItem('mp.bg2', light ? 'light' : 'dark');
 }
 bgBtn.onclick = () => setBg(!stage.classList.contains('light'));
 setBg(localStorage.getItem('mp.bg2') !== 'dark');          // light unless the user chose dark
 document.getElementById('vReset').onclick = () => { if (model) { resize(); frame(model); } };
+$('fvLabels').innerHTML = '<span class="fvdim" hidden></span><span class="fvdim" hidden></span><span class="fvdim" hidden></span><span class="fvpin" hidden></span>';
+setTool('orbit'); speedDraw(); shadeDraw(); showPane(pane);
 window.dispatchEvent(new Event('viewer-ready'));

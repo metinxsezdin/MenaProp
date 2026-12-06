@@ -434,6 +434,30 @@ def material_pictures(j):
     return [p for p in out if os.path.isfile(p)]
 
 
+def shot_save(j, data):
+    """A PNG from the full viewer (a data: URL) into <object>/shots/; returns its path in the object's folder."""
+    head = 'data:image/png;base64,'
+    if not isinstance(data, str) or not data.startswith(head):
+        raise ValueError('Not a PNG picture.')
+    try:
+        raw = base64.b64decode(data[len(head):], validate=True)
+    except ValueError:                                 # binascii.Error is one
+        raise ValueError('Not a PNG picture.')
+    if not raw.startswith(b'\x89PNG\r\n\x1a\n') or len(raw) > 30 * 1024 * 1024:
+        raise ValueError('Not a PNG picture.')
+    d = os.path.join(j['out_dir'], 'shots')
+    os.makedirs(d, exist_ok=True)
+    base = '%s_%s' % (j['name'], time.strftime('%Y%m%d-%H%M%S'))
+    name, n = base + '.png', 1
+    while os.path.exists(os.path.join(d, name)):
+        n += 1
+        name = '%s_%d.png' % (base, n)
+    with open(os.path.join(d, name), 'wb') as f:
+        f.write(raw)
+    log(j, 'Viewer picture saved: shots/' + name)
+    return 'shots/' + name
+
+
 class MaterialWait(Exception):
     """The run stops before Blender / Painter: Claude's material plan waits for the user's OK (a chat card)."""
 
@@ -3024,7 +3048,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, prism_review(d))
             if u.path == '/api/prism-projects':
                 return self._send(200, prism_projects(force=bool(d.get('force'))))
-            m = re.fullmatch(r'/api/jobs/([0-9a-f]{10})/(cancel|resume|rerun|open|delete|chat|confirm|prism|material|chatset|chatstop|unity|edit|export|reveal|takeover|candidates|pick|final|rig|notes)', u.path)
+            m = re.fullmatch(r'/api/jobs/([0-9a-f]{10})/(cancel|resume|rerun|open|delete|chat|confirm|prism|material|chatset|chatstop|unity|edit|export|reveal|takeover|candidates|pick|final|rig|notes|shot)', u.path)
             if m:
                 j = job(m.group(1))
                 if not j:
@@ -3036,6 +3060,8 @@ class Handler(BaseHTTPRequestHandler):
                 if act == 'notes':                    # notes on this prop
                     update(j, notes=notes.apply(j.get('notes'), d, shared.me()))
                     return self._send(200, {'ok': True, 'notes': j['notes']})
+                if act == 'shot':                     # a picture from the full 3D viewer, kept in the object's folder
+                    return self._send(200, {'ok': True, 'file': shot_save(j, d.get('png'))})
                 if act == 'rig':                      # Claude rigs it in Blender (free)
                     rig_start(j, d)
                     return self._send(200, {'ok': True})

@@ -131,6 +131,57 @@
   </div>
 </div>
 <div class="lb" id="lb"><img id="lbImg" alt=""></div>
+<!-- the full 3D viewer: the model over the whole window (design: MenaProp — Fullscreen 3D Viewer) -->
+<div class="fview" id="fv" hidden>
+  <div class="fvbg" id="fvBg"></div><div class="fvvig"></div>
+  <div class="fvstage" id="fvStage"></div>
+  <div class="fvmsg" id="fvMsg" hidden></div>
+  <div class="fvlabels" id="fvLabels"></div>
+  <div class="fvtl">
+    <button class="glass round" id="fvBack" title="Back (Esc)"><svg class="i" viewBox="0 0 24 24"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg></button>
+    <div class="glass fvasset"><img id="fvThumb" alt=""><span><b id="fvName"></b><small id="fvPath"></small></span>
+      <button class="fvver" id="fvVer" title="How the material is made"><span id="fvVerTxt"></span><svg class="i" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button></div>
+    <div class="glass fvmenu" id="fvMenu" hidden></div>
+  </div>
+  <div class="glass fvshade" id="fvShade"><button data-s="lit" title="Full material, lit">Lit</button><button data-s="clay" title="Shape only, no texture">Clay</button><button data-s="wire" title="The polygons over the shape">Wire</button><button data-s="uv" title="A checker on the UVs: stretching and seams show">UV</button><button data-s="normals" title="Surface directions with the normal map">Normals</button></div>
+  <div class="fvtr">
+    <button class="glass round" id="fvShot" title="Save a picture of this view (PNG, into the object's shots folder)"><svg class="i" viewBox="0 0 24 24"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></svg></button>
+    <button class="glass round" id="fvShare" title="Send to Prism"><svg class="i" viewBox="0 0 24 24"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><path d="m16 6-4-4-4 4"/><path d="M12 2v13"/></svg></button>
+    <button class="round dark" id="fvMin" title="Leave the full viewer (Esc)"><svg class="i" viewBox="0 0 24 24"><path d="M4 14h6v6"/><path d="M20 10h-6V4"/><path d="m14 10 7-7"/><path d="m3 21 7-7"/></svg></button>
+  </div>
+  <div class="glass fvrail" id="fvRail">
+    <button data-t="orbit" title="Rotate: drag on the view"><svg class="i" viewBox="0 0 24 24"><path d="M16.466 7.5C15.643 4.237 13.952 2 12 2 9.239 2 7 6.477 7 12s2.239 10 5 10c.342 0 .677-.069 1-.2"/><path d="m15.194 13.707 3.814 1.86-1.86 3.814"/><path d="M19 15.57c-1.804.885-4.274 1.43-7 1.43-5.523 0-10-2.239-10-5s4.477-5 10-5c4.838 0 8.873 1.718 9.8 4"/></svg></button>
+    <button data-t="pan" title="Move: drag on the view"><svg class="i" viewBox="0 0 24 24"><path d="M12 2v20"/><path d="m15 19-3 3-3-3"/><path d="m19 9 3 3-3 3"/><path d="M2 12h20"/><path d="m5 9-3 3 3 3"/><path d="m9 5 3-3 3 3"/></svg></button>
+    <button data-t="zoom" title="Zoom: drag up and down on the view (the wheel always zooms)"><svg class="i" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/><path d="M11 8v6"/><path d="M8 11h6"/></svg></button>
+    <button data-t="ruler" class="tog" title="Size: the object's width, height and depth"><svg class="i" viewBox="0 0 24 24"><path d="M21.3 15.3a2.4 2.4 0 0 1 0 3.4l-2.6 2.6a2.4 2.4 0 0 1-3.4 0L2.7 8.7a2.41 2.41 0 0 1 0-3.4l2.6-2.6a2.41 2.41 0 0 1 3.4 0Z"/><path d="m14.5 12.5 2-2"/><path d="m11.5 9.5 2-2"/><path d="m8.5 6.5 2-2"/><path d="m17.5 15.5 2-2"/></svg></button>
+    <button data-t="light" title="Light: drag on the view to move the light"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg></button>
+    <button data-t="grid" class="tog" title="Floor grid"><svg class="i" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18"/><path d="M3 15h18"/><path d="M9 3v18"/><path d="M15 3v18"/></svg></button>
+    <button data-t="axes" class="tog" title="Axes at the object's origin"><svg class="i" viewBox="0 0 24 24"><path d="M4 4v16h16"/><path d="m4 20 7-7"/><path d="m2 6 2-2 2 2"/><path d="m18 18 2 2-2 2"/></svg></button>
+  </div>
+  <div class="glass fvgizmo" id="fvGizmo" title="Click an axis to look along it"><svg viewBox="0 0 64 64" id="fvGizmoSvg"></svg></div>
+  <div class="fvstats" id="fvStats"></div>
+  <div class="glass fvinsp" id="fvInsp">
+    <div class="fvtabs" id="fvTabs"><button data-p="mat">Material</button><button data-p="light">Light</button><button data-p="stats">Stats</button></div>
+    <div class="fvpane" data-p="mat" id="fvMat"></div>
+    <div class="fvpane" data-p="light" id="fvLight" hidden></div>
+    <div class="fvpane" data-p="stats" id="fvInfo" hidden></div>
+  </div>
+  <div class="glass fvturn" id="fvTurn">
+    <button class="fvplay" id="fvPlay" title="Turntable: play / pause"><svg class="i" viewBox="0 0 24 24"></svg></button>
+    <input type="range" id="fvScrub" min="0" max="119" step="1" value="0" title="Turn the object">
+    <span class="fvframe" id="fvFrame">000 / 120</span>
+    <i class="fvdiv"></i>
+    <div class="fvcams" id="fvCams"><button data-c="front">Front</button><button data-c="side">Side</button><button data-c="back">Back</button><button data-c="q">¾</button><button data-c="top">Top</button></div>
+    <i class="fvdiv"></i>
+    <button class="fvspeed" id="fvSpeed" title="Turntable speed"><svg class="i" viewBox="0 0 24 24"><path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></svg><span id="fvSpeedTxt">1×</span></button>
+  </div>
+  <form class="glass fvask" id="fvAsk" autocomplete="off">
+    <svg class="i" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+    <span class="fvasktxt"><input id="fvAskIn" placeholder="Ask for a change…" maxlength="2000"><small id="fvAskSub">Alt + click to pin a spot</small></span>
+    <button type="submit" title="Send to the object's chat"><svg class="i" viewBox="0 0 24 24"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg></button>
+  </form>
+  <div class="fvtoast" id="fvToast" hidden></div>
+</div>
 <div class="hfp" id="hfp" hidden><div class="win">
   <aside class="hfside">
     <div class="hfbrand"><span class="hflogo"><img src="/logos/higgsfield.png" alt=""></span><span class="mx"><b>Higgsfield</b><small id="hfState">Not connected</small></span></div>

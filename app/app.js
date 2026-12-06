@@ -934,7 +934,7 @@ const onAct = async e => {
   if (act === 'prismclose') { $('prismBox').innerHTML = ''; return; }
   if (act === 'prismsend') { sendPrism(j, b); return; }
   if (act === 'prismreload') { loadPrismProjects(true); return; }
-  if (act === 'view3d') { showTab('3d'); $('view').classList.add('open'); $('vFull').textContent = 'Close full viewer (Esc)'; window.dispatchEvent(new Event('resize')); return; }
+  if (act === 'view3d') { if (window.viewer) window.viewer.full(true); return; }
   if (act === 'cancel' && !await uiConfirm('Cancel the job? Tripo tasks that already started may keep running on Tripo.')) return;
   if (act === 'resume' && !await uiConfirm('Continue the job where it stopped? Finished Tripo tasks are not charged again; unfinished ones may start again.')) return;
   if (act === 'delete' && !await uiConfirm(`Remove "${j.name}" from the list? Its files stay in its folder.`)) return;
@@ -986,7 +986,7 @@ document.addEventListener('click', e => { if (!e.target.closest('#menu') && $('m
 $('lb').onclick = () => $('lb').classList.remove('on');
 document.addEventListener('keydown', e => {
   if (e.key !== 'Escape') return;
-  $('lb').classList.remove('on'); $('view').classList.remove('open', 'full'); $('vFull').textContent = 'Open full viewer';
+  $('lb').classList.remove('on'); $('view').classList.remove('open', 'full');
   window.dispatchEvent(new Event('resize'));
 });
 
@@ -1304,6 +1304,7 @@ function renderView() {
     const msg = !j ? 'Select an object' : running(j) || j.status === 'queued' ? 'Running…' : 'This object has no 3D model';
     const vk = glb || msg;
     if (keys.view !== vk) { keys.view = vk; glb ? window.viewer.show(glb) : window.viewer.clear(msg); }
+    window.viewer.info();                                  // the full viewer's chip, inspector and stats follow the object
   }
   const st = j ? stats(j) : [];
   const sh = st.map(x => `<span>${x}</span>`).join('');
@@ -1597,16 +1598,7 @@ $('matpanel').addEventListener('click', async e => {
     return;
   }
   if (eb && cj && !eb.disabled && !eb.classList.contains('on')) {
-    if (eb.dataset.engine === 'auto') {
-      if (!await uiConfirm("Let Claude choose the material from the object's look?\n\nThen the bake, the material and the maps are made again: a few minutes, no credits.", 'Run it')) return;
-      try { await api(`/api/jobs/${cj.id}/material`, {engine: 'auto'}); keys.mat = null; refresh(); } catch (err) { alert(err.message); }
-    } else if (eb.dataset.engine === 'painter') {
-      if (!await uiConfirm("Make the material in Painter again (Naci's method)?\n\nThe bake, the material and the maps are made again: a few minutes, no credits. The Designer slider values are kept for later.", 'Run it')) return;
-      try { await api(`/api/jobs/${cj.id}/material`, {engine: 'painter'}); keys.mat = null; refresh(); } catch (err) { alert(err.message); }
-    } else {
-      if (!await uiConfirm('Switch to the Designer sliders?\n\nThe material is made by Substance Designer from the slider values: seconds, no credits. You can go back to the Painter material any time.', 'Switch')) return;
-      try { await api(`/api/jobs/${cj.id}/material`, {reset: true}); keys.mat = null; refresh(); } catch (err) { alert(err.message); }
-    }
+    try { await switchEngine(cj, eb.dataset.engine); } catch (err) { alert(err.message); }
     return;
   }
   const b = e.target.closest('[data-mat]'), j = current(); if (!b || !j) return;
@@ -1618,12 +1610,43 @@ $('matpanel').addEventListener('click', async e => {
   catch (err) { alert(err.message); b.disabled = false; }
 });
 
-$('vFull').onclick = () => {
-  const v = $('view'), on = !(v.classList.contains('full') || v.classList.contains('open'));
-  v.classList.toggle('full', on); if (!on) v.classList.remove('open');
-  $('vFull').textContent = on ? 'Close full viewer (Esc)' : 'Open full viewer';
-  window.dispatchEvent(new Event('resize'));
+// how the material is made: Claude decides / Naci's silver / Designer sliders (Material tab and the full viewer)
+async function switchEngine(cj, engine) {
+  if (engine === 'auto') {
+    if (!await uiConfirm("Let Claude choose the material from the object's look?\n\nIt shows you its choice before anything runs. Then the bake, the material and the maps are made again: a few minutes, no credits.", 'Run it')) return;
+    await api(`/api/jobs/${cj.id}/material`, {engine: 'auto'});
+  } else if (engine === 'painter') {
+    if (!await uiConfirm("Make the material in Painter again (Naci's method)?\n\nThe bake, the material and the maps are made again: a few minutes, no credits. The Designer slider values are kept for later.", 'Run it')) return;
+    await api(`/api/jobs/${cj.id}/material`, {engine: 'painter'});
+  } else {
+    if (!await uiConfirm('Switch to the Designer sliders?\n\nThe material is made by Substance Designer from the slider values: seconds, no credits. You can go back to the Painter material any time.', 'Switch')) return;
+    await api(`/api/jobs/${cj.id}/material`, {reset: true});
+  }
+  keys.mat = null; refresh();
+}
+
+// ---------------- the full 3D viewer (viewer.js): what it shows of the selected object, and what it can do
+const ENGINE_LABEL = {auto: "Claude's material", painter: "Naci's silver", designer: 'Designer material'};
+window.mpViewInfo = () => {
+  const j = current(); if (!j) return null;
+  const f = j.files || {}, ap = jobAsset(j).split('/').filter(Boolean), eng = (j.settings || {}).material || 'designer', p = j.material_plan || {};
+  const pv = prismVersion(j), img = k => f[k] ? fileUrl(j, f[k]) : '';
+  return {id: j.id, name: j.name, path: ap.slice(0, -1).join(' / ') || 'Props',
+    thumb: img('input') || img('preview'), backdrop: img('preview') || img('input'),
+    engine: eng, engineLabel: f.maps || f.glb ? ENGINE_LABEL[eng] + (pv ? ' · ' + pv : '') : '',
+    look: eng === 'auto' ? (p.engine === 'layers' ? 'its own Painter layers' : p.engine === 'smart' ? p.smart_material || '' : p.engine === 'designer' ? 'Designer' : '') : '',
+    busy: running(j) || j.status === 'queued', stats: stats(j), mat: eng === 'designer' ? matNow(j) : null,
+    canPrism: !!(PRISM && j.status === 'done' && f.glb)};
 };
+window.mpView = {
+  async ask(text) { const j = current(); if (!j) throw new Error('Select an object'); await api(`/api/jobs/${j.id}/chat`, {text}); stick = true; refresh(); },
+  async engine(e) { const j = current(); if (j) await switchEngine(j, e); },
+  async material(id, params) { await api(`/api/jobs/${id}/material`, {params}); matDraft = null; keys.mat = null; stick = true; refresh(); },
+  shot: (id, png) => api(`/api/jobs/${id}/shot`, {png}),
+  folder: id => api(`/api/jobs/${id}/open`, {}),
+  prism() { const j = current(); if (j) openPrism(j); },
+};
+$('vFull').onclick = () => { if (window.viewer) window.viewer.full(true); };
 window.addEventListener('viewer-ready', () => { keys.view = null; renderView(); });
 
 // ---------------- status + polling
