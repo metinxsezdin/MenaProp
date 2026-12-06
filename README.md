@@ -434,8 +434,12 @@ after each paid step.
 
 ## Objects and chats on several computers
 
-Off by default. The switch is in the bell menu: **Share on the project drive**. When it is on, every object is also
-kept next to the Prism project, in `00_Pipeline\MenaProp\objects\<object id>\` (settings `share_dir` picks another
+Off by default, and **one object at a time**: every object shows a **cloud symbol** (in the library and in its
+header). An outline cloud with an arrow = only on this computer; click it to put the object in the cloud (it also
+turns the drive on: the bell menu's **Share on the project drive**). A filled cloud = in the cloud (pale when its
+working files are on another computer); its tooltip says when it was last backed up. Objects that were on the drive
+before 0.25.0 and objects made on other computers count as in the cloud. An object in the cloud is kept next to the
+Prism project, in `00_Pipeline\MenaProp\objects\<object id>\` (settings `share_dir` picks another
 folder): its record with the whole chat, the small results (concept, renders, preview model, low-poly FBX, the three
 Unity maps) and Claude Code's own conversation file. Another computer with the switch on shows the same objects a few
 seconds later, and Claude remembers the conversation there because its conversation file came along. When that file is

@@ -117,6 +117,26 @@ function entries() {
 const FILTERS = [['all', 'All', () => true], ['approval', 'Approval', e => e.approval], ['unpublished', 'Unpublished', e => e.unpublished],
                  ['open', 'To review', e => e.review === 'open'], ['changes', 'Changes wanted', e => e.review === 'changes'],
                  ['approved', 'Approved', e => e.review === 'approved'], ['drift', 'Changed', e => e.drift], ['final', 'Finals', e => e.final], ['error', 'Error', e => e.error], ['recent', 'Today', e => e.recent], ['archived', 'Archived', e => e.archived]];
+// the cloud symbol (server public()['cloud']): in the cloud (the project drive: the team sees it and its working files are
+// backed up there), or only on this computer: a click puts it in the cloud
+const CLOUD_ON = '<svg class="i" viewBox="0 0 24 24"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z" fill="currentColor"/></svg>';
+const CLOUD_UP = '<svg class="i" viewBox="0 0 24 24"><path d="M12 13v8"/><path d="m8 17 4-4 4 4"/><path d="M4 14.9A7 7 0 1 1 15.7 8h1.8a4.5 4.5 0 0 1 2.5 8.2"/></svg>';
+function cloudIcon(j, big) {
+  if (!j || !j.cloud) return '';
+  const st = j.cloud, b = j.backup || {};
+  const tip = st === 'off' ? 'Only on this computer. Click to put it in the cloud: the team sees it, its working files are backed up on the project drive'
+    : st === 'away' ? 'In the cloud; its working files are on ' + (j.home || 'another computer')
+    : st === 'paused' ? 'In the cloud, but the project drive is off on this computer'
+    : 'In the cloud' + (b.state === 'running' ? ' · backing up…' : b.state === 'ok' ? ' · backed up ' + ago(b.t) : b.state === 'behind' ? ' · a newer backup soon' : b.state === 'error' ? ' · the last backup failed' : '');
+  return `<span class="cloud ${st}${b.state === 'running' ? ' sync' : ''}${big ? ' big' : ''}"${st === 'off' ? ` data-cloud="${esc(j.id)}"` : ''} title="${esc(tip)}">${st === 'off' ? CLOUD_UP : CLOUD_ON}</span>`;
+}
+async function cloudShare(id) {
+  const j = JOBS.find(x => x.id === id); if (!j) return;
+  if (!await uiConfirm(`Put "${j.name}" in the cloud?
+
+It goes to the Prism project's shared drive: the team's MenaProp shows it (chat, renders, results), and its working files (HD model, Painter project, bakes, about 300-400 MB) are backed up there after every change, so another computer can work on it even when this one is off.`, 'Put it in the cloud')) return;
+  try { await api(`/api/jobs/${id}/cloud`, {}); stick = true; refresh(); toast(`<span><b>${esc(j.name)}</b> is going to the cloud</span>`); } catch (err) { alert(err.message); }
+}
 function badge(e) {
   const v = e.latest ? e.latest + (e.drift ? ' ↑' : '') : (e.jobs.length && PLIB.tree ? 'new' : '');
   const rv = REVIEW[e.review] ? ' ' + e.review : '';
@@ -125,11 +145,11 @@ function badge(e) {
 function rowHtml(e, showPath, inRecent) {
   const on = (e.sel === sel ? 'on' : '') + (e.archived ? ' arch' : ''), ms = e.jobs.some(j => msel.has(j.id)) ? 'msel' : '', pin = `<span class="pin ${pins.has(e.path) ? 'on' : ''}" data-pin="${esc(e.path)}" title="Pin">★</span>`
     + (inRecent ? `<span class="unrec" data-unrec="${esc(e.path)}" title="Remove from Recent">×</span>` : '');
-  if (lGrid) return `<div class="tile ${on} ${ms}" draggable="true" data-sel="${esc(e.sel)}" data-path="${esc(e.path)}" title="${esc(e.path)}">${e.img ? `<img src="${e.img}" alt="" loading="lazy">` : '<span class="ph"></span>'}${pin}${badge(e)}
+  if (lGrid) return `<div class="tile ${on} ${ms}" draggable="true" data-sel="${esc(e.sel)}" data-path="${esc(e.path)}" title="${esc(e.path)}">${e.img ? `<img src="${e.img}" alt="" loading="lazy">` : '<span class="ph"></span>'}${pin}${cloudIcon(e.jobs[0])}${badge(e)}
     <div class="cap"><span>${esc(e.name)}</span>${e.dot ? `<i class="dot ${e.dot}"></i>` : ''}</div></div>`;
   return `<div class="item ${on} ${ms}" draggable="true" data-sel="${esc(e.sel)}" data-path="${esc(e.path)}" title="${esc(e.path)}">${e.img ? `<img src="${e.img}" alt="" loading="lazy">` : '<span class="ph"></span>'}${pin}
     <span class="t"><div class="n">${esc(e.name)}</div><div class="s">${esc(showPath ? e.path.split('/').slice(0, -1).join(' / ') || e.sub : e.sub)}</div></span>
-    ${e.unity && e.unityOld ? `<span class="uni ${e.unityOld ? 'old' : ''}" title="Unity has ${esc(e.unity)}${e.unityOld ? ', Prism has ' + esc(e.latest) : ''}">U ${esc(e.unity)}</span>` : ''}${e.jobs[0] && (e.jobs[0].away || e.jobs[0].busy_on) ? `<span class="far${e.jobs[0].busy_on ? ' busy' : ''}" title="${e.jobs[0].busy_on ? 'In use on ' + esc(e.jobs[0].busy_on.who) : 'Working files on ' + esc(e.jobs[0].home)}"><svg class="i" viewBox="0 0 24 24"><rect width="20" height="14" x="2" y="3" rx="2"/><path d="M8 21h8"/><path d="M12 17v4"/></svg></span>` : ''}${e.final ? '<span class="fin" title="Final: approved">★</span>' : ''}${badge(e)}${e.dot ? `<i class="dot ${e.dot}"></i>` : ''}</div>`;
+    ${e.unity && e.unityOld ? `<span class="uni ${e.unityOld ? 'old' : ''}" title="Unity has ${esc(e.unity)}${e.unityOld ? ', Prism has ' + esc(e.latest) : ''}">U ${esc(e.unity)}</span>` : ''}${e.jobs[0] && (e.jobs[0].away || e.jobs[0].busy_on) ? `<span class="far${e.jobs[0].busy_on ? ' busy' : ''}" title="${e.jobs[0].busy_on ? 'In use on ' + esc(e.jobs[0].busy_on.who) : 'Working files on ' + esc(e.jobs[0].home)}"><svg class="i" viewBox="0 0 24 24"><rect width="20" height="14" x="2" y="3" rx="2"/><path d="M8 21h8"/><path d="M12 17v4"/></svg></span>` : ''}${e.final ? '<span class="fin" title="Final: approved">★</span>' : ''}${cloudIcon(e.jobs[0])}${badge(e)}${e.dot ? `<i class="dot ${e.dot}"></i>` : ''}</div>`;
 }
 const wrap = rows => lGrid ? `<div class="tiles">${rows}</div>` : rows;
 function renderList() {
@@ -191,6 +211,8 @@ $('list').addEventListener('click', async e => {
   }
   const ur = e.target.closest('[data-unrec]');
   if (ur) { const k = ur.dataset.unrec; recent = k === '*' ? [] : recent.filter(x => x !== k); localStorage.setItem('mp.recent', JSON.stringify(recent)); relist(); return; }
+  const cl = e.target.closest('[data-cloud]');
+  if (cl) { e.stopPropagation(); cloudShare(cl.dataset.cloud); return; }
   const pin = e.target.closest('[data-pin]');
   if (pin) { const k = pin.dataset.pin; pins.has(k) ? pins.delete(k) : pins.add(k); localStorage.setItem('mp.pins', JSON.stringify([...pins])); relist(); return; }
   const f = e.target.closest('[data-fold]');
@@ -901,6 +923,7 @@ function renderHead(j) {
   return `${f.input ? `<img src="${fileUrl(j, f.input)}" alt="">` : ''}
     <div><div class="n">${esc(j.name)}${arch ? ' <span class="archtag" title="Hidden in the list and in Prism">Archived</span>' : ''}</div><div class="s">${esc(statusText(j))}${j.busy_on ? ` · in use on ${esc(j.busy_on.who)} (${esc(j.busy_on.what)})` : j.takeover && j.takeover.from === 'backup' ? ' · bringing its files from the drive backup…' : j.away ? ` · working files on ${esc(j.home)}${j.asked ? ' · asked to bring them here' : ''}` : j.asked ? ` · ${esc(j.asked)} asked for it` : ''}${backupText(j)}</div></div>
     <span class="sp"></span>
+    ${cloudIcon(j, true)}
     ${f.glb ? '<button class="hbtn only-narrow" data-act="view3d">3D</button>' : ''}
     ${canRerun && f.maps ? `<button class="hbtn star${j.final ? ' on' : ''}" data-act="final" title="${j.final ? 'Final: approved. Click to take the mark off (its files stay).' : 'Mark as final: approved; its files are copied to the _final folder'}"><svg class="i" viewBox="0 0 24 24"><path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z"/></svg></button>` : ''}
     ${canRerun && f.maps ? (PRISM ? '<button class="hbtn" data-act="prismform">Send to Prism</button>'
@@ -1110,6 +1133,7 @@ const onAct = async e => {
     try { await api(`/api/jobs/${j.id}/pick`, {n: +pk.dataset.pick}); stick = true; refresh(); } catch (err) { alert(err.message); }
     return;
   }
+  const cl = e.target.closest('#chead [data-cloud]'); if (cl) { cloudShare(cl.dataset.cloud); return; }
   const b = e.target.closest('button[data-act]'); if (!b || b.disabled) return;
   const act = b.dataset.act;
   if (act === 'menu') { $('menu').classList.toggle('on'); return; }

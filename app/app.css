@@ -1346,3 +1346,15 @@ input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-
 .iprow .vn{grid-column:3;font:12px "IBM Plex Mono",Consolas,monospace;padding:4px 7px;border:1px solid var(--line);border-radius:7px;min-width:0}
 .iprow:has(input:checked){border-color:var(--acc)}
 .ipopt{display:flex;align-items:center;gap:8px;font-size:12.5px;margin:8px 0 0}.ipopt input{width:auto}
+
+/* ---- the cloud symbol: in the cloud (project drive) or only on this computer (click to share) */
+.cloud{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;flex:none;color:#8fb3d9}
+.cloud .i{width:15px;height:15px}
+.cloud.on{color:#5d8fc9}.cloud.away{color:#8fb3d9}.cloud.paused{color:#b9c3cf}
+.cloud.off{color:#c3bdb5;cursor:pointer;border-radius:6px}
+.cloud.off:hover{color:var(--acc);background:rgba(232,106,62,.08)}
+.cloud.sync .i{animation:cloudsync 1.2s ease-in-out infinite}
+@keyframes cloudsync{50%{opacity:.35}}
+.cloud.big{width:34px;height:34px;border-radius:10px}.cloud.big .i{width:20px;height:20px}
+.cloud.big.off{border:1px dashed #d8d2ca}
+.tile .cloud{position:absolute;left:6px;bottom:30px;background:rgba(255,255,255,.85);border-radius:6px}

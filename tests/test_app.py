@@ -1161,6 +1161,32 @@ class ArchiveAndDelete(AppTest):
         self.assertIsNone(server.job(j['id']))
         self.assertTrue(os.path.isdir(j['out_dir']))                                            # its files are not touched
 
+    def test_only_objects_put_in_the_cloud_go_to_the_drive(self):
+        """2026-12-06: the drive being on does not share every object; the cloud symbol does, one object at a time."""
+        sroot = os.path.join(self.root, '00_Pipeline', 'MenaProp', 'objects')
+        os.makedirs(sroot)
+        a, b = make_job(name='mine'), make_job(name='shareme')
+        patches = (mock.patch.object(server.shared, 'available', lambda s: ''), mock.patch.object(server.shared, 'root', lambda s: sroot),
+                   mock.patch.object(server, 'backup_due', lambda j, sdir: False))
+        with patches[0], patches[1], patches[2]:
+            server.share_sync()
+            self.assertEqual(os.listdir(sroot), [])                                              # nothing shared by itself
+            self.assertEqual(server.public(a)['cloud'], 'off')
+            server.settings_set(prism_project=os.path.join(self.root, '00_Pipeline', 'pipeline.json'))
+            self.assertEqual(server.cloud_share(b), {'ok': True})
+            self.assertTrue(server.settings_get().get('share'))                                 # the drive was turned on
+            server.share_sync()
+        self.assertEqual(os.listdir(sroot), [b['id']])
+        self.assertEqual((b['cloud'], server.public(b)['cloud']), (True, 'on'))
+        self.assertNotIn('cloud', a)
+        os.makedirs(os.path.join(sroot, a['id']))                                               # on the drive from before 0.25
+        with open(os.path.join(sroot, a['id'], 'object.json'), 'w') as f:
+            json.dump({'id': a['id'], 'name': 'mine', 'updated': 1}, f)
+        with patches[0], patches[1], patches[2]:
+            server.share_sync()
+        self.assertTrue(a.get('cloud'))                                                          # already shared: shown as in the cloud
+        server.SHARE.update(on=False, dir='')
+
 
 class Schedule(AppTest):
     def test_idle_job_is_queued(self):

@@ -3847,6 +3847,25 @@ def backup_public(j):
     return {'state': 'none'}
 
 
+def cloud_share(j):
+    """POST /api/jobs/<id>/cloud: put this object in the cloud (the project drive): its record, chat and results, then
+    its working files as a backup. The team's computers see it. Turns the drive on when it was off."""
+    if j.get('cloud') or away(j):
+        return {'ok': True, 'already': True}
+    s = settings_get()
+    if not s.get('share'):
+        why = shared.available(dict(s, share=True))
+        if why:
+            raise ValueError(why if why != 'off' else 'Pick a Prism project first.')
+        settings_set(share=True)
+    if j['id'] in set(s.get('share_hidden') or []):
+        settings_set(share_hidden=[x for x in s.get('share_hidden') or [] if x != j['id']])
+    update(j, cloud=True)
+    log(j, 'Put in the cloud (the project drive): the team sees it, its working files are backed up there')
+    SHARE_WAKE.set()
+    return {'ok': True}
+
+
 def takeover_from_backup(j, sdir, info):
     try:
         shared.set_busy(sdir, 'taking over')
@@ -3958,7 +3977,7 @@ def share_sync():
                 out = share_local_dir(name)
                 os.makedirs(out, exist_ok=True)
                 j = {'id': jid, 'name': name, 'mode': rec.get('mode') or 'tripo', 'created': rec.get('created') or now_ms(),
-                     'out_dir': out, 'log': [], 'tripo': {}, 'settings': {}}
+                     'out_dir': out, 'log': [], 'tripo': {}, 'settings': {}, 'cloud': True}
                 share_take(j, rec, sdir, True)
                 JOBS.insert(0, j)
                 JOBS.sort(key=lambda x: -(x.get('created') or 0))
@@ -3977,6 +3996,12 @@ def share_sync():
     for j in local:                                    # ---- what changed here
         jid, sdir = j['id'], os.path.join(sroot, j['id'])
         if jid in hidden:
+            continue
+        # only objects that are in the cloud: shared by a click on their cloud symbol, already on the drive (shared
+        # before 0.25), or made on another computer. The rest stay on this computer only (2026-12-06).
+        if jid in remote and not j.get('cloud'):
+            j['cloud'] = True
+        if not j.get('cloud') and not away(j):
             continue
         working = j['status'] in ('queued', 'tripo', 'pipeline') or jid in CHAT_BUSY
         try:
@@ -4157,7 +4182,9 @@ def public(j):
                    'file': 'parts/' + x['file']} for x in pl]
     d['files'] = files
     d['edit'] = edit_state(j)
-    d['backup'] = backup_public(j)
+    d['backup'] = backup_public(j) if j.get('cloud') else None
+    # the cloud symbol: in the cloud (and the drive is on), in the cloud but the drive is off here, or only here
+    d['cloud'] = 'away' if away(j) else ('on' if SHARE['on'] else 'paused') if j.get('cloud') else 'off'
     return d
 
 
@@ -4419,7 +4446,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, prism_review(d))
             if u.path == '/api/prism-projects':
                 return self._send(200, prism_projects(force=bool(d.get('force'))))
-            m = re.fullmatch(r'/api/jobs/([0-9a-f]{10})/(cancel|resume|rerun|open|delete|chat|confirm|prism|material|chatset|chatstop|unity|edit|export|reveal|takeover|candidates|pick|final|rig|notes|shot|matpreview|teximage|hfrefs|versions|parts|threads|texsize|turntable|variants)', u.path)
+            m = re.fullmatch(r'/api/jobs/([0-9a-f]{10})/(cancel|resume|rerun|open|delete|chat|confirm|prism|material|chatset|chatstop|unity|edit|export|reveal|takeover|candidates|pick|final|rig|notes|shot|matpreview|teximage|hfrefs|versions|parts|threads|texsize|turntable|variants|cloud)', u.path)
             if m:
                 j = job(m.group(1))
                 if not j:
@@ -4443,6 +4470,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(200, material_preview(j, d))
                 if act == 'shot':                     # a picture from the full 3D viewer, kept in the object's folder
                     return self._send(200, {'ok': True, 'file': shot_save(j, d.get('png'))})
+                if act == 'cloud':                    # the cloud symbol: share this object on the project drive
+                    return self._send(200, cloud_share(j))
                 if act == 'variants':                 # new objects from this one with another material (no credits)
                     return self._send(200, variants_act(j, d))
                 if act == 'turntable':                # a 360° turn from the full viewer: GIF (from frames) or WebM video
