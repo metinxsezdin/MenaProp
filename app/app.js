@@ -65,9 +65,11 @@ async function loadLibrary(force, project) {
 async function loadPrismList() {
   try { PPROJ = await api('/api/prism-projects', {}); } catch (e) { PPROJ = {available: false, projects: []}; }
   const s = $('pLib'), want = PLIB.project || PPROJ.selected;
-  $('plib').hidden = !PPROJ.available;
+  $('plib').hidden = !PPROJ.available && !PPROJ.prism_found;
   s.innerHTML = (want ? '' : '<option value="">Pick a Prism project</option>')
-    + PPROJ.projects.map(p => `<option value="${esc(p.config)}" ${p.config === want ? 'selected' : ''} ${p.reachable ? '' : 'disabled'}>${esc(p.name)}${p.reachable ? '' : ' (offline)'}</option>`).join('');
+    + PPROJ.projects.map(p => `<option value="${esc(p.config)}" ${p.config === want ? 'selected' : ''} ${p.reachable ? '' : 'disabled'} title="${esc(p.config)}">${esc(p.name)} · ${esc(p.where || '')}${p.reachable ? '' : ' (offline)'}</option>`).join('');
+  keys.list = null; renderList();
+  if (PPROJ.scanning && (loadPrismList.tries = (loadPrismList.tries || 0) + 1) < 6) setTimeout(loadPrismList, 3000);   // the drives: in the background
 }
 $('pLib').onchange = () => { if ($('pLib').value) loadLibrary(true, $('pLib').value); };
 $('pLibRefresh').onclick = () => loadLibrary(true);
@@ -134,6 +136,12 @@ function renderList() {
   if (keys.filt !== fk) { $('lFilt').innerHTML = fk; keys.filt = fk; }
   const pass = FILTERS.find(f => f[0] === lFilter)[2];
   let h = PLIB.loading && !PLIB.tree ? '<div class="empty" style="padding:14px 8px">Reading the Prism project…</div>' : PLIB.error && !PLIB.tree ? `<div class="empty" style="padding:14px 8px">${esc(PLIB.error)}</div>` : '';
+  // nothing from Prism yet: say why (a new computer has no project picked, or no Prism)
+  if (!PLIB.tree && !PLIB.loading && PPROJ) {
+    const setup = `<a class="link" href="/?setup=1&t=${encodeURIComponent(TOKEN)}">setup screen</a>`;
+    if (PPROJ.prism_found === false) h += `<div class="empty libwhy">Prism Pipeline was not found on this computer. The library is the team's Prism project: install Prism (${setup}), then pick the project here.</div>`;
+    else if (!PLIB.project) h += `<div class="empty libwhy">No Prism project is picked on this computer. Pick the team's project in the list above (it also has the projects found on your drives), or on the ${setup}.</div>`;
+  }
   if (q || lFilter !== 'all') {              // a flat result list
     const pool = lFilter === 'archived' || (q && lFilter === 'all') ? every : all;
     const hits = pool.filter(e => pass(e) && (!q || e.path.toLowerCase().includes(q) || e.jobs.some(j => j.name.toLowerCase().includes(q)))).sort((x, y) => x.name.localeCompare(y.name));

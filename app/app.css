@@ -1311,3 +1311,7 @@ input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-
 .hflink>div{display:flex;gap:6px;width:100%}
 .hflink input{flex:1;min-width:0;padding:7px 10px;border:1px solid var(--line);border-radius:10px;font:12px "IBM Plex Mono",Consolas,monospace;background:var(--card,#fafaf9)}
 .hflink[hidden]{display:none}
+
+/* ---- why the library is empty (new computer: no project / no Prism) */
+.libwhy{padding:14px 10px;line-height:1.45;text-align:left;font-size:12.5px}
+.libwhy .link{color:var(--acc);text-decoration:underline}

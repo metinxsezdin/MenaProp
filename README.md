@@ -73,6 +73,11 @@ Optional: Prism, Unity, Higgsfield. **Prism** is ready when Prism is installed *
 (`<drive>\<project>\00_Pipeline\pipeline.json`, also one folder deeper such as `G:\My Drive\<project>`; each drive
 gets 8 s at most), or takes a folder typed / browsed (the project folder, its 00_Pipeline folder or its
 pipeline.json). A new user has not opened the project in Prism yet, so the drive scan is what finds it.
+**The library on a new computer**: the project list at the top of the library has Prism's recent projects (read from
+Prism's own user folder: `PRISM_USER_PREFS`, else `<Documents>\Prism2`, with Documents found the way Windows and Prism
+find it, so a Documents folder moved into OneDrive works), the selected project, and the projects found on the drives
+(looked for in the background); each shows where it is. When the library is empty the panel says why: Prism is not on
+this computer, or no project is picked yet.
 **Prism updates** (`machine.prism_update_state`): the installed version is PrismCore.py's own (`v2.1.4.3`; the folder
 keeps only `v2.1.4`), the newest is the file name Prism's "latest installer" link points to (read without downloading;
 GitHub's newest release tag as the fallback), checked every 6 hours. A newer one shows as "Prism vX is out" in the

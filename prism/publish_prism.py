@@ -35,8 +35,24 @@ def prism_root():
     raise SystemExit('ERROR Prism was not found.')
 
 
+def prism_prefs():
+    """Prism's own user folder, found the way Prism finds it (PrismCore.getUserPrefDir): PRISM_USER_PREFS, else
+    <Documents>/Prism2, where Documents is Windows' real one (often moved into OneDrive on new computers)."""
+    if os.getenv('PRISM_USER_PREFS'):
+        return os.getenv('PRISM_USER_PREFS')
+    docs = os.path.join(os.path.expanduser('~'), 'Documents')
+    try:
+        import ctypes
+        buf = ctypes.create_unicode_buffer(260)
+        if ctypes.windll.shell32.SHGetFolderPathW(None, 5, None, 0, buf) == 0 and buf.value:     # CSIDL_PERSONAL
+            docs = buf.value
+    except (OSError, AttributeError):
+        pass
+    return os.path.join(docs, 'Prism2')
+
+
 def recent_projects():
-    cfg = os.path.join(os.path.expanduser('~'), 'Documents', 'Prism2', 'Prism.json')
+    cfg = os.path.join(prism_prefs(), 'Prism.json')
     try:
         with open(cfg, encoding='utf-8') as f:
             d = json.load(f)

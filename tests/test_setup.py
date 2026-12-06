@@ -6,6 +6,7 @@ import json
 import os
 import sys
 import tempfile
+import time
 import types
 import unittest
 import zipfile
@@ -94,6 +95,31 @@ class SetupTests(unittest.TestCase):
             self.assertEqual(os.path.normcase(server.settings_get()['prism_project']), os.path.normcase(pj))
             with self.assertRaises(ValueError):
                 server.setup_act({'id': 'prism-set', 'value': root}, 0)                      # not a project
+
+    def test_library_list_on_a_new_computer(self):
+        """Prism's recent list is empty there: the selected project and the ones on the drives are offered too."""
+        root, pj = self.prism_project()
+        other = os.path.join(root, 'Other', '00_Pipeline', 'pipeline.json')
+        os.makedirs(os.path.dirname(other)); open(other, 'w').close()
+        done = type('P', (), {'stdout': 'RESULT {"current": null, "projects": []}\n', 'stderr': '', 'returncode': 0})()
+        server.PRISM_CACHE['data'] = None
+        server.DRIVE_PROJECTS.update(t=time.time(), list=[other, pj], busy=False)
+        with mock.patch.object(server, 'prism_python', lambda: 'C:/Prism/Python313/python.exe'), \
+                mock.patch.object(server.subprocess, 'run', lambda *a, **k: done), \
+                mock.patch.object(server, 'settings_get', lambda: {'prism_project': pj}):
+            d = server.prism_projects(force=True)
+        self.assertEqual([p['name'] for p in d['projects']], ['Nameless_Gate', 'Other'])          # selected first, no doubles
+        self.assertEqual(d['projects'][0]['where'], root)
+        self.assertTrue(d['prism_found'] and d['projects'][1]['reachable'])
+        server.PRISM_CACHE['data'] = None
+        server.DRIVE_PROJECTS.update(t=0, list=[], busy=False)
+
+    def test_prism_prefs_follow_prism(self):
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'prism'))
+        import publish_prism
+        with mock.patch.dict(os.environ, {'PRISM_USER_PREFS': 'D:/prefs'}):
+            self.assertEqual(publish_prism.prism_prefs(), 'D:/prefs')
+        self.assertEqual(os.path.normcase(publish_prism.prism_prefs()), os.path.normcase(os.path.join(machine.documents(), 'Prism2')))
 
     def test_prism_choices_from_prism_and_the_drives(self):
         root, pj = self.prism_project()

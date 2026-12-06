@@ -1457,8 +1457,39 @@ def prism_projects(force=False):
     except (RuntimeError, OSError, ValueError, subprocess.TimeoutExpired):
         pass
     data['selected'] = settings_get().get('prism_project')
+    # a new computer: Prism has not opened the team's project yet, so its recent list is empty. Offer the selected one
+    # and the projects found on the drives too (looked for in the background, then kept for 10 minutes).
+    have = {os.path.normcase(p.get('config') or '') for p in data.get('projects') or []}
+    for f in ([data['selected']] if data['selected'] else []) + drive_projects():
+        if f and os.path.normcase(f) not in have:
+            have.add(os.path.normcase(f))
+            data.setdefault('projects', []).append({'name': os.path.basename(os.path.dirname(os.path.dirname(f))), 'config': f,
+                                                    'reachable': os.path.isfile(f), 'found': True})
+    for p in data.get('projects') or []:           # where each one is (the same name can be on two drives)
+        p['where'] = os.path.dirname(os.path.dirname(os.path.dirname(p.get('config') or '')))
+    data['prism_found'] = bool(prism_python())
+    data['scanning'] = DRIVE_PROJECTS['busy']
     PRISM_CACHE.update(t=time.time(), data=data)
     return data
+
+
+DRIVE_PROJECTS = {'t': 0, 'list': [], 'busy': False}
+
+
+def drive_projects():
+    """Prism projects on the drives (machine.find_prism_projects); the last answer, looked for again in the background
+    when older than 10 minutes."""
+    if not DRIVE_PROJECTS['busy'] and time.time() - DRIVE_PROJECTS['t'] > 600:
+        DRIVE_PROJECTS['busy'] = True
+
+        def work():
+            try:
+                DRIVE_PROJECTS['list'] = machine.find_prism_projects()
+            finally:
+                DRIVE_PROJECTS.update(t=time.time(), busy=False)
+                PRISM_CACHE['data'] = None                 # the next list has them
+        threading.Thread(target=work, daemon=True).start()
+    return list(DRIVE_PROJECTS['list'])
 
 
 def prism_validate(req):
