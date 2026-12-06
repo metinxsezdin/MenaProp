@@ -19,7 +19,7 @@ import time
 
 RECORD = ('id', 'name', 'mode', 'status', 'step', 'error', 'created', 'updated', 'finished', 'settings', 'provider',
           'prism_asset', 'image', 'chat', 'chat_session', 'chat_model', 'chat_effort', 'chat_mode', 'chat_usage',
-          'material', 'summary', 'prism', 'costs', 'tripo', 'hunyuan', 'export', 'candidates', 'picked', 'low_pick', 'final')
+          'material', 'summary', 'prism', 'costs', 'tripo', 'hunyuan', 'export', 'candidates', 'picked', 'low_pick', 'final', 'rig')
 BUSY_FRESH_S = 15 * 60           # a busy mark older than this is from a computer that was switched off mid-work
 OUT = '{OUT}'                    # stands for the object's own folder inside a record
 # a synced drive makes copies like "low (1).fbx" or "object (conflicted copy).json" when two computers write at once
@@ -112,6 +112,7 @@ def small_files(j):
     if j.get('image'):
         rel.append(j['image'].replace('\\', '/'))
     rel += [c['pic'] for c in j.get('candidates') or [] if c.get('pic')]
+    rel += ['rig/' + p for p in (j.get('rig') or {}).get('pictures') or []]
     return [r for r in rel if os.path.isfile(os.path.join(d, r))]
 
 

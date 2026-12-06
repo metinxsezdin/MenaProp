@@ -440,6 +440,87 @@ class PaidCandidateTests(unittest.TestCase):
         self.assertIn('parts_known', seen[3][0])
 
 
+class RigTests(unittest.TestCase):
+    """Rigging: what the app asks Claude for and what it records afterwards (no Claude and no Blender run)."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix='menaprop_rig_')
+        out = os.path.join(self.tmp, 'run')
+        os.makedirs(os.path.join(out, 'substance'))
+        os.makedirs(os.path.join(out, 'rig'))
+        for f in ('chest_low.fbx', 'substance/chest_AlbedoTransparency.png', 'substance/chest_MetallicSmoothness.png', 'substance/chest_Normal.png'):
+            open(os.path.join(out, f), 'w').close()
+        self.job = {'id': 'f' * 10, 'name': 'chest', 'mode': 'tripo', 'status': 'done', 'out_dir': out, 'settings': {}, 'chat': []}
+        self.patches = [mock.patch.object(server, 'update', lambda j, **kw: j.update(kw)),
+                        mock.patch.object(server, 'chat_add', lambda j, role, text, **kw: j['chat'].append(dict(kw, role=role, text=text))),
+                        mock.patch.object(server.tripo_agent, 'find_claude', lambda: 'claude')]
+        for p in self.patches:
+            p.start()
+
+    def tearDown(self):
+        for p in self.patches:
+            p.stop()
+        server.CHAT_BUSY.discard(self.job['id'])
+
+    def test_the_tools_ship_with_the_program(self):
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        for f in ('rigging/SKILL.md', 'rigging/rig_inspect.py', 'rigging/rig_build.py', 'rigging/rig_common.py', '.claude/skills/rig-prop/SKILL.md'):
+            self.assertTrue(os.path.isfile(os.path.join(root, f)), f)
+        self.assertTrue(os.path.isfile(server.rig_help()))
+        self.assertIn("'rigging'", open(os.path.join(root, 'setup', 'build_setup.ps1'), encoding='utf-8').read())
+
+    def test_rig_request_goes_to_the_objects_claude_with_the_instructions(self):
+        got = []
+
+        class T:
+            def __init__(self, target, args, daemon=None):
+                got.append((target, args))
+
+            def start(self):
+                pass
+        with mock.patch.object(server.threading, 'Thread', T):
+            server.rig_start(self.job, {'text': 'the lid opens'})
+        fn, (j, shown, full, model) = got[0]
+        self.assertIs(fn, server.chat_turn)
+        self.assertEqual(shown, 'Rig this object: the lid opens')
+        self.assertIn('rigging/SKILL.md', full)
+        self.assertEqual(model, 'fable')
+        self.assertEqual(self.job['chat'][-1]['text'], shown)             # the chat shows the short text only
+        with self.assertRaises(ValueError):                                # one turn at a time
+            server.rig_start(self.job, {'text': 'again'})
+
+    def test_rig_is_refused_before_the_object_is_finished(self):
+        self.job['status'] = 'pipeline'
+        with self.assertRaises(ValueError):
+            server.rig_start(self.job, {})
+        self.job['status'] = 'done'
+        os.remove(os.path.join(self.job['out_dir'], 'chest_low.fbx'))
+        with self.assertRaises(ValueError):
+            server.rig_start(self.job, {})
+        self.assertNotIn(self.job['id'], server.CHAT_BUSY)
+
+    def test_a_new_report_is_recorded_and_an_old_one_is_not(self):
+        rig = os.path.join(self.job['out_dir'], 'rig')
+        with open(os.path.join(rig, 'rig_report.json'), 'w', encoding='utf-8') as f:
+            json.dump({'fbx': 'chest_rigged.fbx', 'bones': [{'name': 'root'}, {'name': 'lid'}], 'clips': [{'name': 'Open'}],
+                       'warnings': [], 'pictures': {'pose_open_a': 'pose_open_a.jpg', 'gone': 'missing.jpg', 'x': '../../evil.jpg'}}, f)
+        server.rig_register(self.job, time_now() - 5)
+        self.assertNotIn('rig', self.job)                                  # the FBX it names does not exist
+        open(os.path.join(rig, 'chest_rigged.fbx'), 'w').close()
+        open(os.path.join(rig, 'pose_open_a.jpg'), 'w').close()
+        server.rig_register(self.job, time_now() + 60)
+        self.assertNotIn('rig', self.job)                                  # written before this turn
+        server.rig_register(self.job, time_now() - 5)
+        r = self.job['rig']
+        self.assertEqual((r['fbx'], r['bones'], r['clips'], r['pictures']), ('rig/chest_rigged.fbx', ['root', 'lid'], ['Open'], ['pose_open_a.jpg']))
+        self.assertEqual(self.job['chat'][-1]['role'], 'rig')
+
+
+def time_now():
+    import time
+    return time.time()
+
+
 class InstallerTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix='menaprop_inst_')

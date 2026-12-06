@@ -107,6 +107,24 @@ before more work is spent, and mark what is approved.
 - Not in the app: texturing a picked Smart Mesh on Tripo itself, nc's normal recipe and smart material (those are in
   his Painter scripts, which changed the same files as this branch).
 
+## Rigging
+
+No generator and no credits: Claude plans the bones by looking at pictures of the model, and two Blender scripts in
+`rigging/` build them (`rigging/SKILL.md` is the full method).
+
+- **Rig…** (object menu): say what should move ("the lid opens from the back edge", "the needle spins; add a Spin
+  clip") or leave it empty. The object's own Claude does it, with the Fable model for that turn, and the chat shows a
+  card with the bones, the clips and the check pictures. Asking for it in the object's chat works the same way.
+- The result is `rig\<name>_rigged.fbx` in the object's folder (mesh + bones + clips, the three maps bound by
+  name), next to `<name>_rig.blend` and `rig_spec.json`. The normal FBX and the maps are not touched; "Export to a
+  folder" copies the rigged FBX along. In Unity: Rig tab, Animation Type "Generic".
+- How a part is picked: its own connected piece of the mesh (clean), or a box / plane region of a fused mesh (it
+  bends at the seam), or automatic weights along a chain of bones (things that bend). For props and simple chains,
+  not character rigs.
+- Outside the app the same method is the Claude Code skill `rig-prop` (`.claude/skills/rig-prop`).
+- Tried on 2026-12-06 with the compass: needle and ring, two clips, read back from the FBX. Not tried: fused parts
+  on a real prop, automatic weights, the import in Unity.
+
 ## Credits in the top bar
 
 The pill next to the bell shows what is left (`app/credits.py`); click it for details. Read every minute and right

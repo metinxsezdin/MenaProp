@@ -925,3 +925,9 @@ input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-
 .cnote{margin:0;font-size:11px;color:var(--muted);line-height:1.45}
 .cdlg .csteps{margin:12px 0 0;padding-left:18px;font-size:12.5px;line-height:1.7}
 .cdlg .cnote{margin-top:10px}
+
+/* ---- rig card (2026-12-06) */
+.card.rig .rrow{flex-wrap:wrap}
+.card.rig .rrow img{width:calc(25% - 6px);min-width:110px;aspect-ratio:1/1;object-fit:cover;border-radius:10px;cursor:zoom-in;background:#eeedeb}
+.card.rig .det{margin-top:6px;font-size:11.5px;color:var(--muted)}
+.card.rig .det.warn{color:#b4541f}

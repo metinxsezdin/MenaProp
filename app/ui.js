@@ -35,7 +35,7 @@
     return p;
   }
   window.uiConfirm = (text, ok) => dialog({text, ok: ok || 'Continue', cancel: 'Cancel'});
-  window.uiPrompt = (text, value, hint) => dialog({text, input: true, value, hint, ok: 'Save', cancel: 'Cancel'});
+  window.uiPrompt = (text, value, hint, ok) => dialog({text, input: true, value, hint, ok: ok || 'Save', cancel: 'Cancel'});
   window.uiAlert = text => dialog({text, ok: 'OK', kind: 'warn'});
   window.alert = text => { window.uiAlert(text); };
 

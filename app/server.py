@@ -1037,6 +1037,9 @@ def run_export(j, folder, lods=False):
         preview = os.path.join(j['out_dir'], '%s_preview_persp.png' % j['name'])
         if os.path.isfile(preview):
             shutil.copyfile(preview, os.path.join(dst, '%s_preview.png' % j['name']))
+        rigged = os.path.join(j['out_dir'], (j.get('rig') or {}).get('fbx') or '-')
+        if os.path.isfile(rigged):                      # the rigged version goes along (bones + clips)
+            shutil.copyfile(rigged, os.path.join(dst, os.path.basename(rigged)))
         update(j, export={'folder': dst.replace('\\', '/'), 't': now_ms(), 'lods': bool(lods)})
         settings_set(export_folder=folder.replace('\\', '/'))
         log(j, 'Exported to %s' % dst)
@@ -1669,8 +1672,68 @@ def slash_local(text, get, setv, note, clear):
     return True
 
 
-def chat_turn(j, text):
+# ---- Rigging (2026-12-06): no generator. The object's own Claude plans the bones from pictures and runs the two
+# Blender scripts in <package>/rigging (see rigging/SKILL.md); the result is rig/rig_report.json in the run folder.
+RIG_MODEL = 'fable'                 # planning bones from pictures is spatial work: the strongest model does it
+
+
+def rig_help():
+    return os.path.join(ROOT, 'rigging', 'SKILL.md').replace(os.sep, '/')
+
+
+def rig_start(j, d):
+    partial_guard(j)
+    text = str(d.get('text') or '').strip()
+    if len(text) > 1500:
+        raise ValueError('The description is too long.')
+    if j['status'] in ('queued', 'tripo', 'pipeline', 'waiting'):
+        raise ValueError('The object is still running; rig it when it finishes.')
+    if j['id'] in CHAT_BUSY:
+        raise ValueError('Claude is still replying to the previous message.')
+    try:
+        unity_files(j)
+    except RuntimeError as e:
+        raise ValueError(str(e))
+    if not os.path.isfile(rig_help()):
+        raise ValueError('The rigging tools are missing from this installation.')
+    if not tripo_agent.find_claude():
+        raise ValueError('Claude Code not found; it does the rigging.')
+    shown = 'Rig this object: %s' % text if text else 'Rig this object.'
+    full = ('%s\n\n(From the app: this is a rigging request. Read %s and follow it step by step; work in the "rig" folder '
+            'of the current folder. %sLook at every check picture before you answer.)' % (
+                shown, rig_help(), '' if text else 'The user did not say what should move: decide it from the object and say what you chose. '))
+    CHAT_BUSY.add(j['id'])
+    chat_add(j, 'user', shown)
+    threading.Thread(target=chat_turn, args=(j, shown, full, RIG_MODEL), daemon=True).start()
+
+
+def rig_register(j, since):
+    """A chat turn wrote a new rig/rig_report.json: remember the rig and show it in the conversation."""
+    p = os.path.join(j['out_dir'], 'rig', 'rig_report.json')
+    try:
+        if os.path.getmtime(p) < since:
+            return
+        with open(p, encoding='utf-8') as f:
+            r = json.load(f)
+    except (OSError, ValueError):
+        return
+    fbx = os.path.basename(str(r.get('fbx') or ''))
+    if not fbx or not os.path.isfile(os.path.join(j['out_dir'], 'rig', fbx)):
+        return
+    pics = [os.path.basename(str(v)) for k, v in sorted((r.get('pictures') or {}).items())
+            if os.path.isfile(os.path.join(j['out_dir'], 'rig', os.path.basename(str(v))))][:12]
+    rig = {'t': now_ms(), 'fbx': 'rig/' + fbx,
+           'bones': [str(b.get('name'))[:40] for b in r.get('bones') or [] if isinstance(b, dict)][:40],
+           'clips': [str(c.get('name'))[:60] for c in r.get('clips') or [] if isinstance(c, dict)][:20],
+           'warnings': [str(w)[:200] for w in r.get('warnings') or []][:10], 'pictures': pics}
+    update(j, rig=rig)
+    chat_add(j, 'rig', 'Rig: %d bones%s' % (len(rig['bones']), ', %d clips' % len(rig['clips']) if rig['clips'] else ''), rig=rig)
+
+
+def chat_turn(j, text, full=None, model=None):
+    """full: what Claude is told when it is more than the text shown in the chat; model: for this turn only."""
     trace = []
+    started = time.time() - 1
 
     def progress(label):
         update(j, chat_thinking=label)
@@ -1682,18 +1745,21 @@ def chat_turn(j, text):
     try:
         CHAT_STOPPED.discard(j['id'])
         update(j, chat_thinking='is thinking', chat_trace=[])
-        view = dict(j, prism_defaults=prism_defaults(j))      # read-only copy with what the chat should know
+        view = dict(j, prism_defaults=prism_defaults(j),      # read-only copy with what the chat should know
+                    rig_help=rig_help(), blender_exe=config().get('blender'))
         opts = chat_options(j, j['id'], on_tool, raw=text.startswith('/'))
+        if model:
+            opts['model'] = model
         sdir = share_dir(j)
         if sdir:                                              # another computer may have continued this conversation
             shared.set_busy(sdir, 'chat')
             shared.session_in(j.get('chat_session'), sdir, j['out_dir'])
-        said = text
+        said = full or text
         if j.get('chat_session') and not shared.local_session(j['chat_session']) and not text.startswith('/'):
             # Claude's own conversation file is not on this computer: start a new session and tell it what was said
             view['chat_session'] = None
             past = shared.history_block((j.get('chat') or [])[:-1])
-            said = (past + '\n\nThe new message:\n' + text) if past else text
+            said = (past + '\n\nThe new message:\n' + said) if past else said
             log(j, 'Chat: the earlier Claude session is not on this computer; continuing from the written conversation')
         if away(j) and not text.startswith('/'):
             said = ('(Note from the app: the working files of this object are on another computer, "%s". On this computer '
@@ -1704,6 +1770,7 @@ def chat_turn(j, text):
             update(j, chat_session=session)
         update(j, chat_usage=usage_add(j, meta))
         chat_add(j, 'assistant', reply or '(empty reply)', tools=trace[-40:], model=meta.get('model'))
+        rig_register(j, started)
         apply_actions(j, actions)
         return reply, actions
     except Exception as e:  # noqa: BLE001
@@ -2632,7 +2699,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, prism_review(d))
             if u.path == '/api/prism-projects':
                 return self._send(200, prism_projects(force=bool(d.get('force'))))
-            m = re.fullmatch(r'/api/jobs/([0-9a-f]{10})/(cancel|resume|rerun|open|delete|chat|confirm|prism|material|chatset|chatstop|unity|edit|export|reveal|takeover|candidates|pick|final)', u.path)
+            m = re.fullmatch(r'/api/jobs/([0-9a-f]{10})/(cancel|resume|rerun|open|delete|chat|confirm|prism|material|chatset|chatstop|unity|edit|export|reveal|takeover|candidates|pick|final|rig)', u.path)
             if m:
                 j = job(m.group(1))
                 if not j:
@@ -2640,6 +2707,9 @@ class Handler(BaseHTTPRequestHandler):
                 act = m.group(2)
                 if act == 'candidates':               # low-poly candidates: free ones, or Tripo's after an approval
                     candidates_start(j, d)
+                    return self._send(200, {'ok': True})
+                if act == 'rig':                      # Claude rigs it in Blender (free)
+                    rig_start(j, d)
                     return self._send(200, {'ok': True})
                 if act == 'pick':
                     candidate_pick(j, int(d.get('n') or 0))

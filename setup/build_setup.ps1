@@ -27,13 +27,13 @@ if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
 New-Item -ItemType Directory -Force $stage | Out-Null
 Copy-Item (Join-Path $appDist 'MenaProp\*') $stage -Recurse
 Copy-Item (Join-Path $root 'run_prop.py'), (Join-Path $root 'VERSION') $stage
-foreach ($d in 'tripo', 'substance', 'designer', 'prism') {
+foreach ($d in 'tripo', 'substance', 'designer', 'prism', 'rigging') {
     New-Item -ItemType Directory -Force (Join-Path $stage $d) | Out-Null
-    Get-ChildItem (Join-Path $root $d) -File | Where-Object { $_.Extension -in '.py', '.sbsar' } |
+    Get-ChildItem (Join-Path $root $d) -File | Where-Object { $_.Extension -in '.py', '.sbsar', '.md' } |
         Copy-Item -Destination (Join-Path $stage $d)
 }
 foreach ($need in 'MenaProp.exe', '_internal', 'run_prop.py', 'designer\prop_material.sbsar', 
-                  'substance\prop_job_hook.py', 'substance\run_hidden.py', 'prism\publish_prism.py', 'tripo\prepare_pair.py') {
+                  'substance\prop_job_hook.py', 'substance\run_hidden.py', 'prism\publish_prism.py', 'tripo\prepare_pair.py', 'rigging\SKILL.md', 'rigging\rig_build.py') {
     if (-not (Test-Path (Join-Path $stage $need))) { throw "The staged program is missing $need" }
 }
 # nothing personal may travel in the installer

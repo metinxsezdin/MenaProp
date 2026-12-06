@@ -551,6 +551,13 @@ function renderMsgs(j) {
     else if (m.role === 'result') { if (m === lastRes) out.push(resultCard(j, m)); }   // older results add nothing
     else if (m.role === 'prism') out.push(prismCard(m));
     else if (m.role === 'candidates') out.push(candCard(j, m));
+    else if (m.role === 'rig') {
+      const r = m.rig || {};
+      out.push(`<div class="card rig"><div class="h">Rigged<small>${(r.bones || []).length} bones${(r.clips || []).length ? ' · clips: ' + r.clips.map(esc).join(', ') : ''}</small></div>
+        <div class="det">${(r.bones || []).map(esc).join(' · ')}</div>${(r.warnings || []).length ? `<div class="det warn">${r.warnings.map(esc).join('<br>')}</div>` : ''}
+        <div class="rrow">${(r.pictures || []).map(p => `<img src="${fileUrl(j, 'rig/' + p)}" data-zoom alt="" loading="lazy">`).join('')}</div>
+        <div class="det">${esc(r.fbx || '')} <button class="link" data-act="open">Open folder</button></div></div>`);
+    }
     else if (m.role === 'export') out.push(`<div class="note">Exported to <b>${esc(m.folder || '')}</b> <button class="link" data-act="reveal">Open folder</button></div>`);
     else if (m.role === 'confirm') {
       const a = m.action || {}, p = a.params || {}, isPrism = a.type === 'publish_prism';
@@ -593,6 +600,7 @@ function renderHead(j) {
   if (canRerun && f.maps && PRISM) items.push(`<button data-act="export"${j.export_busy ? ' disabled' : ''}>${j.export_busy ? 'Exporting…' : 'Export to a folder…'}</button>`);
   if (j.export && j.export.folder) items.push('<button data-act="reveal">Open the last export</button>');
   if (canRerun && !j.away && (f.glb || f.maps)) items.push(`<button data-act="candidates"${j.cand_busy ? ' disabled' : ''}>${j.cand_busy ? 'Making candidates…' : 'Low-poly candidates…'}</button>`);
+  if (canRerun && !j.away && (f.glb || f.maps)) items.push(`<button data-act="rig"${j.chat_busy ? ' disabled' : ''}>${j.rig ? 'Rig again…' : 'Rig…'}</button>`);
   if (j.away) items.push(`<button data-act="takeover"${j.asked || j.busy_on ? ' disabled' : ''}>${j.asked ? 'Asked: waiting for ' + esc(j.home) : 'Work on it here…'}</button>`);
   if (canRerun && (Object.keys(j.tripo || {}).length || j.hunyuan || j.mode === 'files')) items.push('<button data-act="rerun">Run again without credits</button>');
   if (j.status === 'failed' || j.status === 'canceled') items.push('<button data-act="resume">Continue where it stopped</button>');
@@ -810,6 +818,12 @@ const onAct = async e => {
     if (!req) return;
     if (req.paid && !await uiConfirm(`Spend Tripo credits?\n\n${req.faces.length} paid Tripo job${req.faces.length > 1 ? 's' : ''}: ${req.label}, ${req.faces.join(', ')} faces. Each candidate is its own job; one that fails is not started again.`, 'Spend credits')) return;
     try { await api(`/api/jobs/${j.id}/candidates`, {source: req.source, faces: req.faces, files: req.files, paid: !!req.paid}); stick = true; refresh(); } catch (err) { alert(err.message); }
+    return;
+  }
+  if (act === 'rig') {
+    const v = await uiPrompt('Rig this object\n\nWhat should move, and how? For example: "the lid opens from the back edge, about 100 degrees" or "the needle spins; add a Spin clip". Leave it empty to let Claude decide from the object. Claude (Fable) plans the bones and builds them in Blender: no credits, a few minutes. The result is a second FBX in the object\'s rig folder; the normal one stays as it is.', '', 'What should move?', 'Rig it');
+    if (v === null) return;
+    try { await api(`/api/jobs/${j.id}/rig`, {text: v}); stick = true; refresh(); } catch (err) { alert(err.message); }
     return;
   }
   if (act === 'final') { try { await api(`/api/jobs/${j.id}/final`, {on: !j.final}); refresh(); } catch (err) { alert(err.message); } return; }

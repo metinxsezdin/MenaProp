@@ -145,6 +145,10 @@ Actions:
   Prism tools. params {"comment": short English/Turkish version note, optional "asset_path" (e.g. "Props/compass1"),
   "product" (e.g. "compass1_model")}; without them the last used / default ones are taken (state: prism_defaults).
   Use only when the user asks to send/publish it to Prism (or Unity through Prism). It needs a finished result.
+Rigging (bones so a part can open / turn / swing in Unity, animation clips): free, no generator, done by YOU in
+Blender with the scripts next to the instructions file named in the app state as "rigging_skill". When the user asks
+for it, READ that file first and follow it exactly; "blender" in the app state is the program to run. It is not an
+action: you run the commands yourself and the app shows the result when rig/rig_report.json is written.
 Paid actions and publish_prism are shown to the user as a confirmation card; mention that paid ones cost credits of the model_source. With "own files" there is no paid action.
 Prefer free actions. Give at most one rerun/regenerate/retexture per reply. If nothing should run, return an empty
 actions list."""
@@ -162,7 +166,9 @@ def state_block(j, material_now):
           ('Hunyuan 3D (%s)' % (j.get('hunyuan') or {}).get('model', '') if j.get('provider') == 'hunyuan' else 'Tripo'),
           'prism_last': {k: (j.get('prism') or {}).get(k) for k in ('project_name', 'asset_path', 'product', 'version')}
           if j.get('prism') else None,
-          'prism_defaults': j.get('prism_defaults')}
+          'prism_defaults': j.get('prism_defaults'),
+          'rigging_skill': j.get('rig_help'), 'blender': j.get('blender_exe'),
+          'rig': {k: (j.get('rig') or {}).get(k) for k in ('bones', 'clips', 'fbx')} if j.get('rig') else None}
     return '[App state, not from the user: %s]' % json.dumps(st, ensure_ascii=False)
 
 
