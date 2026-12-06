@@ -4932,6 +4932,15 @@ def companion_pcs(announce=False):
             for x in pcs if re.fullmatch(r'[a-z0-9.-]{3,200}', str(x.get('host') or ''))]
 
 
+PCS_CACHE = {'t': 0, 'pcs': []}
+
+
+def companion_pcs_cached():
+    if time.time() - PCS_CACHE['t'] > 30:                 # the page asks often; the shared drive can be slow
+        PCS_CACHE.update(t=time.time(), pcs=companion_pcs())
+    return PCS_CACHE['pcs']
+
+
 def companion_start():
     """Run the tunnel when the companion is on and everything for it is there (at start and after a change)."""
     c = companion_settings()
@@ -4945,6 +4954,14 @@ def companion_start():
         except ValueError as e:
             remote.TUNNEL.update(state='off', error=str(e))
     companion_pcs(announce=True)
+
+
+def companion_loop():
+    """Say every few minutes on the shared drive that this PC is open for companions (the list shows it as open)."""
+    while True:
+        time.sleep(300)
+        if companion_settings().get('on'):
+            companion_pcs(announce=True)
 
 
 def install_cloudflared():
@@ -5211,7 +5228,9 @@ class Handler(BaseHTTPRequestHandler):
                                     'unity': unity_status(), 'update': update_check(),
                                     'prism_update': machine.prism_update_state() if machine.find_prism() else None,
                                     'prism_install': machine.INSTALLS.get('prism'),
-                                    'prism_available': bool(prism_python()), 'share': share_public(), 'export_folder': settings_get().get('export_folder') or ''})
+                                    'prism_available': bool(prism_python()), 'share': share_public(), 'export_folder': settings_get().get('export_folder') or '',
+                                    'companion': {'remote': far, 'pcs': companion_pcs_cached(),
+                                                  'here': companion_settings().get('host') or ''}})
         if u.path == '/prism/preview':
             data = prism_preview((q.get('p') or [''])[0])
             if not data:
@@ -5719,6 +5738,7 @@ def start():
     WAKE.set()
     COMPANION_PORT[0] = port
     threading.Thread(target=companion_start, daemon=True).start()
+    threading.Thread(target=companion_loop, daemon=True).start()
 
     def stop():
         remote.tunnel_stop()

@@ -921,3 +921,117 @@ class Rename(Clean):
             self.assertEqual(server.clean_image({'action': 'pieces', 'job': j['id'], 'file': j['image']}), {'line': reply})
             with self.assertRaises(ValueError):
                 server.clean_image({'action': 'pieces', 'job': j['id'], 'file': '../escape.png'})
+
+
+class Companion(Clean):
+    """Companion mode (app/remote.py): through the tunnel only Cloudflare Access + a paired device + follow-and-approve
+    calls get in; the PC's own token never works through the tunnel; pairing codes are one-time and limited."""
+
+    @classmethod
+    def setUpClass(cls):
+        import http.client  # noqa: F401
+        import threading
+        from http.server import ThreadingHTTPServer
+        cls.srv = ThreadingHTTPServer(('127.0.0.1', 0), server.Handler)
+        cls.port = cls.srv.server_address[1]
+        threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.srv.shutdown()
+        cls.srv.server_close()
+
+    def setUp(self):
+        super().setUp()
+        import remote
+        self.remote = remote
+        server.settings_set(companion={'on': True, 'host': 'pc1.example.com'})
+        if os.path.exists(server.devices_path()):
+            os.remove(server.devices_path())
+        remote.PAIR.update(code=None, until=0, tries=0)
+        self.j = make_job()
+
+    def tearDown(self):
+        server.settings_set(companion={})
+        super().tearDown()
+
+    def req(self, method, path, body=None, headers=None, far=True, access=True, cookie=None):
+        import http.client
+        c = http.client.HTTPConnection('127.0.0.1', self.port, timeout=15)
+        h = {'Host': 'pc1.example.com' if far else '127.0.0.1:%d' % self.port}
+        if far and access:
+            h['Cf-Access-Jwt-Assertion'] = 'eyJ.signed.by-cloudflare'
+        if cookie:
+            h['Cookie'] = '%s=%s' % (self.remote.COOKIE, cookie)
+        h.update(headers or {})
+        data = json.dumps(body).encode('utf-8') if body is not None else None
+        c.request(method, path, body=data, headers=h)
+        r = c.getresponse()
+        raw = r.read()
+        try:
+            return r.status, json.loads(raw), dict(r.getheaders())
+        except ValueError:
+            return r.status, raw.decode('utf-8', 'replace'), dict(r.getheaders())
+
+    def pair(self):
+        code = self.remote.pair_start()['code']
+        st, body, hd = self.req('POST', '/api/pair', {'code': code, 'name': 'iPad'})
+        self.assertEqual(st, 200, body)
+        ck = hd.get('Set-Cookie', '')
+        self.assertIn('HttpOnly', ck)
+        self.assertIn('Secure', ck)
+        return ck.split(';')[0].split('=', 1)[1]
+
+    def test_without_access_or_pairing_nothing_but_the_pair_page(self):
+        self.assertEqual(self.req('GET', '/api/state', access=False)[0], 403)            # no Cloudflare Access
+        st, body, _ = self.req('GET', '/')
+        self.assertEqual(st, 200)
+        self.assertIn('Pair this device', body)
+        self.assertEqual(self.req('GET', '/api/state')[0], 403)                          # not paired
+        st, _, _ = self.req('GET', '/api/state', headers={'X-Token': server.TOKEN})       # the PC's token is not a key here
+        self.assertEqual(st, 403)
+        self.assertEqual(self.req('GET', '/api/state', cookie='x' * 64)[0], 403)         # a made-up key
+
+    def test_a_paired_device_may_follow_and_approve_only(self):
+        key = self.pair()
+        st, body, _ = self.req('GET', '/api/state', cookie=key)
+        self.assertEqual(st, 200)
+        self.assertTrue(body['companion']['remote'])
+        st, page, _ = self.req('GET', '/', cookie=key)
+        self.assertIn('window.MP_REMOTE = true', page)
+        self.assertNotIn(server.TOKEN, page)                                             # the PC's token never leaves
+        for path, b in (('/api/jobs', {'mode': 'tripo'}), ('/api/setup', {'id': 'x'}), ('/api/update', {}),
+                        ('/api/jobs/%s/delete' % self.j['id'], {}), ('/api/jobs/%s/open' % self.j['id'], {}),
+                        ('/api/companion', {'action': 'pair'}), ('/api/jobs/%s/rename' % self.j['id'], {'name': 'x'})):
+            self.assertEqual(self.req('POST', path, b, cookie=key)[0], 403, path)
+        self.assertNotEqual(self.req('POST', '/api/jobs/%s/confirm' % self.j['id'], {'msg_id': 'none', 'accept': False}, cookie=key)[0], 403)
+        devs = self.remote.load(server.devices_path())
+        self.assertEqual(len(devs), 1)
+        self.assertNotIn(key, json.dumps(devs))                                          # only the hash is kept
+        server.companion_act({'action': 'remove', 'id': devs[0]['id']})
+        self.assertEqual(self.req('GET', '/api/state', cookie=key)[0], 403)              # removed: locked out
+
+    def test_pairing_codes_are_one_time_and_limited(self):
+        self.assertEqual(self.req('POST', '/api/pair', {'code': '123456'})[0], 400)       # no code open
+        code = self.remote.pair_start()['code']
+        wrong = '%06d' % ((int(code) + 1) % 1000000)
+        for _ in range(self.remote.PAIR_TRIES):
+            self.assertEqual(self.req('POST', '/api/pair', {'code': wrong})[0], 400)
+        self.assertEqual(self.req('POST', '/api/pair', {'code': code})[0], 400)           # closed after too many tries
+        code = self.remote.pair_start()['code']
+        self.assertEqual(self.req('POST', '/api/pair', {'code': code})[0], 200)
+        self.assertEqual(self.req('POST', '/api/pair', {'code': code})[0], 400)           # used once
+
+    def test_off_means_no_tunnel_requests_at_all(self):
+        server.settings_set(companion={'on': False, 'host': 'pc1.example.com'})
+        self.assertEqual(self.req('GET', '/')[0], 403)                                   # a foreign host again
+        self.assertEqual(self.req('GET', '/api/state', far=False, headers={'X-Token': server.TOKEN})[0], 200)
+
+    def test_settings_keep_the_token_encrypted(self):
+        server.companion_act({'action': 'set', 'host': 'PC2.Example.com', 'token': 'eyJ' + 'a' * 60, 'on': False})
+        c = server.companion_settings()
+        self.assertEqual(c['host'], 'pc2.example.com')
+        self.assertNotIn('eyJ' + 'a' * 60, json.dumps(server.settings_get()))
+        self.assertEqual(server.companion_token(), 'eyJ' + 'a' * 60)
+        with self.assertRaises(ValueError):
+            server.companion_act({'action': 'set', 'host': 'not a host'})

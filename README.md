@@ -566,6 +566,35 @@ missing, the app starts a new Claude session and gives it the written conversati
 - Sign-ins, keys and the per-machine config never go to the drive. Everyone who can open the drive can read the chats.
 - Logic: `app/shared.py`; tests: `tests/test_shared.py`.
 
+## Companion mode: the app from an iPad (0.30.0)
+
+A PC where MenaProp is open can be used from an iPad (or any browser) over the internet, through a **Cloudflare
+Tunnel** (`app/remote.py`). The app itself still listens on 127.0.0.1 only; Cloudflare's connector `cloudflared`, run
+by the app, brings the requests for this PC's public name to it.
+
+Set up once per PC (bell menu, **Companion (iPad)…**):
+1. In Cloudflare (a domain on Cloudflare, Zero Trust): Networks, Tunnels, a tunnel for this PC with a public hostname
+   (e.g. `pc1.<domain>`) and the service `http://localhost:<port>` (the dialog shows the port); and an **Access
+   application** for those hostnames with a policy for the team's e-mails.
+2. In the dialog: the hostname, the tunnel's token (kept encrypted for the Windows user with DPAPI, given to cloudflared
+   in its environment, never on a command line or in a file), **Install** cloudflared (Cloudflare's GitHub release,
+   checked against the SHA-256 GitHub lists, into `PropPipeline/tools`), then **On**.
+
+Three locks:
+- **Cloudflare Access**: a request through the tunnel without Access's header (`Cf-Access-Jwt-Assertion`) is refused,
+  so the app is never reachable without the e-mail gate.
+- **A paired device**: **Pair a device** on the PC shows a 6-digit code (5 minutes, 5 tries, once); typed on the device
+  it gives that browser a random key in a Secure, HttpOnly cookie. Only the key's SHA-256 is kept
+  (`companion_devices.json`, on the project drive when sharing is on, so one pairing works on every PC of the team).
+  **Remove** locks a device out. The PC's own page token never works through the tunnel and never reaches the device.
+- **Follow and approve only** (first version): the object list, chats (with pictures), approval cards (paid steps still
+  wait for their OK there), App notes, results, thumbnails and the 3D view. New objects, setup, updates, deleting,
+  renaming, folders, Prism forms and the companion settings answer 403.
+
+The open PCs are listed on the project drive (`companion_pcs.json`, every 5 minutes); a companion page shows a bar at
+the bottom with the PC it is on and the other open ones to switch to. The page can be added to the iPad's home screen
+(a web app manifest). Tests: `tests/test_new_tools.py` class Companion.
+
 ## The window
 
 The frameless window resizes from all four edges and all four corners (disabled while maximised; minimum size 900 × 620,

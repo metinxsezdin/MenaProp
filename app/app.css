@@ -1542,3 +1542,24 @@ input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-
 .hfsdlg .hfspresets{display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-size:12px}
 .hfsdlg .hfspresets [hidden]{display:none}
 .hfsdlg .hfs-st{color:var(--muted)}
+/* Companion mode: the PC's dialog (companionDialog) and the companion page (body.remote) */
+.dlgwin.compdlg{width:min(600px,94vw);max-height:88vh;display:flex;flex-direction:column;gap:10px}
+.compdlg .nhead{display:flex;align-items:center;gap:10px}.compdlg .nhead .dt{margin:0;flex:none}.compdlg .nshare{flex:1;font-size:11px;color:var(--muted)}
+.compdlg .compbody{display:flex;flex-direction:column;gap:12px;overflow:auto;min-height:0}
+.compdlg .cstep{display:flex;flex-direction:column;gap:6px;padding:12px 14px;border-radius:14px;background:var(--card);font-size:12.5px}
+.compdlg .cstep small{color:var(--muted);line-height:1.45}
+.compdlg code{font-size:11.5px;background:#fff;padding:1px 5px;border-radius:6px}
+.compdlg .crow{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.compdlg .crow input:not([type=checkbox]){flex:1;min-width:0;height:36px;padding:0 10px;border:1px solid #e4e4e4;border-radius:10px;background:#fff;font:inherit;font-size:12.5px}
+.compdlg .cok{color:#4f7a50;font-weight:600}.compdlg .cbad{color:#b4401f}
+.compdlg .caddr{font-family:"IBM Plex Mono",Consolas,monospace;font-size:11.5px}
+.compdlg .cswitch{display:flex;align-items:center;gap:6px;font-weight:600}
+.compdlg .cpair{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
+.compdlg .cpair b{font-size:30px;letter-spacing:.3em;font-family:"IBM Plex Mono",Consolas,monospace}
+.compdlg .cdevs div,.compdlg .cpc{display:flex;align-items:center;gap:8px;padding:4px 0}
+.compdlg .cdevs small{color:var(--muted);margin-right:auto}
+.compdlg .cpc i{width:8px;height:8px;border-radius:50%;background:#ccc}.compdlg .cpc i.on{background:#5aa463}
+#remoteBar{position:fixed;left:50%;bottom:10px;z-index:90;transform:translateX(-50%);display:flex;align-items:center;gap:10px;padding:6px 12px;border-radius:99px;background:#1f1d1b;color:#fff;font-size:12px;box-shadow:0 8px 24px rgba(0,0,0,.2)}
+#remoteBar select{height:28px;border-radius:8px;border:0;font:inherit;font-size:12px}
+body.remote #newBtn,body.remote #compOpen,body.remote .sharerow,body.remote #winctl,body.remote .winrz,body.remote .wingrip,
+body.remote #chead [data-act="menu"],body.remote [data-act="prismform"]{display:none!important}

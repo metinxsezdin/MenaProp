@@ -2900,6 +2900,69 @@ $('ver').title = "What's new";
 $('wnOpen').onclick = () => { $('bellPop').hidden = true; whatsNew(true); };
 setTimeout(() => whatsNew(false), 1500);
 
+// ---------------- Companion mode (app/remote.py): this PC from an iPad through a Cloudflare Tunnel.
+// On the PC: the address, the tunnel's token, cloudflared, on / off, pairing codes and the paired devices.
+// On a paired device (window.MP_REMOTE): follow and approve only; the team's open PCs can be switched to.
+const REMOTE = !!window.MP_REMOTE;
+if (REMOTE) document.body.classList.add('remote');
+let compTick = 0;
+async function companionDialog() {
+  if (document.getElementById('compDlg')) return;
+  const el = document.createElement('div');
+  el.className = 'dlg'; el.id = 'compDlg';
+  el.innerHTML = '<div class="dlgwin compdlg" role="dialog" aria-modal="true"><div class="nhead"><p class="dt">Companion (iPad)</p><span class="nshare">Use this PC from an iPad or another computer</span><button class="rbtn" data-c="close" title="Close">×</button></div><div class="compbody"><div class="msg">Reading…</div></div></div>';
+  document.body.appendChild(el);
+  const body = el.querySelector('.compbody');
+  let st = null, pair = null;
+  const close = () => { clearInterval(compTick); el.remove(); document.removeEventListener('keydown', key, true); };
+  const key = e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); } };
+  document.addEventListener('keydown', key, true);
+  const draw = () => {
+    const t = st.tunnel || {}, ins = st.install || {}, left = pair ? Math.max(0, Math.ceil((pair.until - Date.now()) / 1000)) : 0;
+    const host = st.host ? `https://${esc(st.host)}` : '';
+    body.innerHTML = `
+      <div class="cstep"><b>1. This PC's address</b><small>A name under your domain in Cloudflare, e.g. pc1.menaworks.xyz. In Cloudflare Zero Trust: Networks, Tunnels, create a tunnel for this PC with this public hostname, service <code>http://localhost:${st.port || 8766}</code>, and an Access application with the team's e-mails in front of it.</small>
+        <div class="crow"><input id="compHost" placeholder="pc1.example.com" value="${esc(st.host)}" spellcheck="false"><button class="btn" data-c="host">Save</button></div></div>
+      <div class="cstep"><b>2. The tunnel's token</b><small>Cloudflare shows it when the tunnel is made (the long text after "--token"). Kept encrypted on this PC for your Windows user.</small>
+        <div class="crow"><input id="compTok" type="password" placeholder="${st.token_set ? 'Saved · paste a new one to change it' : 'Paste the token'}" autocomplete="off"><button class="btn" data-c="token">Save</button></div></div>
+      <div class="cstep"><b>3. cloudflared</b><small>Cloudflare's connector, from Cloudflare's GitHub releases, checked against the checksum GitHub lists.</small>
+        <div class="crow">${st.cloudflared ? '<span class="cok">On this PC</span>' : ins.state === 'running' ? `<span>${esc(ins.detail || 'Installing…')}</span>` : `<button class="btn" data-c="install">Install</button>${ins.state === 'failed' ? `<span class="cbad">${esc(ins.detail || '')}</span>` : ''}`}</div></div>
+      <div class="cstep"><b>4. On</b><div class="crow"><label class="cswitch"><input type="checkbox" id="compOn"${st.on ? ' checked' : ''}${st.host && st.token_set && st.cloudflared ? '' : ' disabled'}> Open this PC for companions</label>
+        <span class="${t.state === 'on' ? 'cok' : t.error ? 'cbad' : ''}">${t.state === 'on' ? 'Tunnel connected' : t.state === 'starting' ? 'Connecting…' : t.error ? esc(t.error) : 'Off'}</span>${host && t.state === 'on' ? ` <span class="caddr">${host}</span>` : ''}</div></div>
+      <div class="cstep"><b>Devices</b><small>${st.shared ? 'Paired once, a device works on every PC of the team (the list is on the project drive).' : 'Turn on sharing in the bell menu to pair a device once for every PC of the team.'}</small>
+        ${pair && left ? `<div class="cpair"><span>Type this code on the device:</span><b>${esc(pair.code)}</b><small>valid ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}</small></div>` : `<div class="crow"><button class="btn pri" data-c="pair"${st.on && t.state === 'on' ? '' : ' disabled'}>Pair a device</button><small>Open ${host || 'the address'} on the iPad first.</small></div>`}
+        ${(st.devices || []).length ? `<div class="cdevs">${st.devices.map(d => `<div><b>${esc(d.name)}</b><small>paired ${esc(new Date(d.t).toLocaleDateString())}</small><button class="link" data-c="remove" data-id="${esc(d.id)}">Remove</button></div>`).join('')}</div>` : ''}</div>
+      ${(st.pcs || []).length ? `<div class="cstep"><b>The team's PCs</b>${st.pcs.map(p => `<div class="cpc"><i class="${p.open ? 'on' : ''}"></i>${esc(p.machine)} · ${esc(p.host)}</div>`).join('')}</div>` : ''}`;
+  };
+  const load = async body2 => {
+    try { const r = await api('/api/companion', body2 || {action: 'status'}); st = r; if (r.pair) pair = {code: r.pair.code, until: Date.now() + r.pair.seconds * 1000}; draw(); }
+    catch (err) { alert(err.message); }
+  };
+  await load();
+  compTick = setInterval(() => { if (pair || (st && ((st.install || {}).state === 'running' || (st.tunnel || {}).state === 'starting'))) load(); else draw(); }, 2000);
+  el.addEventListener('mousedown', e => { if (e.target === el) close(); });
+  el.addEventListener('change', e => { if (e.target.id === 'compOn') load({action: 'set', on: e.target.checked}); });
+  el.addEventListener('click', async e => {
+    const b = e.target.closest('[data-c]'); if (!b) return;
+    const c = b.dataset.c;
+    if (c === 'close') close();
+    else if (c === 'host') load({action: 'set', host: $('compHost').value.trim()});
+    else if (c === 'token') { const v = $('compTok').value.trim(); if (v) load({action: 'set', token: v}); }
+    else if (c === 'install') load({action: 'install'});
+    else if (c === 'pair') load({action: 'pair'});
+    else if (c === 'remove' && await uiConfirm('Remove this device?\n\nIt can no longer open MenaProp until it is paired again.', 'Remove')) load({action: 'remove', id: b.dataset.id});
+  });
+}
+if ($('compOpen')) $('compOpen').onclick = () => { $('bellPop').hidden = true; companionDialog(); };
+// on a companion device: which PC this is, and the team's other open PCs to switch to
+function remoteBar(c) {
+  if (!REMOTE || !c) return;
+  let b = document.getElementById('remoteBar');
+  if (!b) { b = document.createElement('div'); b.id = 'remoteBar'; document.body.appendChild(b); }
+  const others = (c.pcs || []).filter(p => p.host !== c.here);
+  const h = `<span>Companion · <b>${esc(location.hostname)}</b></span>${others.length ? `<select id="pcSwitch" data-native><option value="">Another PC…</option>${others.map(p => `<option value="${esc(p.host)}"${p.open ? '' : ' disabled'}>${esc(p.machine)}${p.open ? '' : ' (closed)'}</option>`).join('')}</select>` : ''}`;
+  if (b.dataset.k !== h) { b.innerHTML = h; b.dataset.k = h; const s = $('pcSwitch'); if (s) s.onchange = () => { if (s.value) location.href = 'https://' + s.value + '/'; }; }
+}
 function chips(st) {
   const up = st.update || {};
   if (up.result) {
@@ -2987,7 +3050,7 @@ async function refresh() {
   try {
     const st = await api('/api/state');
     $('ver').textContent = 'v' + st.version;
-    JOBS = st.jobs; loaded = true; MATP = st.material_params || {}; if (st.prices && JSON.stringify(st.prices) !== JSON.stringify(PRICES)) { PRICES = st.prices; setMode(mode); } renderSpend(st.costs_month || {}); renderCredits(st.credits); APP_NOTES = st.app_notes || []; archSet(st.archived); APP_NOTES_SHARED = !!st.app_notes_shared; renderAppNotes(); MASTER = st.master || MASTER; if (st.unity) UNITY = st.unity; if (PRISM !== (st.prism_available !== false)) { PRISM = st.prism_available !== false; keys = {}; } EXPORT_FOLDER = st.export_folder || ''; ZBRUSH = !!st.zbrush; shareDraw(st.share || {}); if (st.claude) CLAUDE = st.claude; hfDirect(!!st.higgsfield_direct); chips(st);
+    JOBS = st.jobs; loaded = true; MATP = st.material_params || {}; if (st.prices && JSON.stringify(st.prices) !== JSON.stringify(PRICES)) { PRICES = st.prices; setMode(mode); } renderSpend(st.costs_month || {}); renderCredits(st.credits); APP_NOTES = st.app_notes || []; archSet(st.archived); APP_NOTES_SHARED = !!st.app_notes_shared; renderAppNotes(); MASTER = st.master || MASTER; if (st.unity) UNITY = st.unity; if (PRISM !== (st.prism_available !== false)) { PRISM = st.prism_available !== false; keys = {}; } EXPORT_FOLDER = st.export_folder || ''; ZBRUSH = !!st.zbrush; shareDraw(st.share || {}); if (st.claude) CLAUDE = st.claude; hfDirect(!!st.higgsfield_direct); chips(st); remoteBar(st.companion);
     if (HUNYUAN !== !!st.hunyuan || HUNYUAN_MODEL !== st.hunyuan_model) { HUNYUAN = !!st.hunyuan; HUNYUAN_MODEL = st.hunyuan_model || ''; setMode(mode); }
     if (st.prism_lib && st.prism_lib.rev !== PLIB.rev) loadLibrary(false);
     if (sel !== 'new' && sel !== 'master' && !/^(asset|cmp):/.test(sel || '') && !current()) sel = JOBS.length ? 'master' : 'new';
