@@ -1690,6 +1690,10 @@ async function histLoad(j, force) {
   catch (e) { HIST.data = {error: e.message}; HIST.for = j.id; }
   keys.hist = null; renderHistory(current());
 }
+function sizeText(b) {
+  if (b < 1048576) return b < 1024 ? b + ' B' : Math.max(1, Math.round(b / 1024)) + ' KB';
+  return (b < 10485760 ? (b / 1048576).toFixed(1) : Math.round(b / 1048576)) + ' MB';
+}
 function renderHistory(j) {
   const pane = $('histpanel');
   if (!j) { pane.innerHTML = '<div class="empty">Select an object</div>'; return; }
@@ -1709,10 +1713,10 @@ function renderHistory(j) {
   else body = `<div class="hlist">${d.versions.map(v => `<div class="hver${v.current ? ' cur' : ''}${VIEWV && VIEWV.n === v.n ? ' viewing' : ''}">
       ${v.thumb ? `<img src="${fileUrl(j, v.thumb)}" alt="" loading="lazy" data-zoom>` : '<span class="ph"></span>'}
       <div class="hmeta"><div><b>v${String(v.n).padStart(3, '0')}</b>${v.current ? ' <span class="htag">In use</span>' : ''}${v.pinned ? ' <span class="htag pin">Kept</span>' : ''}</div>
-        <div class="hlabel">${esc(v.label)}</div><small>${esc(BY[v.by] || v.by || '')} · ${ago(v.t)} · ${(v.size / 1048576).toFixed(0)} MB</small></div>
+        <div class="hlabel">${esc(v.label)}</div><small>${esc(BY[v.by] || v.by || '')} · ${ago(v.t)} · <span title="What this version added to the history; files it shares with other versions are kept once">+${sizeText(v.size)}</span></small></div>
       <div class="hacts"><button class="btn" data-hview="${v.n}" title="Show it in the 3D view (made on the first look, a few seconds)">View</button>${v.current ? '' : `<button class="btn" data-hrestore="${v.n}"${busy ? ' disabled' : ''} title="Make it the object's result again (the current one stays in the history)">Bring back</button>`}
         <button class="link" data-hpin="${v.n}" data-on="${v.pinned ? 0 : 1}" title="${v.pinned ? 'Let it go when it gets old' : 'Never remove it'}">${v.pinned ? 'Unpin' : 'Pin'}</button></div></div>`).join('')}</div>
-    <div class="hfoot">The newest ${d.keep} versions and the pinned ones are kept (about 60 MB each at 4K).</div>`;
+    <div class="hfoot">The newest ${d.keep} versions and the pinned ones are kept. The history takes ${sizeText(d.disk || 0)}: a file that did not change is kept once, so a change that leaves the model and its maps as they were adds almost nothing.${d.freed ? ` ${sizeText(d.freed)} freed just now.` : ''}</div>`;
   pane.innerHTML = ph + body;
 }
 $('histpanel').addEventListener('click', async e => {

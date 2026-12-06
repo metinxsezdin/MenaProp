@@ -1157,12 +1157,14 @@ def preview_glb(low, albedo, ms, normal, out_glb):
 
 
 def version_glb(j, n):
-    d = versions.vdir(j['out_dir'], n)
-    versions.get(j['out_dir'], n)
-    glb = os.path.join(d, 'preview.glb')
+    """The viewer's GLB of version n: made from its stored low and maps on the first look, then kept in the store."""
+    src, glb = versions.sources(j['out_dir'], n), versions.glb_path(j['out_dir'], n)
     if not os.path.isfile(glb):
-        preview_glb(os.path.join(d, 'low.fbx'), os.path.join(d, 'AlbedoTransparency.png'), os.path.join(d, 'MetallicSmoothness.png'),
-                    os.path.join(d, 'Normal.png'), glb)
+        missing = [k for k in versions.NEEDED if k not in src]
+        if missing:
+            raise ValueError('Version v%03d is not complete (%s missing).' % (n, ', '.join(missing)))
+        preview_glb(src['low.fbx'], src['AlbedoTransparency.png'], src['MetallicSmoothness.png'], src['Normal.png'], glb)
+        versions.gc(j['out_dir'], versions.load(j['out_dir']))      # only the last few viewer GLBs stay
     return glb
 
 
@@ -1179,8 +1181,8 @@ def versions_act(j, d):
     elif a == 'view':                                  # its GLB (made on the first look) and its parts, for the 3D view
         glb = version_glb(j, n)
         rel = lambda p: os.path.relpath(p, out).replace('\\', '/')      # noqa: E731
-        pdir = os.path.join(versions.vdir(out, n), 'parts')
-        return {'n': n, 'glb': rel(glb), 'parts': [rel(os.path.join(pdir, p['file'])) for p in parts.load(pdir)]}
+        return {'n': n, 'glb': rel(glb),
+                'parts': [rel(p) for fn, p in versions.part_files(out, n) if fn.lower().endswith('.glb')]}
     elif a == 'restore':
         partial_guard(j)
         if j['status'] in ('queued', 'tripo', 'pipeline', 'waiting'):
@@ -1209,12 +1211,15 @@ def versions_act(j, d):
         chat_note(j, 'Back to version v%03d: %s.' % (n, v.get('label')))
     elif a != 'list':
         raise ValueError('unknown action')
+    freed = versions.migrate(out)                 # copies from before 0.22.1 go into the store the first time
+    if freed:
+        log(j, 'Version history: %d MB freed (each file is kept once now)' % (freed // 1048576))
     vs = versions.load(out)
     cur = versions.current(out, j['name'], vs)
-    return {'keep': versions.KEEP, 'current': cur, 'versions': [
+    return {'keep': versions.KEEP, 'current': cur, 'disk': versions.disk(out), 'freed': freed, 'versions': [
         {'n': v['n'], 't': v['t'], 'label': v['label'], 'by': v.get('by'), 'kind': v.get('kind'), 'pinned': bool(v.get('pinned')),
-         'size': v.get('size', 0), 'current': v['n'] == cur,
-         'thumb': 'versions/v%03d/front.png' % v['n'] if 'front.png' in (v.get('files') or []) else None}
+         'size': v.get('size', 0), 'total': v.get('total', v.get('size', 0)), 'current': v['n'] == cur,
+         'thumb': versions.thumb(out, v)}
         for v in reversed(vs)]}
 
 

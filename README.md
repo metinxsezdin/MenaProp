@@ -283,14 +283,19 @@ comes back into the app in one of two ways (`app/chat.py`, `app/server.py` `part
 - The History tab lists the parts with a Remove button.
 
 **Version history** (History tab, `app/versions.py`): every change that finishes (a run, a material change, your edit
-in Blender / Painter, a change the object's Claude made, a part) leaves a copy of the result in `<run>/versions/vNNN/`:
-the low, the three Unity maps, the bake inputs (AO, curvature, base colour), the renders, `pair.json`, `summary.json`,
-the parts, and the material values / engine / plan of that time. Before the first change of an older object, how it was
-is kept as v001. Each row: picture, what changed, who (You / Claude / App), when, size; **View** shows it in the 3D view
-(its GLB is made on the first look, about 15 s; a bar says "Viewing vNNN · Back to the latest"), **Bring back** makes
-it the result again (free, seconds; what it is now stays in the history), **Pin** keeps it for good. The newest 15 and
-the pinned ones are kept (about 60 MB each at 4K); older copies are removed. The full viewer's chip shows the version
-in use. Prism versions are separate: a version here becomes a Prism version only when it is sent to Prism.
+in Blender / Painter, a change the object's Claude made, a part) is kept as a version: the low, the three Unity maps,
+the bake inputs (AO, curvature, base colour), the renders, `pair.json`, `summary.json`, the parts, and the material
+values / engine / plan of that time. Files are kept **once, by their content**, in `<run>/versions/store/<sha1>.<ext>`;
+a version (in `versions/index.json`) only lists which stored files it uses. So a change that leaves the low and the 4K
+maps as they were (a glass part, a label) adds a few KB or 1-2 MB, a new material adds only its maps. The viewer GLB of
+a version (about 30-45 MB at 4K) is a cache: only the 2 most recently viewed stay, the others are made again on View.
+Histories from before 0.22.1 (a whole copy per version in `versions/vNNN/`) are moved into the store the first time the
+History tab opens; doubles go, nothing else is lost. Before the first change of an older object, how it was is kept as v001. Each row:
+picture, what changed, who (You / Claude / App), when, what it added (+ size); the footer shows what the whole history
+takes. **View** shows it in the 3D view (its GLB is made on the first look, about 15 s; a bar says "Viewing vNNN · Back
+to the latest"), **Bring back** makes it the result again (free, seconds; what it is now stays in the history), **Pin**
+keeps it for good. The newest 15 and the pinned ones are kept; stored files no version uses any more are removed. The
+full viewer's chip shows the version in use. Prism versions are separate: a version here becomes a Prism version only when it is sent to Prism.
 
 ## Archive and delete
 

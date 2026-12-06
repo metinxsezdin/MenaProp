@@ -51,8 +51,10 @@ class VersionTests(Base):
         v2 = versions.snapshot(self.out, 'obj', 'Material changed', 'you')
         self.assertEqual(v2['n'], 2)
         self.assertEqual(versions.current(self.out, 'obj'), 2)
-        self.assertEqual(self.read('versions/v001/low.fbx'), 'low A')
+        with open(versions.sources(self.out, 1)['low.fbx'], encoding='utf-8') as f:
+            self.assertEqual(f.read(), 'low A')
         self.assertIn('front.png', v1['files'])
+        self.assertEqual(versions.thumb(self.out, v1), 'versions/store/%s.png' % v1['blobs']['front.png'])
         r = versions.restore(self.out, 'obj', 1)
         self.assertEqual(r['state'], {'material': {'oxide_amount': 0.5}})
         self.assertEqual(self.read('obj_low.fbx'), 'low A')
@@ -73,9 +75,71 @@ class VersionTests(Base):
                 versions.pin(self.out, 1, True)
         ns = [v['n'] for v in versions.load(self.out)]
         self.assertEqual(ns, [1, 3, 4, 5, 6])                                # newest 4 + the pinned v001
-        self.assertFalse(os.path.isdir(versions.vdir(self.out, 2)))
         with self.assertRaises(ValueError):
             versions.restore(self.out, 'obj', 2)
+        kept = set(os.listdir(versions.store(self.out)))                      # v002's own files are gone from the store
+        used = {h + versions._ext(k) for v in versions.load(self.out) for k, h in v['blobs'].items()}
+        self.assertEqual(kept, used)
+
+    def test_same_file_is_kept_once(self):
+        v1 = versions.snapshot(self.out, 'obj', 'First')
+        self.assertGreater(v1['size'], 0)
+        put(os.path.join(self.out, 'work', 'glass.glb'), GLB)
+        parts.add(self.out, 'glass', 'work/glass.glb', 'glass', 'Glass')
+        v2 = versions.snapshot(self.out, 'obj', 'Glass added')              # only the part (and parts.json) is new
+        self.assertEqual(v2['blobs'], v1['blobs'])
+        self.assertLess(v2['size'], 2000)
+        self.assertEqual(v2['total'], v1['total'] + sum(os.path.getsize(os.path.join(self.out, 'parts', f))
+                                                         for f in os.listdir(os.path.join(self.out, 'parts'))))
+        names = os.listdir(versions.store(self.out))
+        self.assertEqual(len(names), len(set(v1['blobs'].values()) | set(v2['parts'].values())))
+        self.assertEqual(versions.glb_path(self.out, 1), versions.glb_path(self.out, 2))   # one viewer GLB for both
+
+    def test_only_the_last_viewer_glbs_stay(self):
+        for i in range(4):
+            self.result('G%d' % i)
+            versions.snapshot(self.out, 'obj', 'run %d' % i)
+        for i in range(4):
+            put(versions.glb_path(self.out, i + 1), GLB)                       # each looked at, the oldest first
+            os.utime(versions.glb_path(self.out, i + 1), (1000 + i, 1000 + i))
+        os.utime(versions.glb_path(self.out, 1))                              # v001 looked at again just now
+        versions.gc(self.out, versions.load(self.out))
+        kept = [n for n in range(1, 5) if os.path.isfile(versions._glb_path(self.out, versions.load(self.out)[n - 1]['blobs']))]
+        self.assertEqual(kept, [1, 4])
+
+    def test_old_copies_move_into_the_store(self):
+        """Histories from before 0.22.1 (a whole copy per version) are moved in once; nothing is lost, doubles go."""
+        for i, tag in enumerate(('A', 'A', 'B'), 1):
+            d = versions.vdir(self.out, i)
+            put(os.path.join(d, 'low.fbx'), 'low A')                         # the low stays the same in all three
+            for k in versions.NEEDED[1:]:
+                put(os.path.join(d, k), '%s %s' % (k, tag))
+            put(os.path.join(d, 'preview.glb'), GLB + tag.encode())
+            if i == 3:
+                put(os.path.join(d, 'parts', 'glass.glb'), GLB)
+        olds = [{'n': i, 't': i, 'label': 'old %d' % i, 'files': list(versions.NEEDED), 'size': 100, 'fp': 'f%d' % i}
+                for i in (1, 2, 3)]
+        versions._save(self.out, olds)
+        vd = os.path.join(self.out, 'versions')
+        before = sum(os.path.getsize(os.path.join(r, f)) for r, _, fs in os.walk(vd) for f in fs if f != 'index.json')
+        freed = versions.migrate(self.out)
+        sd = versions.store(self.out)
+        self.assertEqual(sum(os.path.getsize(os.path.join(sd, f)) for f in os.listdir(sd)), before - freed)
+        doubles = 5 + 5 + sum(len('%s A' % k) for k in versions.NEEDED[1:]) + len(GLB) + 1   # v002's copies, v003's low
+        self.assertEqual(freed, doubles)
+        self.assertFalse(any(n.startswith('v0') for n in os.listdir(os.path.join(self.out, 'versions'))))
+        with open(versions.sources(self.out, 3)['AlbedoTransparency.png'], encoding='utf-8') as f:
+            self.assertEqual(f.read(), 'AlbedoTransparency.png B')
+        self.assertEqual([fn for fn, _ in versions.part_files(self.out, 3)], ['glass.glb'])
+        self.assertTrue(os.path.isfile(versions.glb_path(self.out, 1)))      # its viewer GLB came along
+        self.assertEqual(versions.glb_path(self.out, 1), versions.glb_path(self.out, 2))
+        self.assertEqual(len({versions.sources(self.out, n)['low.fbx'] for n in (1, 2, 3)}), 1)
+        self.assertEqual(versions.migrate(self.out), 0)                       # once only
+        self.assertEqual([v['size'] > 0 for v in versions.load(self.out)], [True, False, True])   # v002 added nothing
+        versions.restore(self.out, 'obj', 3)
+        self.assertEqual(versions.current(self.out, 'obj'), 3)              # fingerprints are made the new way
+        self.assertEqual(self.read('substance/obj_Normal.png'), 'Normal.png B')
+        self.assertTrue(os.path.isfile(os.path.join(self.out, 'parts', 'glass.glb')))
 
     def test_parts_travel_with_versions(self):
         put(os.path.join(self.out, 'work', 'glass.glb'), GLB)

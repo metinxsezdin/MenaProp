@@ -772,9 +772,11 @@ class VersionsAndParts(AppTest):
             return out
         with mock.patch.object(server, 'preview_glb', fake_glb):
             v = server.versions_act(j, {'action': 'view', 'n': 1})
-            self.assertEqual(v['glb'], 'versions/v001/preview.glb')
+            self.assertRegex(v['glb'], r'^versions/store/view_[0-9a-f]{40}\.glb$')
             r = server.versions_act(j, {'action': 'restore', 'n': 1})
         self.assertEqual(r['current'], 1)
+        self.assertEqual(r['disk'], server.versions.disk(j['out_dir']))
+        self.assertTrue(all(x['thumb'] is None or x['thumb'].startswith('versions/store/') for x in r['versions']))
         with open(os.path.join(j['out_dir'], 'obj_low.fbx')) as f:
             self.assertEqual(f.read(), 'Aobj_low.fbx')
         with open(os.path.join(j['out_dir'], 'obj_preview.glb')) as f:
