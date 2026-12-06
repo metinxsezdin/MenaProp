@@ -105,8 +105,9 @@ function draw() {
     note = 'Next: plug in your own concept'; cls = 'ok'; on = !busy;
   }
   if (SETUP) ({h, sub, note, cls, btn, icon, on} = window.MP_SETUP.header());
-  const im = (S.required || []).find(r => r.state === 'installing') || (S.required || []).find(r => r.error);   // an Install: how far, or why it stopped
-  if (!SETUP && im) { note = (im.state === 'installing' ? '' : im.name + ': ') + im.detail; cls = im.error ? 'bad' : ''; }
+  const all = (S.required || []).concat(S.optional || []);
+  const im = all.find(r => r.state === 'installing' || r.busy) || all.find(r => r.error);   // an Install / Update: how far, or why it stopped
+  if (!SETUP && im) { note = (im.state === 'installing' || im.busy || /^Prism/.test(im.detail) ? '' : im.name + ': ') + im.detail; cls = im.error ? 'bad' : ''; }
   if (err) { note = err; cls = 'bad'; }
   $('h').textContent = h; $('sub').textContent = sub; $('sub').title = sub;
   $('note').textContent = note; $('note').className = 'note ' + cls; $('note').title = note;

@@ -73,6 +73,13 @@ Optional: Prism, Unity, Higgsfield. **Prism** is ready when Prism is installed *
 (`<drive>\<project>\00_Pipeline\pipeline.json`, also one folder deeper such as `G:\My Drive\<project>`; each drive
 gets 8 s at most), or takes a folder typed / browsed (the project folder, its 00_Pipeline folder or its
 pipeline.json). A new user has not opened the project in Prism yet, so the drive scan is what finds it.
+**Prism updates** (`machine.prism_update_state`): the installed version is PrismCore.py's own (`v2.1.4.3`; the folder
+keeps only `v2.1.4`), the newest is the file name Prism's "latest installer" link points to (read without downloading;
+GitHub's newest release tag as the fallback), checked every 6 hours. A newer one shows as "Prism vX is out" in the
+status menu and on the setup screen's Prism row, marked "not tried with MenaProp yet" when it is newer than the version
+the app is made with (2.1.4.3). **Update Prism** downloads that official installer (about 350 MB), checks that Windows
+sees a valid Prism Software GmbH signature (nothing runs otherwise), and opens it: the user goes through Prism's own
+installer (close Prism, Unity and the 3D apps first; Windows asks once). Afterwards the version is read again.
 **Higgsfield** "Connect" opens the sign-in page in the browser and also shows its link with **Copy**, for when no browser
 came up; the link must be opened on this computer (it comes back to this app), and it works once. The checks are in `app/machine.py`; they write
 `%LOCALAPPDATA%\PropPipeline\config.json` and put the job hook into Painter's startup folder.

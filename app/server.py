@@ -3589,6 +3589,10 @@ def setup_act(d, port):
         machine.install_magick()
     elif a == 'install:blender':
         machine.install_blender(ROOT)
+    elif a == 'install:prism':                  # a newer Prism: its official installer, signature checked, opened
+        machine.install_prism()
+    elif a == 'prism-update-check':
+        machine.prism_update_state(force=True)
     elif a == 'claude-login':
         machine.claude_login()
     elif a == 'tripo-connect':
@@ -4051,6 +4055,8 @@ class Handler(BaseHTTPRequestHandler):
                                     'archived': archived(),
                                     'prism_lib': {k: PRISM_LIB[k] for k in ('project', 'loading', 'error', 'rev', 't')},
                                     'unity': unity_status(), 'update': update_check(),
+                                    'prism_update': machine.prism_update_state() if machine.find_prism() else None,
+                                    'prism_install': machine.INSTALLS.get('prism'),
                                     'prism_available': bool(prism_python()), 'share': share_public(), 'export_folder': settings_get().get('export_folder') or ''})
         if u.path == '/prism/preview':
             data = prism_preview((q.get('p') or [''])[0])

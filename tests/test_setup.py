@@ -6,6 +6,7 @@ import json
 import os
 import sys
 import tempfile
+import types
 import unittest
 import zipfile
 from unittest import mock
@@ -811,6 +812,67 @@ class MagickInstallTests(unittest.TestCase):
             self.assertEqual([a['id'] for a in row()['actions']], ['install:blender', 'locate:blender', 'link:blender'])
             machine.INSTALLS['blender'] = {'state': 'running', 'detail': 'Downloading Blender 5.2.5… 10%'}
             self.assertEqual(row()['state'], 'installing')
+
+    def prism_state(self, installed, latest):
+        machine.PRISM_STATE.update(t=0, data=None, busy=False)
+
+        class Now:
+            def __init__(self, target, daemon=None):
+                self.target = target
+
+            def start(self):
+                self.target()
+        with mock.patch.object(machine, 'threading', types.SimpleNamespace(Thread=Now)), \
+                mock.patch.object(machine, 'prism_installed_version', lambda root=None: installed), \
+                mock.patch.object(machine, 'prism_latest_version', lambda: (latest, 'installer')):
+            return machine.prism_update_state(force=True)
+
+    def test_prism_update_notice(self):
+        self.assertEqual(self.prism_state('2.1.4.3', '2.1.4.3')['available'], False)
+        st = self.prism_state('2.1.4.3', '2.1.5')
+        self.assertEqual((st['available'], st['untested'], st['latest']), (True, True, '2.1.5'))
+        self.assertEqual(self.prism_state('2.1.4.10', '2.1.4.9')['available'], False)            # numbers, not text
+        root, pj = SetupTests.prism_project(self)
+        with mock.patch.object(machine, 'find_prism', lambda: 'C:/Program Files/Prism Pipeline/v2.1.4'), \
+                mock.patch.object(machine, 'prism_update_state', lambda force=False: st), \
+                mock.patch.object(server, 'settings_get', lambda: {'prism_project': pj}),                 mock.patch.object(machine, 'refresh_slow', lambda *a, **k: None),                 mock.patch.object(machine, 'write_config', lambda root: machine.read_config()):
+            row = {r['id']: r for r in server.setup_state()['optional']}['prism']
+        self.assertEqual(row['actions'][0]['id'], 'install:prism')
+        self.assertIn('Prism v2.1.5 is out (this computer has v2.1.4.3); not tried with MenaProp yet', row['detail'])
+        machine.PRISM_STATE.update(t=0, data=None, busy=False)
+
+    def test_prism_update_runs_the_signed_installer(self):
+        class Now:
+            def __init__(self, target, daemon=None):
+                self.target = target
+
+            def start(self):
+                self.target()
+        ran, after = [], {'v': '2.1.4.3'}
+
+        def fake_download(rel, dst, say, what=''):
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            open(dst, 'wb').close()
+
+        def run(exe, args, timeout_ms=0, verb='runas', show=False):
+            ran.append((os.path.basename(exe), verb, show))
+            after['v'] = '2.1.5'
+            return 0
+        for signed, expect in ((False, 'failed'), (True, 'done')):
+            machine.INSTALLS.clear(); ran.clear()
+            with mock.patch.object(machine, 'BASE', self.dl), mock.patch.object(machine, 'threading', types.SimpleNamespace(Thread=Now)), \
+                    mock.patch.object(machine, 'prism_latest_version', lambda: ('2.1.5', 'installer')), \
+                    mock.patch.object(machine, '_http', side_effect=OSError('no size')), \
+                    mock.patch.object(machine, '_download', fake_download), \
+                    mock.patch.object(machine, '_signed_by', lambda exe, org: signed and org == 'Prism Software GmbH'), \
+                    mock.patch.object(machine, '_run_elevated', run), \
+                    mock.patch.object(machine, 'prism_installed_version', lambda root=None: after['v']), \
+                    mock.patch.object(machine, 'prism_update_state', lambda force=False: None):
+                machine.install_prism()
+            self.assertEqual(machine.INSTALLS['prism']['state'], expect)
+            self.assertEqual(ran, [('Prism_v2.1.5.exe', 'open', True)] if signed else [])          # shown, not hidden
+            self.assertFalse(os.path.isfile(os.path.join(self.dl, 'downloads', 'Prism_v2.1.5.exe')))
+        machine.INSTALLS.clear()
 
     def test_the_setup_screen_starts_it(self):
         with mock.patch.object(machine, 'install_magick') as go, \

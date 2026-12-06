@@ -293,7 +293,7 @@ def _download(rel, dst, progress, what='ImageMagick'):
                     progress('Downloading %s %s… %d%%' % (what, rel['version'], got * 100 // rel['size']))
     except OSError as e:
         raise ValueError('The download stopped (%s).' % e)
-    if h.hexdigest() != rel['sha256']:
+    if rel['sha256'] and h.hexdigest() != rel['sha256']:          # (Prism has no checksum: its signature is checked)
         os.remove(part)
         raise ValueError('The download is not the file %s lists (checksum differs); nothing was used.' % what)
     os.replace(part, dst)
@@ -301,18 +301,10 @@ def _download(rel, dst, progress, what='ImageMagick'):
 
 def _signed_by_imagemagick(exe):
     """True when Windows says the file's signature is valid and it is ImageMagick Studio's."""
-    try:
-        p = subprocess.run(['powershell', '-NoProfile', '-NonInteractive', '-Command',
-                            '$s = Get-AuthenticodeSignature -LiteralPath $env:MP_SIGNED; "$($s.Status)|$($s.SignerCertificate.Subject)"'],
-                           capture_output=True, text=True, timeout=60, creationflags=NOWIN, stdin=subprocess.DEVNULL,
-                           env=dict(os.environ, MP_SIGNED=exe))
-    except (OSError, subprocess.TimeoutExpired):
-        return False
-    status, _, subject = p.stdout.strip().partition('|')
-    return status == 'Valid' and 'O=ImageMagick Studio LLC' in subject
+    return _signed_by(exe, 'ImageMagick Studio LLC')
 
 
-def _run_elevated(exe, args, timeout_ms=900000, verb='runas'):
+def _run_elevated(exe, args, timeout_ms=900000, verb='runas', show=False):
     """Run exe with administrator rights (Windows asks the user) and wait. Returns its exit code; None when the user said
     no to Windows' question."""
     from ctypes import wintypes
@@ -330,7 +322,7 @@ def _run_elevated(exe, args, timeout_ms=900000, verb='runas'):
     k32.CloseHandle.argtypes = [wintypes.HANDLE]
     ctypes.windll.ole32.CoInitializeEx(None, 2)              # ShellExecuteEx wants COM on its thread (apartment)
     sei = SEI(cbSize=ctypes.sizeof(SEI), fMask=0x40 | 0x100, lpVerb=verb, lpFile=exe, lpParameters=args,
-              nShow=0)                                       # SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC, hidden
+              nShow=1 if show else 0)                        # SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC; hidden unless show
     if not shell32.ShellExecuteExW(ctypes.byref(sei)):
         if ctypes.get_last_error() == 1223:                 # ERROR_CANCELLED: "No" on Windows' question
             return None
@@ -395,6 +387,123 @@ def install_magick():
         if not magick_on_path():
             return say('ImageMagick was installed, but magick.exe was not found. Check again, or use Get.', 'failed')
     _start_install('magick', 'Looking for the newest ImageMagick…', job)
+
+
+# ------------------------------------------------------------------ Prism Pipeline: is there a newer one, and updating it
+# The installed version is PrismCore.py's own (self.version = "v2.1.4.3"; the folder name keeps only v2.1.4). The newest
+# Windows version is the file name Prism's "latest installer" link points to (it redirects to Prism_v2.1.4.3.exe), read
+# without downloading; GitHub's newest release tag is the fallback. "Update" downloads that official installer, checks
+# that Windows sees a valid Prism Software GmbH signature, and opens it: the user goes through Prism's own installer.
+PRISM_LATEST = 'https://service.prism-pipeline.com/api/service/links/installer/latest'
+PRISM_GITHUB = 'https://api.github.com/repos/PrismPipeline/Prism/releases/latest'
+PRISM_TESTED = '2.1.4.3'          # the Prism version MenaProp's publishing and the Unity package are made with
+PRISM_STATE = {'t': 0, 'data': None, 'busy': False}
+
+
+def vtuple(v):
+    import re
+    return tuple(int(x) for x in re.findall(r'\d+', str(v or ''))[:4])
+
+
+def prism_installed_version(root=None):
+    import re
+    root = root or find_prism()
+    try:
+        with open(os.path.join(root, 'Scripts', 'PrismCore.py'), encoding='utf-8', errors='replace') as f:
+            m = re.search(r'self\.version\s*=\s*["\']v?([\d.]+)["\']', f.read())
+        return m.group(1) if m else ''
+    except (OSError, TypeError):
+        return ''
+
+
+def prism_latest_version():
+    """(version, where it came from). Raises ValueError when neither source answers."""
+    import re
+    import urllib.request
+
+    class Stay(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *a, **k):
+            return None
+    try:
+        r = urllib.request.build_opener(Stay).open(urllib.request.Request(PRISM_LATEST, headers={'User-Agent': 'MenaProp-setup'}), timeout=20)
+        loc = r.headers.get('Location') or ''
+    except urllib.error.HTTPError as e:                      # the 302 itself comes here with the redirect refused
+        loc = e.headers.get('Location') or ''
+    except OSError:
+        loc = ''
+    m = re.search(r'Prism_v([\d.]+?)\.exe', loc)
+    if m:
+        return m.group(1), 'installer'
+    try:
+        with _http(PRISM_GITHUB, 20) as r:
+            tag = str(json.load(r).get('tag_name') or '')
+        if re.fullmatch(r'v?[\d.]+', tag):
+            return tag.lstrip('v'), 'github'
+    except (OSError, ValueError):
+        pass
+    raise ValueError('The newest Prism version could not be read (no internet?).')
+
+
+def prism_update_state(force=False):
+    """{installed, latest, available, tested, untested} or None before the first answer. Read again in the background
+    every 6 hours (or when forced)."""
+    if not PRISM_STATE['busy'] and (force or time.time() - PRISM_STATE['t'] > 6 * 3600):
+        PRISM_STATE['busy'] = True
+
+        def work():
+            try:
+                inst = prism_installed_version()
+                latest, src = prism_latest_version() if inst else ('', '')
+                PRISM_STATE['data'] = {'installed': inst, 'latest': latest, 'source': src, 'tested': PRISM_TESTED,
+                                       'available': bool(inst and latest and vtuple(latest) > vtuple(inst)),
+                                       'untested': bool(latest and vtuple(latest) > vtuple(PRISM_TESTED))}
+            except ValueError as e:
+                PRISM_STATE['data'] = dict(PRISM_STATE['data'] or {}, error=str(e))
+            finally:
+                PRISM_STATE.update(t=time.time(), busy=False)
+        threading.Thread(target=work, daemon=True).start()
+    return PRISM_STATE['data']
+
+
+def _signed_by(exe, org):
+    """True when Windows says the file's signature is valid and its owner is org (O=... in the certificate)."""
+    try:
+        p = subprocess.run(['powershell', '-NoProfile', '-NonInteractive', '-Command',
+                            '$s = Get-AuthenticodeSignature -LiteralPath $env:MP_SIGNED; "$($s.Status)|$($s.SignerCertificate.Subject)"'],
+                           capture_output=True, text=True, timeout=60, creationflags=NOWIN, stdin=subprocess.DEVNULL,
+                           env=dict(os.environ, MP_SIGNED=exe))
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    status, _, subject = p.stdout.strip().partition('|')
+    return status == 'Valid' and ('O=%s,' % org) in subject + ','
+
+
+def install_prism():
+    """Download the newest official Prism installer, check its signature, open it (Prism's own windows; Windows asks
+    for permission) and wait for it; then the installed version is read again."""
+    def job(say, files):
+        latest, _ = prism_latest_version()
+        name = 'Prism_v%s.exe' % latest
+        exe = os.path.join(BASE, 'downloads', name)
+        files.append(exe)
+        size = 0
+        try:
+            with _http(PRISM_LATEST, 30) as r:                 # only the size, for the progress
+                size = int(r.headers.get('Content-Length') or 0)
+        except (OSError, ValueError):
+            pass
+        _download({'url': PRISM_LATEST, 'size': size, 'version': latest, 'sha256': None}, exe, say, 'Prism')
+        if not _signed_by(exe, 'Prism Software GmbH'):
+            return say('The downloaded installer is not signed by Prism Software; nothing was run. Use Get instead.', 'failed')
+        say('The Prism %s installer is open: close Prism, Unity and the DCC apps, then follow it. Windows asks once for permission.' % latest)
+        code = _run_elevated(exe, '', timeout_ms=3600000, verb='open', show=True)
+        if code is None:
+            return say('Windows was not allowed to start the installer. Press Update again and answer Yes.', 'failed')
+        now = prism_installed_version()
+        prism_update_state(force=True)
+        if vtuple(now) < vtuple(latest):
+            return say('The installer closed; Prism is still %s. Run Update again, or use Get.' % (now or 'not found'), 'failed')
+    _start_install('prism', 'Looking for the newest Prism…', job)
 
 
 # ------------------------------------------------------------------ installing Blender (free), the portable zip
@@ -722,6 +831,19 @@ def checklist(root, hunyuan_ready, unity, higgsfield, skipped, prism_project='')
     else:
         opt.append(_row('prism', 'Prism', 'ready', os.path.basename(os.path.dirname(os.path.dirname(pp))),
                         [_act('prism-pick', 'Change project…')], 'Team library'))
+    if pr:                                     # a newer Prism: say so on its row, with Update
+        up, inst = prism_update_state() or {}, INSTALLS.get('prism') or {}
+        row = opt[-1]
+        if inst.get('state') == 'running':
+            row['detail'] = inst.get('detail') or 'Updating Prism…'
+            row['actions'], row['busy'] = [], True
+        elif inst.get('state') == 'failed':
+            row['detail'], row['error'] = 'Prism update: ' + (inst.get('detail') or 'it stopped.'), True
+            row['actions'] = [_act('install:prism', 'Update Prism', True), _act('link:prism', 'Get')] + row['actions']
+        elif up.get('available'):
+            row['detail'] = 'Prism v%s is out (this computer has v%s)%s · %s' % (
+                up['latest'], up['installed'], '; not tried with MenaProp yet' if up.get('untested') else '', row['detail'])
+            row['actions'] = [_act('install:prism', 'Update Prism', True)] + row['actions']
     opt.append(_row('unity', 'Unity', 'ready' if unity.get('ok') else ('later' if 'unity' in skipped else 'off'),
                     unity.get('project') if unity.get('ok') else 'Point to your Unity project folder.',
                     [] if unity.get('ok') else [_act('unity-pick', 'Connect', True), _act('later:unity', 'Later')],

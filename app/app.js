@@ -2166,6 +2166,21 @@ $('vFull').onclick = () => { if (window.viewer) window.viewer.full(true); };
 window.addEventListener('viewer-ready', () => { keys.view = null; renderView(); });
 
 // ---------------- status + polling
+// a newer Prism Pipeline (machine.prism_update_state): a notice, Update (its official installer), how the update goes
+let LAST_ST = null;
+function prismChip(st) {
+  LAST_ST = st;
+  const ins = st.prism_install || {}, up = st.prism_update || {};
+  if (ins.state === 'running') return `<span class="chip warn" title="${esc(ins.detail || '')}"><i></i>Prism update: ${esc((ins.detail || 'running…').replace(/^(Downloading Prism [\d.]+… \d+%).*/, '$1').slice(0, 60))}</span>`;
+  if (ins.state === 'failed') return `<span class="chip bad" id="prismUpd" style="cursor:pointer" title="${esc(ins.detail || '')} (click to try again)"><i></i>Prism update stopped</span>`;
+  if (up.available) return `<span class="chip ok" id="prismUpd" style="cursor:pointer" title="This computer has Prism v${esc(up.installed)}${up.untested ? '; MenaProp is made with v' + esc(up.tested) + ', the new one is not tried with it yet' : ''}"><i></i>Prism v${esc(up.latest)} is out</span>`;
+  return '';
+}
+async function prismUpdate(st) {
+  const up = (st && st.prism_update) || {};
+  if (!await uiConfirm(`Update Prism Pipeline to v${up.latest || '?'}? (this computer has v${up.installed || '?'})\n\nThe app downloads Prism's official installer (about 350 MB), checks that it is signed by Prism Software, and opens it: close Prism, Unity and your 3D apps, then follow its windows. Windows asks once for permission.${up.untested ? `\n\nMenaProp is made with Prism v${up.tested}; publishing with the new one has not been tried yet.` : ''}`, 'Update')) return;
+  try { await api('/api/setup', {id: 'install:prism'}); keys.chips = null; refresh(); } catch (e) { alert(e.message); }
+}
 function chips(st) {
   const t = {connected: ['ok', 'Tripo'], 'needs-login': ['warn', 'Tripo: sign-in needed'], missing: ['bad', 'Tripo not added'],
              'no-claude': ['bad', 'Claude Code missing'], unknown: ['warn', 'Tripo ?'], null: ['', 'Tripo…']}[st.tripo] || ['', 'Tripo'];
@@ -2176,10 +2191,12 @@ function chips(st) {
     st.claude_found ? '' : `<span class="chip bad"><i></i>Claude Code missing</span>`,
     (t[0] === 'warn' && st.tripo !== 'unknown') || t[0] === 'bad' || !st.painter || !st.blender || !st.claude_found
       ? `<a class="chip" href="/?setup=1&t=${encodeURIComponent(TOKEN)}" style="text-decoration:none;cursor:pointer" title="Open the setup checklist">Open setup</a>` : '',
-    st.update && st.update.available ? `<span class="chip ok" id="updChip" style="cursor:pointer" title="${esc(st.update.notes || 'Open the new version')}"><i></i>v${esc(st.update.latest)} is out</span>` : ''].join('');
+    st.update && st.update.available ? `<span class="chip ok" id="updChip" style="cursor:pointer" title="${esc(st.update.notes || 'Open the new version')}"><i></i>v${esc(st.update.latest)} is out</span>` : '',
+    prismChip(st)].join('');
   if (keys.chips !== h) {
     $('chips').innerHTML = h; $('chips').hidden = !h; keys.chips = h; $('bellDot').hidden = !h; $('bellQuiet').hidden = !!h;
     if ($('updChip')) $('updChip').onclick = async () => { try { await api('/api/update', {action: 'open'}); } catch (e) { alert(e.message); } };
+    if ($('prismUpd')) $('prismUpd').onclick = () => prismUpdate(LAST_ST);
     if ($('tripoChip')) $('tripoChip').onclick = async () => { $('tripoChip').lastChild.textContent = 'Tripo…'; try { await api('/api/tripo-check', {}); } catch (e) {} keys.chips = null; refresh(); };
   }
 }
