@@ -5168,9 +5168,12 @@ class Handler(BaseHTTPRequestHandler):
             self._send(403, {'error': 'Cloudflare Access did not let this request in (or its team / AUD tag is not set on the PC).'})
             return True
         if u.path == '/manifest.json':
-            self._send(200, remote.MANIFEST, 'application/manifest+json')
+            self._send(200, remote.manifest(os.path.join(RES, 'logos', 'menaprop.png')), 'application/manifest+json')
             return True
-        if u.path in ('/app.css', '/app.js', '/viewer.js', '/ui.js', '/dropdown.js') or u.path.startswith(('/vendor/', '/fonts/', '/logos/')):
+        if u.path == '/sw.js':
+            self._send(200, remote.SW, 'text/javascript; charset=utf-8', {'Service-Worker-Allowed': '/'})
+            return True
+        if u.path in ('/app.css', '/app.js', '/viewer.js', '/ui.js', '/dropdown.js', '/winctl.js') or u.path.startswith(('/vendor/', '/fonts/', '/logos/')):
             return None                               # the page's own files
         dev = remote.device_for(self.headers, devices_path())
         if u.path == '/api/pair' and method == 'POST':
@@ -5217,8 +5220,7 @@ class Handler(BaseHTTPRequestHandler):
             html = (open(os.path.join(RES, page), encoding='utf-8').read()
                     .replace('__TOKEN__', '' if far else TOKEN).replace('__VER__', VERSION))
             if far:                                   # the companion page: no token, the cookie is the key
-                html = html.replace('<head>', '<head><script>window.MP_REMOTE = true;</script><link rel="manifest" href="/manifest.json">'
-                                    '<meta name="apple-mobile-web-app-capable" content="yes"><link rel="apple-touch-icon" href="/logos/menaprop.png">', 1)
+                html = html.replace('<head>', '<head><script>window.MP_REMOTE = true;</script>' + remote.LINKS, 1)
             return self._send(200, html, 'text/html; charset=utf-8',
                               {'Content-Security-Policy': "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self' blob: data:; frame-ancestors 'none'"})
         if u.path in ('/app.css', '/app.js', '/viewer.js', '/onboard.css', '/onboard.js', '/winctl.js', '/dropdown.js', '/ui.js'):        # the page's own code (no token needed)

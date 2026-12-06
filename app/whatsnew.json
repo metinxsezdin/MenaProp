@@ -2,6 +2,16 @@
  "about": "What's new, newest first. Shown once after an update (the versions newer than settings.json whatsnew_seen); the version number in the top bar and the bell open it again. A tip's target is a CSS selector the Show me button points at; how says where to find it when it is not on the screen.",
  "versions": [
   {
+   "version": "0.31.1",
+   "tips": [
+    {
+     "title": "Install it on Android",
+     "text": "The companion page can now be installed as an app on Android (Chrome: ⋮, Install app / Add to home screen) as well as on an iPad. On a phone it shows only what you need: the objects, the chat and the 3D view.",
+     "how": "Open the PC's companion address on the phone."
+    }
+   ]
+  },
+  {
    "version": "0.31.0",
    "tips": [
     {

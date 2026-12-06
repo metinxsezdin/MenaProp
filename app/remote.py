@@ -203,8 +203,8 @@ def set_cookie(key):
 
 
 PAIR_PAGE = """<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>MenaProp</title><link rel="manifest" href="/manifest.json"><meta name="apple-mobile-web-app-capable" content="yes">
-<link rel="apple-touch-icon" href="/logos/menaprop.png"><style>
+<title>MenaProp</title><link rel="manifest" href="/manifest.json" crossorigin="use-credentials"><meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#efc6b2"><link rel="apple-touch-icon" href="/logos/menaprop.png"><style>
 @font-face{font-family:Manrope;src:url(/fonts/Manrope.ttf) format("truetype");font-weight:200 800}
 html,body{height:100%;margin:0}body{display:grid;place-items:center;font:15px/1.5 Manrope,system-ui,sans-serif;color:#1f1d1b;
 background:radial-gradient(60% 55% at 0% 0%,#f6e1d6 0,transparent 70%),radial-gradient(60% 55% at 100% 100%,#f6e3da 0,transparent 70%),#efc6b2}
@@ -225,9 +225,44 @@ document.getElementById('go').onclick = async () => {
 };
 </script></html>"""
 
-MANIFEST = {'name': 'MenaProp', 'short_name': 'MenaProp', 'start_url': '/', 'display': 'standalone',
-            'background_color': '#ececec', 'theme_color': '#efc6b2',
-            'icons': [{'src': '/logos/menaprop.png', 'sizes': '512x512', 'type': 'image/png'}]}
+# The web app manifest. Behind Cloudflare Access every request needs the login cookie: the page asks for the manifest
+# with it (crossorigin="use-credentials"), and the icons are inside the manifest (data: URLs), so Android never has to
+# fetch them on its own (without the cookie they came back as the login page: "this app cannot be installed").
+_MANIFEST = {}
+
+
+def manifest(logo_png):
+    if not _MANIFEST:
+        import base64
+        import io
+        from PIL import Image
+
+        def png(img):
+            b = io.BytesIO()
+            img.save(b, 'PNG', optimize=True)
+            return 'data:image/png;base64,' + base64.b64encode(b.getvalue()).decode()
+        logo = Image.open(logo_png).convert('RGBA')
+        icons = [{'src': png(logo.resize((n, n), Image.LANCZOS)), 'sizes': '%dx%d' % (n, n), 'type': 'image/png',
+                  'purpose': 'any'} for n in (192, 512)]
+        for n in (192, 512):                         # maskable: the logo inside the safe circle on the brand colour
+            bg = Image.new('RGBA', (n, n), (239, 198, 178, 255))
+            k = int(n * 0.62)
+            bg.alpha_composite(logo.resize((k, k), Image.LANCZOS), ((n - k) // 2, (n - k) // 2))
+            icons.append({'src': png(bg), 'sizes': '%dx%d' % (n, n), 'type': 'image/png', 'purpose': 'maskable'})
+        _MANIFEST.update({'id': '/', 'name': 'MenaProp', 'short_name': 'MenaProp', 'description': 'MenaProp companion',
+                          'start_url': '/', 'scope': '/', 'display': 'standalone',
+                          'background_color': '#ececec', 'theme_color': '#efc6b2', 'icons': icons})
+    return _MANIFEST
+
+
+# a service worker with a fetch handler: what Android's "Install app" looks for; it passes every request through
+SW = """self.addEventListener('install', () => self.skipWaiting());
+self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));
+self.addEventListener('fetch', () => {});
+"""
+LINKS = ('<link rel="manifest" href="/manifest.json" crossorigin="use-credentials">'
+         '<meta name="theme-color" content="#efc6b2"><meta name="mobile-web-app-capable" content="yes">'
+         '<meta name="apple-mobile-web-app-capable" content="yes"><link rel="apple-touch-icon" href="/logos/menaprop.png">')
 
 
 # ------------------------------------------------------------------ the tunnel (cloudflared, run by the app)

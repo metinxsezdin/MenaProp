@@ -2965,6 +2965,7 @@ function remoteSync() {
 }
 if (REMOTE) {
   document.body.classList.add('remote');
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});   // "Install app" on Android
   // iPhone notch / home-indicator safe areas, enabled for companion devices only so desktop index.html stays unchanged
   const vp = document.querySelector('meta[name="viewport"]');
   if (vp && !/viewport-fit/.test(vp.content)) vp.content += ', viewport-fit=cover';
@@ -3061,7 +3062,11 @@ function remoteBar(c) {
   let b = document.getElementById('remoteBar');
   if (!b) { b = document.createElement('div'); b.id = 'remoteBar'; const tb = document.querySelector('.topbar'); tb ? tb.after(b) : document.body.appendChild(b); }
   const others = (c.pcs || []).filter(p => p.host !== c.here);
-  const h = `<span>Companion · <b>${esc(location.hostname)}</b></span>${others.length ? `<select id="pcSwitch" data-native><option value="">Another PC…</option>${others.map(p => `<option value="${esc(p.host)}"${p.open ? '' : ' disabled'}>${esc(p.machine)}${p.open ? '' : ' (closed)'}</option>`).join('')}</select>` : ''}`;
+  const bs = document.querySelector('.brand span');            // which PC this is: small, under the name
+  if (bs && bs.dataset.pc !== location.hostname) { bs.dataset.pc = location.hostname; bs.textContent = 'on ' + location.hostname.split('.')[0]; }
+  if (!others.length) { b.hidden = true; return; }                 // one PC: no switcher bar
+  b.hidden = false;
+  const h = `<span>Other PC</span>${others.length ? `<select id="pcSwitch" data-native><option value="">Another PC…</option>${others.map(p => `<option value="${esc(p.host)}"${p.open ? '' : ' disabled'}>${esc(p.machine)}${p.open ? '' : ' (closed)'}</option>`).join('')}</select>` : ''}`;
   if (b.dataset.k !== h) { b.innerHTML = h; b.dataset.k = h; const s = $('pcSwitch'); if (s) s.onchange = () => { if (s.value) location.href = 'https://' + s.value + '/'; }; }
 }
 function chips(st) {

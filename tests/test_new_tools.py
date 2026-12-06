@@ -1052,6 +1052,22 @@ class Companion(Clean):
         server.companion_act({'action': 'remove', 'id': devs[0]['id']})
         self.assertEqual(self.req('GET', '/api/state', cookie=key)[0], 403)              # removed: locked out
 
+    def test_android_can_install_it(self):
+        st, m, hd = self.req('GET', '/manifest.json')
+        self.assertEqual(st, 200)
+        self.assertIn('manifest', hd.get('Content-Type', ''))
+        self.assertEqual((m['display'], m['start_url'], m['scope']), ('standalone', '/', '/'))
+        sizes = {(i['sizes'], i['purpose']) for i in m['icons']}
+        self.assertTrue({('192x192', 'any'), ('512x512', 'any'), ('512x512', 'maskable')} <= sizes)
+        self.assertTrue(all(i['src'].startswith('data:image/png;base64,') for i in m['icons']))   # no fetch of its own
+        st, sw, _ = self.req('GET', '/sw.js')
+        self.assertEqual(st, 200)
+        self.assertIn("addEventListener('fetch'", sw)
+        key = self.pair()
+        st, page, _ = self.req('GET', '/', cookie=key)
+        self.assertIn('rel="manifest" href="/manifest.json" crossorigin="use-credentials"', page)
+        self.assertEqual(self.req('GET', '/manifest.json', access=False)[0], 403)        # still behind Access
+
     def test_pairing_codes_are_one_time_and_limited(self):
         self.assertEqual(self.req('POST', '/api/pair', {'code': '123456'})[0], 400)       # no code open
         code = self.remote.pair_start()['code']

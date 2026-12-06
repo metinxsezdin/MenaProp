@@ -1648,3 +1648,12 @@ body.remote .dlgwin{max-height:calc(var(--vvh,100dvh) - 24px)}
 }
 /* a companion device may not change materials or start paid jobs from these buttons (app/remote.py) */
 body.remote #tabMat,body.remote [data-pane="mat"],body.remote [data-hfuse],body.remote .cloud[data-cloud]{display:none!important}
+/* companion page: only what a phone / iPad needs (desktop-only parts and calls a companion may not make are hidden) */
+body.remote #plib,body.remote [title^="A new folder"],body.remote .hbtn.star,body.remote .cbar,body.remote #topSearch{display:none!important}
+body.remote .brand span{font-size:11px}
+body.remote .cardhead > :first-child:not(#ctabs){display:none}
+@media (max-width:820px){
+  body.remote #remoteBar{position:static;transform:none;margin:0 12px;padding:4px 10px;background:none;color:var(--muted);box-shadow:none;font-size:12px;justify-content:flex-end}
+  body.remote #remoteBar select{background:#fff;border:1px solid var(--line)}
+}
+body.remote .side,body.remote .chat,body.remote .view{animation:none!important}     /* tab switches are instant on a phone */
