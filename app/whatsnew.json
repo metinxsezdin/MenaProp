@@ -2,6 +2,22 @@
  "about": "What's new, newest first. Shown once after an update (the versions newer than settings.json whatsnew_seen); the version number in the top bar and the bell open it again. A tip's target is a CSS selector the Show me button points at; how says where to find it when it is not on the screen.",
  "versions": [
   {
+   "version": "0.32.0",
+   "tips": [
+    {
+     "title": "Grunge",
+     "text": "Material tab (Designer sliders), Grunge: a noise breaks the oxide in the hollows into patches, chips the polished edges and can lay light dirt over the surface, like the grunge in Naci's smart material. Patch size, sharpness, edge wear and dirt each have a slider; a change takes seconds, no credits.",
+     "target": "#tabMat",
+     "how": "Select a finished object, Material tab, Designer sliders, Grunge."
+    },
+    {
+     "title": "Phone page, every screen",
+     "text": "On a phone the companion page keeps refreshing (it stopped after the first load before), nothing is wider than the screen, the full viewer's controls fit, and buttons that only work on the PC are not shown.",
+     "how": "Open the companion page on the phone."
+    }
+   ]
+  },
+  {
    "version": "0.31.2",
    "tips": [
     {

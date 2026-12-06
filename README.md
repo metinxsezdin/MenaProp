@@ -482,6 +482,16 @@ bake, the material and the maps again, a few minutes, no credits; `POST /api/job
 view), without the grid, axes or size box, saved in the object's `shots/` folder: **GIF** (48 frames at 480 px wide,
 looping, ImageMagick puts them together) or **Video** (WebM, the view's own size, 8 s, recorded by the window).
 
+## Grunge (Designer material, 0.32.0)
+
+Naci's smart material breaks the oxide up with a grunge noise (its Oxide_Cavities mask builder). The Designer material
+does the same with a noise texture `run_prop.grunge_png` makes per prop (tileable fractal value noise, 1024 px,
+`substance/_grunge_s<scale>_r<seed>.png`, made once and reused), the graph's fourth input (`input_3`): **grunge_amount**
+breaks the oxide in the recesses into patches, **grunge_contrast** (soft clouds to sharp spots; run_prop turns it into
+the noise levels `grunge_low` / `grunge_high`), **grunge_scale** (patch size), **grunge_seed** (another pattern),
+**edge_wear** (chips in the polished edges), **dirt_amount** / **dirt_color** (light dirt over the surface, off by
+default). The graph is rebuilt with `designer/build_prop_material.py` (Designer hidden, through its MCP).
+
 ## Archive and delete
 
 **Archive** (object menu "Archive", the selection bar, or an asset page): the prop leaves the library here and is

@@ -1664,3 +1664,43 @@ body.remote .side,body.remote .chat,body.remote .view{animation:none!important} 
   body.remote .topbar{flex-wrap:nowrap}
   body.remote .topbar .sp{flex:1}
 }
+/* ---- companion page on a phone, second pass (2026-12-07): nothing wider than the screen, nothing that cannot work */
+body.remote #thread{overflow-x:hidden}
+body.remote #thread .msgtxt,body.remote #thread .note,body.remote #thread .det,body.remote #thread .card,
+body.remote .vpane,body.remote .stats{overflow-wrap:anywhere;word-break:break-word}
+body.remote .card.rig .rrow{display:flex;flex-wrap:wrap}
+body.remote .card.rig .rrow img{min-width:0;width:calc(33.3% - 6px)}
+body.remote .rrow img{max-width:100%}
+body.remote .card{max-width:100%;box-sizing:border-box}
+body.remote [data-act="masterclear"],body.remote [data-unity],body.remote [data-padd],body.remote [data-premove],
+body.remote #vtabs [data-tab="history"],body.remote [data-pane="prism"] .cta,body.remote [data-pane="prism"] [data-act="prismform"]{display:none!important}
+body.remote .nrow .nchk{width:22px!important;height:22px!important;min-width:0!important;min-height:0!important;margin:9px}
+body.remote .nfil .link{white-space:nowrap}
+@media (max-width:820px){
+  body.remote .m{max-width:100%}
+  body.remote #thread .m.ai,body.remote #thread .msg.ai{padding-left:0}
+}
+body.remote [data-prismsend]{display:none!important}   /* sending to Prism is not open to a companion */
+body.remote .brand > span{display:none}
+#pcName{display:block;font-size:11px;color:var(--muted);line-height:1.2}
+@media (max-width:820px){
+  body.remote .m.assistant{padding-left:30px}
+  body.remote .m.assistant::before{width:22px;height:22px;background-size:12px}
+}
+/* the full viewer on a companion phone: no buttons that cannot work there (shot, turntable, send), the bottom row
+   (turntable controls, the ask box) stacked full width instead of overlapping the stats and the axis gizmo */
+body.remote #fvShot,body.remote #fvShare,body.remote button#fvTurn,body.remote #fv .fvver,body.remote #fvAskSub{display:none!important}
+@media (max-width:820px){
+  body.remote #fv .fvstats,body.remote #fv .fvgizmo{display:none!important}
+  body.remote #fv .fvturn{left:12px!important;right:12px!important;width:auto!important;bottom:calc(12px + env(safe-area-inset-bottom))!important}
+  body.remote #fv .fvask{left:12px!important;right:12px!important;width:auto!important;bottom:calc(78px + env(safe-area-inset-bottom))!important}
+  body.remote #fv .fvcams{min-width:0;flex:1;overflow-x:auto;scrollbar-width:none}
+  body.remote #fv .fvshade{left:12px!important;right:12px!important;transform:none!important;overflow-x:auto;scrollbar-width:none}
+}
+body.remote [data-import],body.remote [data-newfor],body.remote [data-arch],body.remote [data-delasset]{display:none!important}   /* asset page actions: on the PC only */
+body.remote #vedit{display:none!important}   /* opening Blender / ZBrush / Painter is for the PC */
+body.remote .nhint{display:none}                                 /* keyboard hints mean nothing on a touch screen */
+@media (max-width:820px){
+  body.remote .wndlg .wnt{flex-direction:column;align-items:stretch}
+  body.remote .wndlg .wnt .btn{align-self:flex-start}
+}

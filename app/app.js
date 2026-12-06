@@ -2284,6 +2284,7 @@ function sizeText(b) {
 }
 function renderHistory(j) {
   const pane = $('histpanel');
+  if (REMOTE) { pane.innerHTML = '<div class="empty">The history is on the PC.</div>'; return; }
   if (!j) { pane.innerHTML = '<div class="empty">Select an object</div>'; return; }
   if (vtab === 'history') histLoad(j);
   const d = HIST.for === j.id ? HIST.data : null, busy = running(j) || j.status === 'queued';
@@ -2578,6 +2579,7 @@ const MAT_LABELS = Object.fromEntries(MAT_GROUPS.flatMap(g => g[1]).map(r => [r[
 let matDraft = null;          // {id, values} while the user is editing
 let LOOKS = [];               // the material library (app/looks.py): saved Designer looks
 async function loadLooks() {
+  if (REMOTE) { LOOKS = []; return; }            // the looks library is not open to a companion device
   try { LOOKS = (await api('/api/looks', {action: 'list'})).looks || []; } catch (e) { LOOKS = []; }
   keys.mat = null; const j = current(); if (j && !Object.keys(matChanges(j)).length) renderMaterial(j, true);
 }
@@ -3065,8 +3067,11 @@ function remoteBar(c) {
   let b = document.getElementById('remoteBar');
   if (!b) { b = document.createElement('div'); b.id = 'remoteBar'; const tb = document.querySelector('.topbar'); tb ? tb.after(b) : document.body.appendChild(b); }
   const others = (c.pcs || []).filter(p => p.host !== c.here);
-  const bs = document.querySelector('.brand span');            // which PC this is: small, under the name
-  if (bs && bs.dataset.pc !== location.hostname) { bs.dataset.pc = location.hostname; bs.textContent = 'on ' + location.hostname.split('.')[0]; }
+  const brand = document.querySelector('.brand');              // which PC this is: small, under the name (a span of its
+  if (brand && !document.getElementById('pcName')) {             // own: the version number #ver must stay in the page)
+    const pc = document.createElement('small'); pc.id = 'pcName'; pc.textContent = 'on ' + location.hostname.split('.')[0];
+    brand.appendChild(pc);
+  }
   if (!others.length) { b.hidden = true; return; }                 // one PC: no switcher bar
   b.hidden = false;
   const h = `<span>Other PC</span>${others.length ? `<select id="pcSwitch" data-native><option value="">Another PC…</option>${others.map(p => `<option value="${esc(p.host)}"${p.open ? '' : ' disabled'}>${esc(p.machine)}${p.open ? '' : ' (closed)'}</option>`).join('')}</select>` : ''}`;
@@ -3155,6 +3160,7 @@ $('topQ').addEventListener('keydown', e => {
 $('topPop').addEventListener('mousedown', e => { const b = e.target.closest('[data-go]'); if (b) { e.preventDefault(); topGo(b.dataset.go); } });
 document.addEventListener('click', e => { if (!e.target.closest('.swrap')) $('topPop').hidden = true; });
 document.addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); $('topQ').focus(); $('topQ').select(); } });
+let refreshFails = 0;
 async function refresh() {
   try {
     const st = await api('/api/state');
@@ -3164,7 +3170,10 @@ async function refresh() {
     if (st.prism_lib && st.prism_lib.rev !== PLIB.rev) loadLibrary(false);
     if (sel !== 'new' && sel !== 'master' && !/^(asset|cmp):/.test(sel || '') && !current()) sel = JOBS.length ? 'master' : 'new';
     render();
+    refreshFails = 0;
   } catch (e) {
+    // one lost request (a phone on a weak connection) is not "closed": say so only when it keeps failing
+    if (++refreshFails < 3 && !updInstalling) return;
     $('chips').hidden = false;
     $('chips').innerHTML = updInstalling ? `<span class="chip ok"><i></i>Updating… MenaProp opens again in a minute</span>`
       : `<span class="chip bad"><i></i>The app is closed: open MenaProp again</span>`;
