@@ -2,6 +2,16 @@
  "about": "What's new, newest first. Shown once after an update (the versions newer than settings.json whatsnew_seen); the version number in the top bar and the bell open it again. A tip's target is a CSS selector the Show me button points at; how says where to find it when it is not on the screen.",
  "versions": [
   {
+   "version": "0.32.1",
+   "tips": [
+    {
+     "title": "Full viewer on a phone",
+     "text": "On a phone the full viewer has one flat background that the top and bottom system bars continue (dark when the dark background is on).",
+     "how": "Open an object's full viewer on the phone."
+    }
+   ]
+  },
+  {
    "version": "0.32.0",
    "tips": [
     {

@@ -1704,3 +1704,6 @@ body.remote .nhint{display:none}                                 /* keyboard hin
   body.remote .wndlg .wnt{flex-direction:column;align-items:stretch}
   body.remote .wndlg .wnt .btn{align-self:flex-start}
 }
+/* the full viewer on a companion phone: one flat background the system bars (theme colour #ececec) continue */
+body.remote .fview:not([data-look="dark"]){background:#ececec!important}
+body.remote .fview:not([data-look="dark"]) .fvbg,body.remote .fview:not([data-look="dark"]) .fvvig{display:none}

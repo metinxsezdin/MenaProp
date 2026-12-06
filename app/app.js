@@ -2971,6 +2971,12 @@ function remoteSync() {
 if (REMOTE) {
   document.body.classList.add('remote');
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});   // "Install app" on Android
+  // the top system bar follows the full viewer when its dark background is on (the page's grey otherwise)
+  const themeMeta = document.querySelector('meta[name="theme-color"]'), fvEl = $('fv');
+  if (themeMeta && fvEl) new MutationObserver(() => {
+    const dark = !fvEl.hidden && fvEl.dataset.look === 'dark';
+    themeMeta.content = dark ? '#1a1a1a' : '#ececec';
+  }).observe(fvEl, {attributes: true, attributeFilter: ['hidden', 'data-look', 'class']});
   // iPhone notch / home-indicator safe areas, enabled for companion devices only so desktop index.html stays unchanged
   const vp = document.querySelector('meta[name="viewport"]');
   if (vp && !/viewport-fit/.test(vp.content)) vp.content += ', viewport-fit=cover';
