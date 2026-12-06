@@ -236,6 +236,18 @@ object's paid jobs. Uses the app's Higgsfield connection, which may make only th
 Tried on 2026-12-06 with the lotus ship (sea, sky, reflections and sparks gone, about 35 seconds). Results vary
 between runs (one put a light grey background and completed the hull under the water line), which is why you pick.
 
+**Flatten: parts sheet** (`prompts/flatten_prompt.txt`): a third look in the clean image bar that redraws the object as
+a flat modular parts sheet on pure white (each main piece once, front-on or unrolled), which Tripo models more cleanly.
+Its prompt needs a piece list at the end: **Find the pieces (Claude, free)** sends the image to Claude read-only
+(`POST /api/clean {action: 'pieces'}`, no credits, about a minute) and writes the `Pieces of this object (exactly N): ...`
+line under the base prompt, which stays editable; making a flatten sheet without that line asks first. A material
+selector switches the prompt's material paragraph between **Oxidized silver** (default) and **Clay grey** (the matte
+light grey primer and lighting of `prompts/clay_render_prompt.txt`, keeping the pure white background). Steps can be
+chained (for example image → clay render → flatten): after **Use the clean image**, **Another step on this image…**
+opens the bar again on the current result while keeping the very first original image as the concept. In **Higgsfield
+prompt…**, **Clay render prompt** and **Flatten prompt** load those prompts into the box, and for flatten **Find the
+pieces** runs the piece finder on the object's source image and appends the line.
+
 **Cut out (BEN2, free)** comes first in that list and is the default; it is there also without Higgsfield. BEN2
 (Background Erase Network 2, Prama LLC, MIT licence; `app/ben2.py`) finds the prop on this computer and cuts it out:
 the pixels of the prop stay as they are (nothing is redrawn), it is cropped, centred on a square white canvas with a
@@ -302,6 +314,12 @@ also exports the mesh maps, so the switch is quick. Objects made before 2026-12-
   Note. With sharing on they are one list for the whole team (`app_notes.json` in the shared objects folder),
   otherwise on this computer. **Copy open notes** copies them as a list, for example to give them to Claude Code when
   working on the app.
+- **Drafts, editing and chat shortcuts**: each note composer keeps an automatic draft in `localStorage` (text and
+  kind) while you type, so closing the window, a list redraw or a restart never loses it; adding the note clears the
+  draft. Editing a note opens a multi-line dialog (Ctrl+Enter saves, Escape / Cancel discards) where App notes can also
+  change kind (Bug / Idea / Note). In any chat (an object's chat or the main chat), `/bug `, `/idea ` or `/note `
+  followed by text adds straight to App notes without messaging Claude (from an object's chat, `(from <object name>)`
+  is appended); all three also appear at the top of the `/` command menu.
 - **A plan from the app notes** (0.28.0, `app/notes_plan.py`): the **Plan** tab of App notes. **Plan with Claude**
   gives Claude the open notes; it may read the app's files (README, app/) but edit, write, Bash, PowerShell and agents
   are blocked, so it changes and runs nothing; no credits, a few minutes, in the background. It answers with work
@@ -436,6 +454,14 @@ candidates and scratch work are not copied. Each variation is its own Prism asse
 (`Props/Nav/compass1_worn`), then gets its material run (seconds, no credits). A copy takes as much disk as the
 original's folder (the dialog says how much, typically 300-400 MB at 4K).
 
+**Rename…** (⋯ menu of a finished or stopped object on this computer; `POST /api/jobs/<id>/rename`, `variants.rename_run`):
+renames the object in place — its name in the app, its run folder, the files and folders inside that start with the old
+name, and the paths and names inside its records (`pair.json`, `summary.json`, material records, the job record). Version
+store blobs (`versions/store/`) are named by hash and stay as they are. An object never sent to Prism gets the new name
+as the last part of its Prism asset path; an object already sent to Prism keeps its Prism asset and product names so
+existing Unity links do not break. Refused while the object is busy, when its working files are on another computer, or
+when a file in its folder is open in another program (nothing is changed if the folder cannot move).
+
 **Texture budget** (full viewer → Stats): the texel density of the textured main mesh (pixels per metre: map size ×
 √(UV area used / surface area)), the share of UV space used, and against a target (256 / 512 / 1024 / 2048 px/m,
 512 by default, remembered) the map size that is enough, with **Make it 1K / 2K / 4K** (a re-run at that size: the
@@ -541,6 +567,9 @@ missing, the app starts a new Claude session and gives it the written conversati
 - Logic: `app/shared.py`; tests: `tests/test_shared.py`.
 
 ## The window
+
+The frameless window resizes from all four edges and all four corners (disabled while maximised; minimum size 900 × 620,
+where the top bar, columns and dialogs stay compact and scrollable).
 
 **Left: the library.** It shows the Prism project: asset folders, assets, products and versions (read in the
 background; about 10-20 s on the network drive, refreshed every 5 minutes, after a publish, and with the ↻ button).

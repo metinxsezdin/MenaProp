@@ -1590,6 +1590,70 @@ def variants_act(j, d):
     return {'made': made}
 
 
+def rename_job(j, name):
+    """POST /api/jobs/<id>/rename {name}: rename an object in place — its name, folder, files and records.
+    An object already sent to Prism keeps its Prism asset and product names so Unity links do not break."""
+    partial_guard(j)
+    if j['status'] in ('queued', 'tripo', 'pipeline') or j['id'] in CHAT_BUSY or j['id'] in UNITY_BUSY \
+            or j['id'] in EXPORT_BUSY or j['id'] in CAND_BUSY:
+        raise ValueError('%s is busy right now; rename it when it is done.' % j['name'])
+    new = str(name or '').strip()
+    if not re.fullmatch(r'[A-Za-z0-9_]{1,60}', new):
+        raise ValueError('The asset name can only have letters, digits and _ (60 at most).')
+    old = j['name']
+    if new == old:
+        raise ValueError('This object is already called %s.' % new)
+    if any(x is not j and x['name'].lower() == new.lower() for x in JOBS):
+        raise ValueError('There is already an object called %s.' % new)
+    src = j['out_dir']
+    dst = variants.rename_dir(src, old, new)
+    if any(x is not j and os.path.normcase(os.path.normpath(x.get('out_dir') or '')) == os.path.normcase(os.path.normpath(dst))
+           for x in JOBS):
+        raise ValueError('The folder for %s exists already.' % new)
+    variants.rename_run(src, old, dst, new)
+    rw = lambda v: json.loads(variants.rewrite(json.dumps(v), src, dst, old, new))   # noqa: E731
+    # preserve identity, history prose, external links (Prism when published, variant/import origin)
+    keep = {'id', 'name', 'out_dir', 'prism', 'prism_asset', 'prism_defaults', 'variant_of', 'imported',
+            'chat', 'log', 'notes', 'home', 'writer', 'created', 'updated', 'finished', 'status', 'step',
+            'mode', 'provider', 'cloud', 'higgsfield', 'clean_image', 'threads', 'costs'}
+    patch = {'name': new, 'out_dir': dst}
+    for k, v in j.items():
+        if k not in keep and v is not None:
+            patch[k] = rw(v)
+    if j.get('chat'):
+        chat_copy = json.loads(json.dumps(j['chat']))
+        for m in chat_copy:
+            if isinstance(m, dict):
+                if isinstance(m.get('image'), str):
+                    m['image'] = rw(m['image'])
+                p = (m.get('action') or {}).get('params')
+                if isinstance(p, dict):
+                    for pk in ('image', 'texture_image'):
+                        if isinstance(p.get(pk), str):
+                            p[pk] = rw(p[pk])
+        patch['chat'] = chat_copy
+    if not j.get('prism'):
+        if j.get('prism_asset'):
+            pa = j['prism_asset'].rstrip('/').split('/')
+            pa[-1] = new
+            patch['prism_asset'] = '/'.join(pa)
+        if isinstance(j.get('prism_defaults'), dict):
+            pd = dict(j['prism_defaults'])
+            if pd.get('asset_path'):
+                pa = pd['asset_path'].rstrip('/').split('/')
+                pa[-1] = new
+                pd['asset_path'] = '/'.join(pa)
+            if pd.get('product'):
+                pd['product'] = variants.renamed(pd['product'], old, new)
+            patch['prism_defaults'] = pd
+    update(j, **patch)
+    log(j, 'Renamed from %s to %s' % (old, new))
+    chat_note(j, 'Renamed from %s to %s' % (old, new))
+    if j.get('cloud'):
+        SHARE_WAKE.set()
+    return {'ok': True, 'name': new, 'out_dir': dst}
+
+
 def version_glb(j, n):
     """The viewer's GLB of version n: made from its stored low and maps on the first look, then kept in the store."""
     src, glb = versions.sources(j['out_dir'], n), versions.glb_path(j['out_dir'], n)
@@ -3703,7 +3767,46 @@ CLEAN_PRICES = {}
 # the looks of the clean image (2026-12-07, Naci: "pink-background version with an editable prompt"): the prompt of
 # each is a file in prompts/; the team's own edit of a look's prompt is kept in settings "clean_prompts" (Reset = file)
 CLEAN_LOOKS = [('white', 'Clean, white background', 'clean_prop_prompt.txt'),
-               ('clay', 'Clay render: grey, pink background', 'clay_render_prompt.txt')]
+               ('clay', 'Clay render: grey, pink background', 'clay_render_prompt.txt'),
+               ('flatten', 'Flatten: parts sheet', 'flatten_prompt.txt')]
+
+
+# piece-splitter instruction for the flatten look (prompts/flatten_sheet_prompt.md, v7.1): Claude reads the concept
+# image and answers with one line "Pieces of this object (exactly N): ..." to append to the flatten base prompt
+FLATTEN_PIECES_PROMPT = (
+    'Read the image file at %s first.\n\n'
+    'You are helping a 3D artist. The attached image is a concept render of one game prop. '
+    'First decide what the object really is and how THIS object is built (a chest is boards, lid and metal fittings; '
+    'a mirror is a frame and a stand; a lantern is a cage, bands and a dome; every object has its own logic), '
+    'then list only its MAIN modular pieces, the big parts a 3D artist models one by one and assembles, '
+    'so an image model can draw them as a flat parts sheet. Fewer, bigger pieces are better: usually 3 to 6, never more than 8. '
+    'Rules: a piece that repeats is listed once; a mirror-symmetric piece (like one arm of a beam) is listed as one half; '
+    'ornament, carving, relief, gems and small knobs stay ON the piece they belong to and are never separate pieces; '
+    'one structural part is one piece, never split into segments; '
+    'leave out thin parts completely (chains, ropes, cords, strings, wires, hooks, thin rods) and small connecting fittings '
+    '(hangers, clasps, links, rings that only join parts); leave out light, flame, glass, liquid. '
+    'After each piece write how it is drawn: (front view) = seen straight on from the side that shows its outline and '
+    'ornament best, keeping its curves; use this for flat panels, pillars, arms, beams, handles, frames, bowls, bases, '
+    'ornaments and anything curvy. (unrolled) = cut along a seam and pressed flat; use it only for a band, ring or sleeve '
+    'whose ornament runs all the way around, or a dome or curved lid that must become a flat sector. Most pieces are (front view). '
+    'Name each piece by what it is and say where it starts and ends when that is not obvious. '
+    'The examples below only show the FORMAT and the kind of reasoning; never copy their pieces, take the pieces from the object in the image. '
+    'Balance scale: Pieces of this object (exactly 5): 1. one half of the beam with its scroll end (front view), '
+    '2. the central pillar with its carved relief, from the beam joint down to the collar above the base (front view), '
+    '3. the top orb (front view), 4. one pan (front view), 5. the base, from the collar to the foot (front view). '
+    'Treasure chest: Pieces of this object (exactly 5): 1. the front board with its carving (front view), '
+    '2. one side board (front view), 3. the curved lid surface (unrolled), 4. one corner bracket (front view), '
+    '5. the lock plate with its keyhole (front view). '
+    'Standing mirror: Pieces of this object (exactly 3): 1. one half of the ornate frame, top to bottom (front view), '
+    '2. the crest ornament on top of the frame (front view), 3. one foot of the stand (front view). '
+    'Reply with ONE line only, in English, exactly in this form and nothing else:\n'
+    'Pieces of this object (exactly N): 1. ..., 2. ..., 3. ...'
+)
+FLATTEN_PIECES_SCHEMA = {
+    'type': 'object',
+    'properties': {'line': {'type': 'string'}},
+    'required': ['line'],
+}
 
 
 def clean_look_default(look):
@@ -3721,8 +3824,95 @@ def clean_prompt(look='white'):
     return saved if isinstance(saved, str) and saved.strip() else clean_look_default(look)
 
 
+def flatten_material_para(mat='silver'):
+    """The Material paragraph of the flatten prompt: antique oxidized silver (from flatten_prompt.txt), or clay grey
+    (the Material + Lighting paragraphs of clay_render_prompt.txt, keeping flatten's pure white background)."""
+    if mat == 'clay':
+        ps = [p.strip() for p in re.split(r'\n\s*\n', clean_look_default('clay')) if p.strip().startswith(('Material:', 'Lighting:'))]
+        if ps:
+            return ' '.join(ps)
+        return ('Material: plain matte light grey primer on every piece, like unpainted resin. One uniform grey, no colour, no metal, '
+                'no shine, no reflections, no specular highlights. Lighting: soft, even, diffuse studio light from the front, slightly '
+                'from the upper left. Gentle form shading and soft ambient occlusion in every recess. No cast shadows, no drop shadows.')
+    ps = [p.strip() for p in re.split(r'\n\s*\n', clean_look_default('flatten')) if p.strip().startswith('Material:')]
+    return ps[0] if ps else ''
+
+
+def flatten_prompt_material(text, mat='silver'):
+    """Swap the Material paragraph of a flatten prompt between oxidized silver and clay grey, leaving the rest intact."""
+    rep = flatten_material_para(mat)
+    if not rep:
+        return text
+    parts = re.split(r'\n\s*\n', str(text or '').strip())
+    for i, p in enumerate(parts):
+        if p.strip().startswith('Material:'):
+            parts[i] = rep
+            break
+    return '\n\n'.join(parts)
+
+
 def clean_looks():
-    return [{'id': k, 'label': lbl, 'prompt': clean_prompt(k), 'default': clean_look_default(k)} for k, lbl, _ in CLEAN_LOOKS]
+    out = []
+    for k, lbl, _ in CLEAN_LOOKS:
+        row = {'id': k, 'label': lbl, 'prompt': clean_prompt(k), 'default': clean_look_default(k)}
+        if k == 'flatten':
+            row['materials'] = {'silver': flatten_material_para('silver'), 'clay': flatten_material_para('clay')}
+        out.append(row)
+    return out
+
+
+def clean_pieces(d):
+    """POST /api/clean {action: 'pieces', image | higgsfield_id | (job, file)}: Claude (read-only) lists the object's
+    main modular pieces as one line for the flatten parts sheet prompt. Free, takes a minute."""
+    if d.get('job'):
+        j = job(str(d.get('job')))
+        if not j:
+            raise ValueError('Object not found.')
+        rel = object_image(j, d.get('file'))
+        p = os.path.join(j['out_dir'], rel)
+        with open(p, 'rb') as f:
+            data = f.read(20 * 1024 * 1024 + 1)
+        if len(data) > 20 * 1024 * 1024:
+            raise ValueError('The image is over the 20 MB limit.')
+        ext = os.path.splitext(p)[1].lower().lstrip('.').replace('jpeg', 'jpg')
+    elif d.get('higgsfield_id'):
+        src = HF['urls'].get(str(d['higgsfield_id']))
+        if not src:
+            raise ValueError('Pick the Higgsfield image again.')
+        data = hf_fetch(src['url'])
+        ext = src['url'].lower().split('?')[0].rsplit('.', 1)[-1].replace('jpeg', 'jpg')
+    else:
+        m = re.match(r'data:image/(png|jpeg|webp);base64,(.+)', str(d.get('image', '')), re.S)
+        if not m:
+            raise ValueError('The image must be PNG, JPG or WebP.')
+        data = base64.b64decode(m.group(2))
+        if len(data) > 20 * 1024 * 1024:
+            raise ValueError('The image is over the 20 MB limit.')
+        ext = m.group(1).replace('jpeg', 'jpg')
+    ext = ext if ext in ('png', 'jpg', 'webp') else 'png'
+    exe = tripo_agent.find_claude()
+    if not exe:
+        raise ValueError('Claude Code was not found on this computer.')
+    tmp_dir = os.path.join(APP_DIR, 'tmp')
+    os.makedirs(tmp_dir, exist_ok=True)
+    tmp = os.path.join(tmp_dir, 'pieces_%s.%s' % (uuid.uuid4().hex[:10], ext))
+    with open(tmp, 'wb') as f:
+        f.write(data)
+    try:
+        out, _, _ = chat._claude(exe, FLATTEN_PIECES_PROMPT % tmp.replace('\\', '/'), '', FLATTEN_PIECES_SCHEMA,
+                                 tmp_dir, None, lambda _s: None,
+                                 {'effort': 'medium', 'disallow': notes_plan.READ_ONLY}, 300)
+    except RuntimeError as e:
+        raise ValueError(str(e))
+    finally:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+    line = ' '.join(str((out or {}).get('line') or '').split())
+    if not line.startswith('Pieces of this object'):
+        raise ValueError('Claude did not return a piece list starting with "Pieces of this object".')
+    return {'line': line}
 
 
 def clean_prompt_set(look, text):
@@ -3787,6 +3977,10 @@ def clean_image(d):
     model ben2 (and action ben2_*): the free cut-out on this computer, also without Higgsfield."""
     if d.get('model') == 'ben2' or str(d.get('action') or '').startswith('ben2'):
         return ben2_clean(d)
+    if d.get('action') == 'looks':
+        return {'looks': clean_looks()}
+    if d.get('action') == 'pieces':
+        return clean_pieces(d)
     if d.get('action') == 'prompt':                      # save a look's edited prompt, or reset it ('' = the default)
         clean_prompt_set(d.get('look'), d.get('prompt'))
         return {'looks': clean_looks()}
@@ -3839,7 +4033,7 @@ def clean_image(d):
         credits.WAKE.set()                               # the Higgsfield balance in the top bar moves
     ext = url.lower().rsplit('.', 1)[-1].replace('jpg', 'jpeg')
     return {'image': 'data:image/%s;base64,%s' % (ext if ext in ('png', 'jpeg', 'webp') else 'png', base64.b64encode(img).decode()),
-            'model': model, 'label': models[model][1] + ('' if look == 'white' else ' · clay render'),
+            'model': model, 'label': models[model][1] + {'white': '', 'clay': ' · clay render', 'flatten': ' · flatten'}.get(look, ''),
             'credits': (CLEAN_PRICES.get(model) or (None,))[0], 'job': jid, 'look': look}
 
 
@@ -5173,7 +5367,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, prism_review(d))
             if u.path == '/api/prism-projects':
                 return self._send(200, prism_projects(force=bool(d.get('force'))))
-            m = re.fullmatch(r'/api/jobs/([0-9a-f]{10})/(cancel|resume|rerun|open|delete|chat|confirm|prism|material|chatset|chatstop|unity|edit|export|reveal|takeover|candidates|pick|final|rig|notes|shot|matpreview|teximage|hfrefs|hfsource|versions|parts|threads|texsize|turntable|variants|cloud)', u.path)
+            m = re.fullmatch(r'/api/jobs/([0-9a-f]{10})/(cancel|resume|rerun|open|delete|chat|confirm|prism|material|chatset|chatstop|unity|edit|export|reveal|takeover|candidates|pick|final|rig|notes|shot|matpreview|teximage|hfrefs|hfsource|versions|parts|threads|texsize|turntable|variants|cloud|rename)', u.path)
             if m:
                 j = job(m.group(1))
                 if not j:
@@ -5203,6 +5397,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(200, cloud_share(j))
                 if act == 'variants':                 # new objects from this one with another material (no credits)
                     return self._send(200, variants_act(j, d))
+                if act == 'rename':                   # rename the object, its folder, files and records in place
+                    return self._send(200, rename_job(j, d.get('name')))
                 if act == 'turntable':                # a 360° turn from the full viewer: GIF (from frames) or WebM video
                     return self._send(200, {'ok': True, 'file': turntable_save(j, d.get('kind'), d.get('data'))})
                 if act == 'rig':                      # Claude rigs it in Blender (free)
