@@ -588,6 +588,82 @@ class ApplyActions(AppTest):
         self.assertTrue(self.notes(j))
 
 
+class Conversations(AppTest):
+    """Several conversations (tabs) in one object, each with its own Claude memory, and what they know of each other."""
+
+    def test_add_rename_delete(self):
+        j = make_job(chat_session='s-main')
+        r = server.threads_act(j, {'action': 'add', 'title': 'Cam'})
+        tid = r['id']
+        self.assertEqual([t['title'] for t in server.public(j)['threads']], ['Main', 'Cam'])
+        server.threads_act(j, {'action': 'rename', 'id': tid, 'title': 'Glass'})
+        self.assertEqual(server.thread_get(j, tid)['title'], 'Glass')
+        server.chat_add(j, 'user', 'hi glass', th=tid)
+        server.chat_add(j, 'user', 'hi main')
+        server.threads_act(j, {'action': 'delete', 'id': tid})
+        self.assertEqual([m['text'] for m in j['chat']], ['hi main'])                    # its messages went with it
+        for bad in ({'action': 'delete', 'id': 'main'}, {'action': 'rename', 'id': 'main', 'title': 'x'},
+                    {'action': 'delete', 'id': 'nope'}, {'action': 'what'}):
+            with self.assertRaises(ValueError, msg=bad):
+                server.threads_act(j, bad)
+
+    def test_what_shows_where(self):
+        j = make_job()
+        tid = server.threads_act(j, {'action': 'add', 'title': 'Cam'})['id']
+        server.chat_add(j, 'user', 'main q')
+        server.chat_add(j, 'user', 'cam q', th=tid)
+        server.chat_add(j, 'result', 'Ready.')                                        # the app's own: everywhere
+        server.chat_add(j, 'confirm', 'Spend credits?', state='pending', th=tid)       # a card: everywhere
+        server.chat_add(j, 'note', 'cam note', th=tid)                                # said in Cam: only there
+        main = [m['text'] for m in server.thread_messages(j, 'main')]
+        cam = [m['text'] for m in server.thread_messages(j, tid)]
+        self.assertEqual(main, ['main q', 'Ready.', 'Spend credits?'])
+        self.assertEqual(cam, ['cam q', 'Ready.', 'Spend credits?', 'cam note'])
+        with open(os.path.join(j['out_dir'], 'chat', tid + '.md'), encoding='utf-8') as f:
+            text = f.read()
+        self.assertIn('cam q', text)
+        self.assertNotIn('main q', text)
+
+    def test_each_conversation_has_its_own_memory_and_knows_the_others(self):
+        j = make_job(chat_session='s-main', chat_rev=99)
+        other = make_job(name='lamp')
+        server.chat_add(other, 'user', 'make it brass')
+        tid = server.threads_act(j, {'action': 'add', 'title': 'Cam'})['id']
+        server.chat_add(j, 'user', 'main talk')
+        seen = {}
+
+        def fake(view, said, params, progress, opts):
+            seen.update(session=view['chat_session'], conv=view['conversation'], here=view['conversations_here'],
+                        others=view['other_objects'], msgs=[m['text'] for m in view['chat']])
+            return 'ok', [], 's-cam', {}
+        with mock.patch.object(server.chat, 'run_turn', fake):
+            server.chat_add(j, 'user', 'cam talk', th=tid)
+            server.chat_turn(j, 'cam talk', th=tid)
+        self.assertEqual((seen['session'], seen['conv']), (None, 'Cam'))                 # a new memory, not Main's
+        self.assertEqual(seen['msgs'], ['cam talk'])
+        self.assertEqual(seen['here'][0]['conversation'], 'Main')
+        self.assertEqual(seen['here'][0]['last'][-1]['text'], 'main talk')
+        self.assertEqual([(o['name'], o['conversations'][0]['last'][0]['text']) for o in seen['others']], [('lamp', 'make it brass')])
+        self.assertEqual(server.thread_get(j, tid)['session'], 's-cam')
+        self.assertEqual(j['chat_session'], 's-main')                                    # Main kept its own
+        old = make_job(name='old', chat=[{'id': 'x', 'role': 'user', 'text': 'from before', 't': 1}])
+        server.chats_overview(j, tid)                                                   # an older chat gets its file
+        with open(os.path.join(old['out_dir'], 'chat', 'main.md'), encoding='utf-8') as f:
+            self.assertIn('from before', f.read())
+        self.assertEqual([m['text'] for m in server.thread_messages(j, tid) if m['role'] == 'assistant'], ['ok'])
+
+    def test_clear_one_conversation(self):
+        j = make_job(chat_session='s-main')
+        tid = server.threads_act(j, {'action': 'add', 'title': 'Cam'})['id']
+        server.thread_set(j, tid, session='s-cam')
+        server.chat_add(j, 'user', 'main q')
+        server.chat_add(j, 'user', 'cam q', th=tid)
+        server.thread_clear(j, tid)
+        self.assertEqual([m['text'] for m in j['chat']], ['main q'])
+        self.assertIsNone(server.thread_get(j, tid)['session'])
+        self.assertEqual(j['chat_session'], 's-main')
+
+
 class VersionsAndParts(AppTest):
     """Changes the object's Claude makes (a part with its own material, a changed low) and the version history."""
     GLB = b'glTF' + b'\x02\x00\x00\x00' + b'\0' * 24
@@ -655,7 +731,7 @@ class VersionsAndParts(AppTest):
         j = self.done_job(chat_session='s1')
         notes = chat.update_notes(j)
         self.assertEqual(len(notes), chat.CAP_REV)
-        self.assertIn('add_part', notes[-1])
+        self.assertTrue(any('add_part' in n for n in notes))
         self.assertEqual(chat.update_notes(dict(j, chat_rev=chat.CAP_REV)), [])
         self.assertEqual(chat.update_notes(dict(j, chat_session=None)), [])                  # a new conversation knows it
         seen = {}
@@ -1092,7 +1168,8 @@ class ChatModule(unittest.TestCase):
         jobs = [{'name': 'a', 'mode': 'tripo', 'provider': 'tripo', 'out_dir': os.path.join(runs, 'a_tripo'), 'status': 'done',
                  'chat': [{'role': 'user', 'text': 'hi'}, {'role': 'note', 'text': 'n'},
                           {'role': 'confirm', 'text': 'New model', 'state': 'pending'},
-                          {'role': 'assistant', 'text': 'x' * 900}], 'prism': {'version': 'v0002'}},
+                          {'role': 'assistant', 'text': 'x' * 900}, {'role': 'user', 'text': 'cam?', 'th': 't1'}],
+                 'threads': [{'id': 't1', 'title': 'Cam'}], 'prism': {'version': 'v0002'}},
                 {'name': 'b', 'mode': 'tripo', 'provider': 'hunyuan', 'out_dir': os.path.join(runs, 'b_tripo')},
                 {'name': 'c', 'mode': 'files', 'provider': None, 'out_dir': os.path.join(runs, 'sub', 'c_tripo')}]
         st = self.state(chat.master_state(jobs, {'oxide_amount': 0.85}, runs))
@@ -1102,8 +1179,11 @@ class ChatModule(unittest.TestCase):
         self.assertEqual(objs['c']['folder'], 'sub/c_tripo')
         self.assertEqual(objs['a']['pending_confirmations'], ['New model'])
         self.assertEqual(objs['a']['prism_last'], 'v0002')
-        self.assertEqual([m['from'] for m in objs['a']['last_messages']], ['user', 'confirm', 'assistant'])  # no notes
-        self.assertEqual(len(objs['a']['last_messages'][-1]['text']), 400)
+        conv = {c['conversation']: c for c in objs['a']['conversations']}           # every conversation, notes left out
+        self.assertEqual([m['from'] for m in conv['Main']['last_messages']], ['user', 'assistant'])
+        self.assertEqual(len(conv['Main']['last_messages'][-1]['text']), 400)
+        self.assertEqual([m['text'] for m in conv['Cam']['last_messages']], ['cam?'])
+        self.assertTrue(conv['Cam']['transcript'].endswith(os.path.join('a_tripo', 'chat', 't1.md')))
         self.assertEqual(st['material_defaults'], {'oxide_amount': 0.85})
 
     def test_paid_tools(self):

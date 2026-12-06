@@ -16,12 +16,18 @@ let VIEWV = null, HIST = {key: null, data: null, for: null};     // History tab:
 let JOBS = [], sel = localStorage.getItem('mp.sel') || null, keys = {}, drafts = {}, stick = true, loaded = false;
 const running = j => j.status === 'tripo' || j.status === 'pipeline';
 const current = () => JOBS.find(j => j.id === sel);
+// the conversation (tab) of each object the user looks at; drafts are kept per conversation
+const CTH = (() => { try { return JSON.parse(localStorage.getItem('mp.cth')) || {}; } catch (e) { return {}; } })();
+const activeTh = j => j && (j.threads || []).some(t => t.id === CTH[j.id]) ? CTH[j.id] : 'main';
+const draftKey = id => { const j = JOBS.find(x => x.id === id); return j ? id + '|' + activeTh(j) : id; };
+// what shows in a conversation (server.py msg_in_thread): its own messages, and in every one the cards and the app's own
+const msgInThread = (m, th) => m.role === 'confirm' || (m.role === 'user' || m.role === 'assistant' ? (m.th || 'main') === th : !m.th || m.th === th);
 function select(id) {
-  if (sel && sel !== 'new') drafts[sel] = $('ta').value;
+  if (sel && sel !== 'new') drafts[draftKey(sel)] = $('ta').value;
   sel = id; localStorage.setItem('mp.sel', id || '');
   keys = {}; stick = true; $('prismBox').innerHTML = '';
   const app = document.querySelector('.app'); app.classList.remove('swap'); void app.offsetWidth; app.classList.add('swap');      // the page eases in
-  $('ta').value = drafts[id] || ''; autosize();
+  $('ta').value = drafts[draftKey(id)] || ''; autosize();
   render();
   if (id && id !== 'new') setTimeout(() => $('ta').focus(), 30);
 }
@@ -670,12 +676,13 @@ function intro(j) {
     <div class="bub">${what}: <b>${esc(j.name)}</b>${s.faceLimit ? ` · ${s.faceLimit} faces ·${2 ** (s.sizeLog2 || 12)} px` : ''}</div></div>`;
 }
 function renderMsgs(j) {
-  const chat = j.chat || [];
+  const th = activeTh(j), chat = (j.chat || []).filter(m => msgInThread(m, th));
   const results = chat.filter(m => m.role === 'result');
   const lastRes = results[results.length - 1];
-  const out = [intro(j)];
+  const tt = (j.threads || []).find(t => t.id === th);
+  const out = [th === 'main' ? intro(j) : `<div class="note cnew">Conversation <b>${esc(tt ? tt.title : '')}</b> of ${esc(j.name)}: its own memory. It knows the other conversations of this object and the other objects, and the app's results and cards show here too.</div>`];
   // jobs from before the chat-centred UI have no result message: show their result right after the start
-  if (!results.length && j.files && (j.files.preview || j.files.maps)) out.push(resultCard(j, {text: 'Ready.', finished: j.finished}));
+  if (!results.length && th === 'main' && j.files && (j.files.preview || j.files.maps)) out.push(resultCard(j, {text: 'Ready.', finished: j.finished}));
   for (const m of chat) {
     if (m.role === 'user') out.push(`<div class="m user">${m.via === 'master' ? '<span class="who">From the main chat</span>' : ''}<div class="bub">${esc(m.text)}</div></div>`);
     else if (m.role === 'assistant') out.push(`<div class="m assistant"><span class="who">Claude</span>${toolsHtml(m.tools)}<div class="bub">${md(m.text)}</div></div>`);
@@ -744,9 +751,48 @@ function renderTail(j) {
   } else if (j.status === 'canceled') {
     out.push(`<div class="note">Cancelled. <button class="link" data-act="resume">Continue where it stopped</button></div>`);
   }
-  out.push(traceHtml(j.chat_trace, j.chat_thinking));
+  const bth = j.chat_busy_th || 'main', here = bth === activeTh(j);
+  if (here) out.push(traceHtml(j.chat_trace, j.chat_thinking));
+  else if (j.chat_thinking) out.push(`<div class="note">Claude is replying in <b>${esc(((j.threads || []).find(t => t.id === bth) || {}).title || 'Main')}</b>…</div>`);
   return out.join('');
 }
+function renderTabs(j) {
+  const ts = j.threads || [{id: 'main', title: 'Main'}], th = activeTh(j), bth = j.chat_busy ? (j.chat_busy_th || 'main') : null;
+  const h = ts.map(t => `<button type="button" class="ctab${t.id === th ? ' on' : ''}" data-cth="${esc(t.id)}" title="${t.id === 'main' ? 'The first conversation of this object' : 'Double-click to rename'}">${bth === t.id ? '<i class="dot run"></i>' : ''}${esc(t.title)}${t.id !== 'main' ? `<span class="x" data-cthdel="${esc(t.id)}" title="Delete this conversation">×</span>` : ''}</button>`).join('')
+    + `<button type="button" class="ctab add" data-cthnew title="A new conversation for this object, with its own memory (it still knows the others)">+</button>`;
+  if (keys.tabs !== h) { $('ctabs').innerHTML = h; keys.tabs = h; }
+  $('ctabs').hidden = false;
+}
+function setTh(j, th) {
+  drafts[draftKey(j.id)] = $('ta').value;
+  CTH[j.id] = th; try { localStorage.setItem('mp.cth', JSON.stringify(CTH)); } catch (e) { /* no storage */ }
+  $('ta').value = drafts[draftKey(j.id)] || ''; autosize();
+  keys.msgs = keys.tail = keys.sugs = keys.tabs = null; stick = true; renderChat();
+}
+$('ctabs').addEventListener('click', async e => {
+  const j = current(); if (!j) return;
+  const del = e.target.closest('[data-cthdel]');
+  if (del) {
+    const t = (j.threads || []).find(x => x.id === del.dataset.cthdel);
+    if (!await uiConfirm(`Delete the conversation "${t ? t.title : ''}"?\n\nIts messages and Claude's memory of it are removed. The object, its results and the other conversations stay.`, 'Delete')) return;
+    try { await api(`/api/jobs/${j.id}/threads`, {action: 'delete', id: del.dataset.cthdel}); if (activeTh(j) === del.dataset.cthdel) setTh(j, 'main'); await refresh(); } catch (err) { alert(err.message); }
+    return;
+  }
+  if (e.target.closest('[data-cthnew]')) {
+    const title = await uiPrompt('Name of the new conversation (e.g. Glass, Material, Rig)', '', 'Conversation', 'Create');
+    if (title === null) return;
+    try { const r = await api(`/api/jobs/${j.id}/threads`, {action: 'add', title}); await refresh(); setTh(current(), r.id); $('ta').focus(); } catch (err) { alert(err.message); }
+    return;
+  }
+  const b = e.target.closest('[data-cth]'); if (b) setTh(j, b.dataset.cth);
+});
+$('ctabs').addEventListener('dblclick', async e => {
+  const j = current(), b = e.target.closest('[data-cth]'); if (!j || !b || b.dataset.cth === 'main') return;
+  const t = (j.threads || []).find(x => x.id === b.dataset.cth);
+  const title = await uiPrompt('New name of the conversation', t ? t.title : '', '', 'Rename');
+  if (!title) return;
+  try { await api(`/api/jobs/${j.id}/threads`, {action: 'rename', id: b.dataset.cth, title}); await refresh(); } catch (err) { alert(err.message); }
+});
 function renderHead(j) {
   const f = j.files || {}, canRerun = !running(j) && j.status !== 'queued';
   // only what applies right now: no greyed-out rows
@@ -775,7 +821,7 @@ function renderHead(j) {
     <div class="menu" id="menu"><button class="hbtn" data-act="menu" title="More">⋯</button><div class="pop">${items.join('')}</div></div>`;
 }
 function suggestions(j) {
-  if ((j.chat || []).some(m => m.role === 'user')) return [];
+  if (activeTh(j) !== 'main' || (j.chat || []).some(m => m.role === 'user')) return [];
   if (j.status !== 'done') return [];
   return ['How does it look? Anything missing?', 'Reduce the oxide a little', 'Make the metal shinier', 'Fewer polygons: 3000 faces'];
 }
@@ -803,7 +849,7 @@ async function exportTo(j) {
 }
 // ---------------- master chat: sees every object; the object chats answer as its agents
 function renderMaster() {
-  $('newv').hidden = true; $('chead').hidden = $('thread').hidden = $('composer').hidden = false;
+  $('newv').hidden = true; $('chead').hidden = $('thread').hidden = $('composer').hidden = false; $('ctabs').hidden = true;
   const chat = MASTER.chat || [];
   const hk = `<span class="ph mst" style="width:38px;height:38px;border-radius:8px"><svg class="i" viewBox="0 0 24 24"><path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z"/><path d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12"/><path d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17"/></svg></span>
     <div><div class="n">All objects</div><div class="s">${JOBS.length} object${JOBS.length === 1 ? '' : 's'}${MASTER.thinking ? ' · Claude ' + esc(MASTER.thinking) + '…' : ''}</div></div>
@@ -818,7 +864,7 @@ function renderMaster() {
         const j = JOBS.find(x => x.id === m.job), f = (j && j.files) || {};
         const tail = m.state === 'working' ? '<span class="typing">replying…</span>'
           : `<div class="ans">${md(m.text)}</div>${m.needs_confirm ? `<div class="btns"><button class="btn pri" data-open="${m.job}">Waiting for approval: open the object</button></div>` : ''}`;
-        return `<div class="agent"><div class="ah">${j && f.input ? `<img src="${fileUrl(j, f.input)}" alt="">` : ''}<b>${esc(m.name)}</b><span class="sp" style="flex:1"></span><button class="link" data-open="${m.job}">Open</button></div>
+        return `<div class="agent"><div class="ah">${j && f.input ? `<img src="${fileUrl(j, f.input)}" alt="">` : ''}<b>${esc(m.name)}</b>${m.conversation && m.conversation !== 'Main' ? `<small style="color:var(--muted)"> · ${esc(m.conversation)}</small>` : ''}<span class="sp" style="flex:1"></span><button class="link" data-open="${m.job}">Open</button></div>
           <div class="ask">${esc(m.asked)}</div>${tail}</div>`;
       }
       return `<div class="note">${md(m.text)}</div>`;
@@ -840,13 +886,15 @@ function renderChat() {
   if (sel === 'master') return renderMaster();
   const j = current(), isNew = sel === 'new' || !j;
   $('newv').hidden = !isNew; $('chead').hidden = $('thread').hidden = $('composer').hidden = isNew;
+  if (isNew || (sel || '').startsWith('asset:') || (sel || '').startsWith('cmp:')) $('ctabs').hidden = true;
   // only once the state has arrived: the library can render first, and an empty JOBS then is not "no objects"
   if (isNew) { if (sel !== 'new' && !JOBS.length && loaded) sel = 'new'; return; }
   const th = $('thread');
   const hk = renderHead(j);
   if (keys.head !== hk) { $('chead').innerHTML = hk; keys.head = hk; }
-  const chat = j.chat || [];
-  const mk = j.id + '|' + chat.length + '|' + chat.map(m => m.state || '').join('') + '|' + j.finished + '|' + j.status + '|' + Math.floor(Date.now() / 60000);
+  const chat = j.chat || [], cth = activeTh(j);
+  renderTabs(j);
+  const mk = j.id + '|' + cth + '|' + chat.length + '|' + chat.map(m => m.state || '').join('') + '|' + j.finished + '|' + j.status + '|' + Math.floor(Date.now() / 60000);
   if (keys.msgs !== mk) { $('msgs').innerHTML = renderMsgs(j); keys.msgs = mk; }
   const tk = renderTail(j);
   if (keys.tail !== tk) { $('tail').innerHTML = tk; keys.tail = tk; }
@@ -934,7 +982,7 @@ $('form').addEventListener('submit', async e => {
   const j = current(), text = $('ta').value.trim();
   if (!j || !text) return;
   $('send').disabled = true;
-  try { await api(`/api/jobs/${j.id}/chat`, {text}); $('ta').value = ''; drafts[j.id] = ''; autosize(); stick = true; refresh(); }
+  try { await api(`/api/jobs/${j.id}/chat`, {text, thread: activeTh(j)}); $('ta').value = ''; drafts[draftKey(j.id)] = ''; autosize(); stick = true; refresh(); }
   catch (err) { alert(err.message); $('send').disabled = false; }
 });
 $('sugs').addEventListener('click', e => { const b = e.target.closest('[data-sug]'); if (b) { $('ta').value = b.dataset.sug; autosize(); $('form').requestSubmit(); } });
@@ -1964,7 +2012,7 @@ window.mpViewInfo = () => {
     canPrism: !!(PRISM && j.status === 'done' && f.glb)};
 };
 window.mpView = {
-  async ask(text) { const j = current(); if (!j) throw new Error('Select an object'); await api(`/api/jobs/${j.id}/chat`, {text}); stick = true; refresh(); },
+  async ask(text) { const j = current(); if (!j) throw new Error('Select an object'); await api(`/api/jobs/${j.id}/chat`, {text, thread: activeTh(j)}); stick = true; refresh(); },
   async engine(e) { const j = current(); if (j) await switchEngine(j, e); },
   async material(id, params) { await api(`/api/jobs/${id}/material`, {params}); matDraft = null; keys.mat = null; stick = true; refresh(); },
   shot: (id, png) => api(`/api/jobs/${id}/shot`, {png}),

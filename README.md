@@ -249,6 +249,22 @@ was moved and offers **Undo**. One move takes everything along, all or nothing (
 - Tried on 2026-12-06 on copies of the test Prism project and of the Unity project's compass1 files (move, Prism read
   back with all versions, undo). Not tried: with the Unity editor open on the real project, on the shared drive.
 
+## Conversations (tabs) and what the chats know of each other
+
+An object can have several conversations, as tabs above its chat ("Main" is the first; **+** adds one, a double-click
+renames, × deletes one). Each has its own Claude memory (its own Claude Code session), so a "Glass" or "Rig" talk does
+not mix with the material talk. One reply at a time per object (two answers could start two runs on the same object).
+- What shows where: your messages and Claude's replies in their own conversation; pending confirmation cards (credits,
+  Prism, texture, material) and the app's own messages (results, run notes, candidates) in every one. `/clear` clears
+  only the conversation it is typed in.
+- Every conversation is also written as text to `<run>/chat/<id>.md` (Main: `main.md`).
+- The object's Claude is told, every turn, this object's other conversations (their last messages and their files)
+  and the other objects (status, folder, material, parts, their conversations' last messages and files): it reads more
+  when you refer to another tab or object ("like on compass1"); it changes only its own object.
+- The main chat ("All objects") sees every conversation of every object (last messages + the files) and can send its
+  message to a chosen conversation of an object (the agent card names it).
+- Conversations travel with shared objects (the record and each conversation's Claude session).
+
 ## Changes by the object's Claude, separate parts and the version history
 
 **Any change you ask the object's Claude for** (in the object's chat) is made by that Claude itself, in Blender, and

@@ -179,6 +179,15 @@ files: the app takes your files only through these actions.
 A file you only write next to the results (a merged .glb, an extra .fbx) is NOT in the app: it does not show in the 3D
 view, Unity or Prism. Whenever a change should be seen there, finish it with add_part / remove_part / use_mesh.
 
+CONVERSATIONS AND OTHER OBJECTS. This object can have several conversations (tabs in the app), each with its own
+memory; you are in the one named "conversation" in the app state. "conversations_here" lists this object's other
+conversations with their last messages; the whole of each is in the file given there (chat/<id>.md in this folder):
+Read it when the user refers to it ("as we said in the Material tab"). "other_objects" lists the other props of the
+app (status, folder, material, parts, their conversations' last messages and transcript files): Read their files or
+look at their renders in their folder when the user refers to another object ("like compass1", "the same glass as the
+lantern"). You may read anything of another object but change only this one: your actions always act on THIS object.
+Pending confirmation cards and the app's results show in every conversation of the object.
+
 OLDER MESSAGES. The app is updated now and then. What these instructions and the [App state] say is true NOW; earlier
 replies in this conversation may describe an older app (for example "the 3D view cannot show an extra part", "the
 pipeline code would have to change", "Substance Designer is not on this computer") and are no longer right: never
@@ -215,6 +224,9 @@ def state_block(j, material_now):
           'notes_from_the_team': notes.open_for_claude(j.get('notes')) or None,
           'rig': {k: (j.get('rig') or {}).get(k) for k in ('bones', 'clips', 'fbx')} if j.get('rig') else None,
           'parts': [{k: x.get(k) for k in ('name', 'kind', 'label')} for x in parts.load(parts.pdir(j['out_dir']))] if j.get('out_dir') else None,
+          'conversation': j.get('conversation') or 'Main',
+          'conversations_here': j.get('conversations_here'),
+          'other_objects': j.get('other_objects'),
           'versions_latest': [{'n': v['n'], 'label': v.get('label'), 'by': v.get('by')} for v in versions.load(j['out_dir'])[-5:]] if j.get('out_dir') else None}
     return '[App state, not from the user: %s]' % json.dumps(st, ensure_ascii=False)
 
@@ -230,6 +242,8 @@ CAPABILITIES = [
         'folder, e.g. a glass you made earlier; the app shows it in the 3D view and sends it to Unity and Prism), and '
         'give a changed low-poly with use_mesh. Every change becomes a version in the History tab. No pipeline or '
         'program code has to change for that, and a merged file left next to the results is NOT in the app.'),
+    (3, 'An object can now have several conversations (tabs), and you can read the other conversations of this object '
+        'and the conversations and files of the other objects ("conversations_here" and "other_objects" in the app state).'),
 ]
 CAP_REV = max(r for r, _ in CAPABILITIES)
 
@@ -267,7 +281,8 @@ MASTER_SCHEMA = {
         'delegations': {
             'type': 'array',
             'items': {'type': 'object',
-                      'properties': {'object': {'type': 'string'}, 'message': {'type': 'string'}},
+                      'properties': {'object': {'type': 'string'}, 'message': {'type': 'string'},
+                                     'conversation': {'type': 'string'}},
                       'required': ['object', 'message']},
         },
     },
@@ -293,6 +308,9 @@ once; paid ones (new model, new texture) and Prism publishing appear as a confir
 only the user can approve them there. You cannot approve or start paid work, or create new objects yourself.
 Limits to keep in mind when you suggest things: the low-poly face limit is 500..50000 (never suggest more than 50000),
 the Unity texture size is 1024, 2048 or 4096 (the default), "retexture" exists only for Tripo objects.
+Objects can have several conversations (tabs); "conversations" in the state lists each with its last messages and
+its whole text in "transcript" (Read it when you need more). A delegation goes to the object's "Main" conversation
+unless you give "conversation" (its title) to continue one of the others.
 Write each delegation as a clear, self-contained instruction in English for that agent (it does not see this
 conversation). Use the object's exact name. The same instruction for several objects = one delegation per object.
 Delegate only when the user wants something done or asked of an object; for a question you can answer from the state
@@ -319,7 +337,12 @@ def master_state(jobs, material_defaults, runs_dir):
             'material_overrides': j.get('material') or {},
             'prism_last': (j.get('prism') or {}).get('version'),
             'pending_confirmations': [m.get('text') for m in chat if m.get('role') == 'confirm' and m.get('state') == 'pending'],
-            'last_messages': [{'from': m.get('via') or m['role'], 'text': str(m.get('text', ''))[:400]} for m in chat[-4:]],
+            'conversations': [
+                {'conversation': t['title'], 'transcript': os.path.join(j['out_dir'], 'chat', t['id'] + '.md'),
+                 'last_messages': [{'from': m.get('via') or m['role'], 'text': str(m.get('text', ''))[:400]}
+                                   for m in [x for x in chat if x.get('role') in ('user', 'assistant')
+                                             and (x.get('th') or 'main') == t['id']][-3:]]}
+                for t in [{'id': 'main', 'title': 'Main'}] + list(j.get('threads') or [])],
         })
     return '[App state, not from the user: %s]' % json.dumps({'objects': objs, 'material_defaults': material_defaults},
                                                              ensure_ascii=False)

@@ -2360,13 +2360,161 @@ def worker():
 CHAT_BUSY = set()
 
 
+# ---- Conversations (tabs) of one object (2026-12-06). Every object has "Main" (its first conversation: chat_session,
+# chat_rev, messages without "th") and may have more in job['threads'] = [{id, title, session, rev, t}], each with its
+# own Claude memory. Messages carry "th" (the conversation id; none = Main). What shows where: the user's messages and
+# Claude's replies only in their conversation; pending confirmation cards and the app's own messages (results, notes
+# of a run, candidates, ...) in every one. Every conversation is also written to <run>/chat/<id>.md, so the other
+# conversations of the object, the other objects' chats and the main chat can read it.
+THREAD_TURN = {}           # job id -> the conversation a running chat turn belongs to (its notes and cards go there)
+THREAD_MAX = 12
+
+
+def threads_of(j):
+    return [{'id': 'main', 'title': 'Main', 'session': j.get('chat_session'), 'rev': j.get('chat_rev')}] + list(j.get('threads') or [])
+
+
+def thread_get(j, th):
+    t = next((x for x in threads_of(j) if x['id'] == (th or 'main')), None)
+    if not t:
+        raise ValueError('That conversation is gone.')
+    return t
+
+
+def thread_set(j, th, **kw):
+    """session / rev of a conversation (Main keeps the old fields chat_session / chat_rev)."""
+    if (th or 'main') == 'main':
+        update(j, **{{'session': 'chat_session', 'rev': 'chat_rev'}[k]: v for k, v in kw.items()})
+        return
+    ts = [dict(x, **kw) if x['id'] == th else x for x in j.get('threads') or []]
+    update(j, threads=ts)
+
+
+def msg_thread(m):
+    return m.get('th') or 'main'
+
+
+def msg_in_thread(m, th):
+    """Does message m show in conversation th? (the rule above)"""
+    if m.get('role') == 'confirm':
+        return True
+    if m.get('role') in ('user', 'assistant'):
+        return msg_thread(m) == (th or 'main')
+    return not m.get('th') or m['th'] == (th or 'main')
+
+
+def thread_messages(j, th):
+    return [m for m in j.get('chat') or [] if msg_in_thread(m, th)]
+
+
+def transcript_write(j, th):
+    """<run>/chat/<id>.md: the conversation as text, for other conversations, other objects and the main chat."""
+    try:
+        t = thread_get(j, th)
+    except ValueError:
+        return
+    lines = ['# %s · conversation "%s"' % (j['name'], t['title']), '']
+    for m in thread_messages(j, th):
+        if m.get('role') in ('user', 'assistant') or (m.get('role') == 'note' and m.get('th')):
+            who = {'user': 'User' + (' (via the main chat)' if m.get('via') == 'master' else ''), 'assistant': 'Claude'}.get(m['role'], 'App')
+            lines += ['**%s** (%s):' % (who, time.strftime('%Y-%m-%d %H:%M', time.localtime((m.get('t') or 0) / 1000))),
+                      str(m.get('text') or ''), '']
+    try:
+        d = os.path.join(j['out_dir'], 'chat')
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, '%s.md' % t['id']), 'w', encoding='utf-8') as f:
+            f.write('\n'.join(lines))
+    except OSError:
+        pass
+
+
 def chat_add(j, role, text, **extra):
+    if 'th' not in extra and j['id'] in THREAD_TURN and role not in ('result',):
+        extra['th'] = THREAD_TURN[j['id']]           # said during a chat turn: it belongs to that conversation
+    if extra.get('th') == 'main':
+        extra.pop('th')
     m = dict({'id': uuid.uuid4().hex[:8], 'role': role, 'text': text, 't': now_ms()}, **extra)
     with LOCK:
         j.setdefault('chat', []).append(m)
-        j['chat'] = j['chat'][-200:]
+        j['chat'] = j['chat'][-400:]
     update(j)
+    if role in ('user', 'assistant') or (role == 'note' and m.get('th')):
+        transcript_write(j, msg_thread(m))
     return m
+
+
+def threads_act(j, d):
+    """POST /api/jobs/<id>/threads {action: add | rename | delete, id, title}."""
+    a, title = d.get('action'), re.sub(r'\s+', ' ', str(d.get('title') or '')).strip()[:40]
+    ts = list(j.get('threads') or [])
+    if a == 'add':
+        if len(ts) + 1 >= THREAD_MAX:
+            raise ValueError('An object can have %d conversations at most; delete one first.' % THREAD_MAX)
+        t = {'id': 't' + uuid.uuid4().hex[:6], 'title': title or 'Conversation %d' % (len(ts) + 2), 'session': None,
+             'rev': None, 't': now_ms()}
+        update(j, threads=ts + [t])
+        return {'ok': True, 'id': t['id'], 'threads': [{'id': x['id'], 'title': x['title']} for x in threads_of(j)]}
+    th = str(d.get('id') or '')
+    if th == 'main' and a == 'delete':
+        raise ValueError('Main stays; clear it with /clear instead.')
+    thread_get(j, th)
+    if a == 'rename':
+        if not title:
+            raise ValueError('Give it a name.')
+        if th == 'main':
+            raise ValueError('Main keeps its name.')
+        update(j, threads=[dict(x, title=title) if x['id'] == th else x for x in ts])
+    elif a == 'delete':
+        if j['id'] in CHAT_BUSY and THREAD_TURN.get(j['id']) == th:
+            raise ValueError('Claude is replying in it; stop it first.')
+        with LOCK:
+            j['chat'] = [m for m in j.get('chat') or [] if m.get('th') != th]
+        update(j, threads=[x for x in ts if x['id'] != th])
+        try:
+            os.remove(os.path.join(j['out_dir'], 'chat', th + '.md'))
+        except OSError:
+            pass
+    else:
+        raise ValueError('unknown action')
+    return {'ok': True, 'threads': [{'id': x['id'], 'title': x['title']} for x in threads_of(j)]}
+
+
+def thread_clear(j, th):
+    """/clear in one conversation: its messages go, its Claude starts fresh."""
+    with LOCK:
+        if (th or 'main') == 'main':
+            j['chat'] = [m for m in j.get('chat') or [] if m.get('th') or m.get('role') not in ('user', 'assistant', 'note')]
+        else:
+            j['chat'] = [m for m in j.get('chat') or [] if m.get('th') != th]
+    thread_set(j, th, session=None, rev=None)
+    if (th or 'main') == 'main':
+        update(j, chat_usage=None)
+    transcript_write(j, th)
+
+
+def chats_overview(j, th):
+    """What one conversation's Claude is told about the other conversations of its object and about the other objects."""
+    def last(msgs, n):
+        return [{'from': 'Claude' if m['role'] == 'assistant' else 'user', 'text': str(m.get('text') or '')[:240]}
+                for m in [x for x in msgs if x.get('role') in ('user', 'assistant')][-n:]]
+    with LOCK:
+        others = [x for x in JOBS if x['id'] != j['id']][:40]
+    for o in [j] + others:                       # conversations from before the files existed get theirs now
+        for t in threads_of(o):
+            if not os.path.isfile(os.path.join(o['out_dir'], 'chat', t['id'] + '.md')) and any(
+                    m.get('role') in ('user', 'assistant') for m in thread_messages(o, t['id'])):
+                transcript_write(o, t['id'])
+    here = [{'conversation': t['title'], 'file': 'chat/%s.md' % t['id'], 'last': last(thread_messages(j, t['id']), 3)}
+            for t in threads_of(j) if t['id'] != (th or 'main')]
+    objs = []
+    for o in others:
+        convs = [{'conversation': t['title'], 'file': os.path.join(o['out_dir'], 'chat', t['id'] + '.md'),
+                  'last': last(thread_messages(o, t['id']), 2)} for t in threads_of(o)]
+        objs.append({'name': o['name'], 'status': o.get('status'), 'folder': o['out_dir'],
+                     'material_engine': (o.get('settings') or {}).get('material'),
+                     'parts': [p['name'] for p in parts.load(parts.pdir(o['out_dir']))] or None,
+                     'conversations': [c for c in convs if c['last']] or None})
+    return here, objs
 
 
 def chat_note(j, text):
@@ -2656,10 +2804,14 @@ def rig_register(j, since):
     chat_add(j, 'rig', 'Rig: %d bones%s' % (len(rig['bones']), ', %d clips' % len(rig['clips']) if rig['clips'] else ''), rig=rig)
 
 
-def chat_turn(j, text, full=None, model=None):
-    """full: what Claude is told when it is more than the text shown in the chat; model: for this turn only."""
+def chat_turn(j, text, full=None, model=None, th='main'):
+    """full: what Claude is told when it is more than the text shown in the chat; model: for this turn only;
+    th: the conversation (tab) of the object."""
     trace = []
     started = time.time() - 1
+    th = th or 'main'
+    THREAD_TURN[j['id']] = th
+    t = thread_get(j, th)
 
     def progress(label):
         update(j, chat_thinking=label)
@@ -2671,20 +2823,23 @@ def chat_turn(j, text, full=None, model=None):
     try:
         CHAT_STOPPED.discard(j['id'])
         update(j, chat_thinking='is thinking', chat_trace=[])
+        here, others = chats_overview(j, th)
         view = dict(j, prism_defaults=prism_defaults(j),      # read-only copy with what the chat should know
-                    rig_help=rig_help(), blender_exe=config().get('blender'))
+                    rig_help=rig_help(), blender_exe=config().get('blender'),
+                    chat_session=t['session'], chat_rev=t['rev'], chat=thread_messages(j, th),
+                    conversation=t['title'], conversations_here=here or None, other_objects=others or None)
         opts = chat_options(j, j['id'], on_tool, raw=text.startswith('/'))
         if model:
             opts['model'] = model
         sdir = share_dir(j)
         if sdir:                                              # another computer may have continued this conversation
             shared.set_busy(sdir, 'chat')
-            shared.session_in(j.get('chat_session'), sdir, j['out_dir'])
+            shared.session_in(t['session'], sdir, j['out_dir'])
         said = full or text
-        if j.get('chat_session') and not shared.local_session(j['chat_session']) and not text.startswith('/'):
+        if t['session'] and not shared.local_session(t['session']) and not text.startswith('/'):
             # Claude's own conversation file is not on this computer: start a new session and tell it what was said
             view['chat_session'] = None
-            past = shared.history_block((j.get('chat') or [])[:-1])
+            past = shared.history_block(thread_messages(j, th)[:-1])
             said = (past + '\n\nThe new message:\n' + said) if past else said
             log(j, 'Chat: the earlier Claude session is not on this computer; continuing from the written conversation')
         if away(j) and not text.startswith('/'):
@@ -2692,9 +2847,8 @@ def chat_turn(j, text, full=None, model=None):
                     'you can look at the results and answer, but material changes, reruns and new models cannot run here: '
                     'do not propose those actions; say that the user can use "Work on it here" in the object menu.)\n\n' % j['home']) + said
         reply, actions, session, meta = chat.run_turn(view, said, MATERIAL_PARAMS, progress, opts)
-        if session:
-            update(j, chat_session=session)
-        update(j, chat_usage=usage_add(j, meta), chat_rev=chat.CAP_REV)    # the update notes were told (chat.update_notes)
+        thread_set(j, th, **({'session': session} if session else {}), rev=chat.CAP_REV)   # the update notes were told
+        update(j, chat_usage=usage_add(j, meta))
         chat_add(j, 'assistant', reply or '(empty reply)', tools=trace[-40:], model=meta.get('model'))
         rig_register(j, started)
         apply_actions(j, actions)
@@ -2703,11 +2857,15 @@ def chat_turn(j, text, full=None, model=None):
         chat_note(j, 'Stopped.' if j['id'] in CHAT_STOPPED else 'Claude could not reply: %s' % str(e)[:300])
         return None, []
     finally:
+        THREAD_TURN.pop(j['id'], None)
         CHAT_BUSY.discard(j['id'])
         CHAT_PROCS.pop(j['id'], None)
-        update(j, chat_thinking=None, chat_trace=[])
+        update(j, chat_thinking=None, chat_trace=[], chat_busy_th=None)
         if share_dir(j):                                      # the conversation file and the record go to the drive now
-            shared.session_out(j.get('chat_session'), share_dir(j))
+            try:
+                shared.session_out(thread_get(j, th)['session'], share_dir(j))
+            except ValueError:
+                pass
             SHARE_WAKE.set()
 
 
@@ -2760,9 +2918,13 @@ def master_delegate(d):
         return master_add('note', '%s is replying to another message right now; not delivered.' % j['name'])
     CHAT_BUSY.add(j['id'])
     text = str(d['message'])[:4000]
-    chat_add(j, 'user', text, via='master')
-    slot = master_add('agent', '', job=j['id'], name=j['name'], asked=text, state='working')
-    reply, actions = chat_turn(j, text)
+    want_th = str(d.get('conversation') or '').strip().lower()
+    th = next((t['id'] for t in threads_of(j) if want_th and want_th in (t['id'], t['title'].lower())), 'main')
+    chat_add(j, 'user', text, via='master', th=th)
+    update(j, chat_busy_th=th)
+    slot = master_add('agent', '', job=j['id'], name=j['name'], asked=text, state='working',
+                      conversation=thread_get(j, th)['title'])
+    reply, actions = chat_turn(j, text, th=th)
     kinds = [a.get('type') for a in actions]
     with LOCK:
         slot.update(text=reply or 'No reply received.', state='done' if reply is not None else 'failed', actions=kinds,
@@ -3290,7 +3452,7 @@ def share_local_dir(name):
 def share_take(j, rec, sdir, new):
     """Put a record from the drive into job j (a new partial object, or an update of one we already have)."""
     running = rec.get('status') in ('queued', 'tripo', 'pipeline', 'waiting')
-    keep = ('chat', 'chat_session', 'chat_usage', 'chat_model', 'chat_effort', 'chat_mode', 'prism', 'costs', 'material')
+    keep = ('chat', 'chat_session', 'chat_rev', 'threads', 'chat_usage', 'chat_model', 'chat_effort', 'chat_mode', 'prism', 'costs', 'material')
     src = shared.from_record(rec, j['out_dir'])
     for k in keep:
         if k in src:
@@ -3403,7 +3565,8 @@ def share_sync():
                     snap = json.loads(json.dumps(j))
                 shared.push(snap, sroot)
                 if not working:
-                    shared.session_out(j.get('chat_session'), sdir)
+                    for t in threads_of(j):                   # every conversation's Claude memory travels along
+                        shared.session_out(t['session'], sdir)
                 SHARE['pushed'][jid] = upd
                 SHARE['remote_upd'][jid] = upd
                 try:
@@ -3540,6 +3703,7 @@ def public(j):
         if os.path.isfile(os.path.join(j['out_dir'], 'multiview', view + '.jpeg')):
             files['mv_' + view] = 'multiview/%s.jpeg' % view
     pl = parts.load(parts.pdir(j['out_dir']))
+    d['threads'] = [{'id': t['id'], 'title': t['title']} for t in threads_of(j)]
     d['parts'] = [{'name': x['name'], 'kind': x.get('kind'), 'label': x.get('label'), 'by': x.get('by'),
                    'file': 'parts/' + x['file']} for x in pl]
     d['files'] = files
@@ -3798,7 +3962,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, prism_review(d))
             if u.path == '/api/prism-projects':
                 return self._send(200, prism_projects(force=bool(d.get('force'))))
-            m = re.fullmatch(r'/api/jobs/([0-9a-f]{10})/(cancel|resume|rerun|open|delete|chat|confirm|prism|material|chatset|chatstop|unity|edit|export|reveal|takeover|candidates|pick|final|rig|notes|shot|matpreview|teximage|hfrefs|versions|parts)', u.path)
+            m = re.fullmatch(r'/api/jobs/([0-9a-f]{10})/(cancel|resume|rerun|open|delete|chat|confirm|prism|material|chatset|chatstop|unity|edit|export|reveal|takeover|candidates|pick|final|rig|notes|shot|matpreview|teximage|hfrefs|versions|parts|threads)', u.path)
             if m:
                 j = job(m.group(1))
                 if not j:
@@ -3900,14 +4064,19 @@ class Handler(BaseHTTPRequestHandler):
                     elsewhere = shared.busy_elsewhere(share_dir(j)) if share_dir(j) else None
                     if elsewhere:
                         raise ValueError('This object is in use on %s right now (%s). Try again when it is done.' % (elsewhere['who'], elsewhere['what']))
+                    th = str(d.get('thread') or 'main')
+                    thread_get(j, th)                     # the conversation (tab) must exist
                     if text.startswith('/') and slash_local(
-                            text, j.get, lambda k, v: update(j, **{k: v}), lambda s: chat_note(j, s),
-                            lambda: update(j, chat=[], chat_session=None, chat_usage=None)):
+                            text, j.get, lambda k, v: update(j, **{k: v}), lambda s: chat_add(j, 'note', s, th=th),
+                            lambda: thread_clear(j, th)):
                         return self._send(200, {'ok': True})
                     CHAT_BUSY.add(j['id'])
-                    chat_add(j, 'user', text)
-                    threading.Thread(target=chat_turn, args=(j, text), daemon=True).start()
+                    chat_add(j, 'user', text, th=th)
+                    update(j, chat_busy_th=th)
+                    threading.Thread(target=chat_turn, args=(j, text), kwargs={'th': th}, daemon=True).start()
                     return self._send(200, {'ok': True})
+                if act == 'threads':                  # the object's conversations (tabs): add, rename, delete
+                    return self._send(200, threads_act(j, d))
                 if act == 'confirm':
                     msg = next((c for c in j.get('chat', []) if c.get('id') == d.get('msg_id') and c.get('role') == 'confirm'), None)
                     if not msg or msg.get('state') != 'pending':
