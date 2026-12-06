@@ -999,11 +999,31 @@ setMode('tripo');
 // ---------------- Higgsfield: pick a generated image as the concept (read-only; listing goes through Claude, so it is slow)
 const HFP = {projects: null, project: null, path: [], folders: [], images: [], cursor: null, loading: false, sel: null};
 const hfFolder = () => HFP.path.length ? HFP.path[HFP.path.length - 1].id : null;
+// pinned Higgsfield projects stay on top of the list (this computer only); the last opened project opens again
+const hfPins = store('mp.hfpins', []);
+const hfPinsSave = () => { try { localStorage.setItem('mp.hfpins', JSON.stringify(hfPins)); } catch (e) { /* no storage */ } };
+const hfShut = new Set(store('mp.hfshut', []));        // collapsed sections of the project list: 'pinned', 'all'
+const hfSec = (key, label, n) => { const shut = hfShut.has(key);
+  return `<button class="hfsub${shut ? ' shut' : ''}" data-sec="${key}" title="${shut ? 'Show' : 'Hide'}"><svg class="i" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg><span>${label}</span><small>${n}</small></button>`; };
 function hfRenderProjects() {
+  if (HFP.projects === null) { $('hfProjects').innerHTML = '<div class="msg">Reading projects…</div>'; return; }
   const q = $('hfSearch').value.trim().toLowerCase();
-  $('hfProjects').innerHTML = HFP.projects === null ? '<div class="msg">Reading projects…</div>'
-    : HFP.projects.filter(p => p.name.toLowerCase().includes(q)).map(p => `<button data-p="${esc(p.id)}" class="${HFP.project && HFP.project.id === p.id ? 'on' : ''}" title="${esc(p.name)}">${esc(p.name)}</button>`).join('')
-      || '<div class="msg">No project</div>';
+  const row = p => { const pin = hfPins.includes(p.id);
+    return `<div class="prow2${pin ? ' pinned' : ''}"><button data-p="${esc(p.id)}" class="${HFP.project && HFP.project.id === p.id ? 'on' : ''}" title="${esc(p.name)}">${esc(p.name)}</button>`
+      + `<span class="pin" role="button" data-pin="${esc(p.id)}" title="${pin ? 'Unpin' : 'Pin to the top'}"><svg class="i" viewBox="0 0 24 24"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg></span></div>`; };
+  const shown = HFP.projects.filter(p => p.name.toLowerCase().includes(q));
+  const pinned = hfPins.map(id => shown.find(p => p.id === id)).filter(Boolean), rest = shown.filter(p => !hfPins.includes(p.id));
+  const open = key => q || !hfShut.has(key);            // a search shows everything it finds
+  $('hfProjects').innerHTML = !shown.length ? '<div class="msg">No project</div>'
+    : !pinned.length ? rest.map(row).join('')
+    : hfSec('pinned', 'Pinned', pinned.length) + (open('pinned') ? pinned.map(row).join('') : '')
+      + (rest.length ? hfSec('all', 'All projects', rest.length) + (open('all') ? rest.map(row).join('') : '') : '');
+}
+function hfOpenLast() {          // reopen the last project (or the first pinned one) when nothing is open yet
+  if (HFP.project || !HFP.projects || !HFP.projects.length) return;
+  const want = [store('mp.hflast', null)].concat(hfPins).find(id => id && HFP.projects.some(p => p.id === id));
+  if (!want) return;
+  HFP.project = HFP.projects.find(p => p.id === want); HFP.path = []; hfRenderProjects(); hfLoadImages(false);
 }
 function hfRenderGrid(err) {
   const cells = HFP.images.map(i => `<button data-img="${esc(i.id)}"><img loading="lazy" src="/hf/${encodeURIComponent(i.id)}?t=${TOKEN}" alt="">${i.liked ? '<span class="lk">♥</span>' : ''}</button>`).join('');
@@ -1022,7 +1042,7 @@ function hfRenderGrid(err) {
 }
 async function hfLoadProjects(force) {
   HFP.projects = null; hfRenderProjects();
-  try { HFP.projects = (await api('/api/higgsfield/projects', {force: !!force})).projects; hfRenderProjects(); }
+  try { HFP.projects = (await api('/api/higgsfield/projects', {force: !!force})).projects; hfRenderProjects(); hfOpenLast(); }
   catch (e) { HFP.projects = []; $('hfProjects').innerHTML = `<div class="msg">${esc(e.message)}</div>`; }
 }
 async function hfLoadImages(more, force) {
@@ -1037,7 +1057,7 @@ async function hfLoadImages(more, force) {
   } catch (e) { HFP.loading = false; hfRenderGrid(e.message); }
   finally { if (HFP.project && HFP.project.id === pid && hfFolder() === fid) HFP.loading = false; }
 }
-$('hfBtn').onclick = () => { $('hfp').hidden = false; $('hfGateBtn').textContent = 'Connect Higgsfield'; if (!HF_DIRECT) return; if (HFP.projects === null || !HFP.projects.length) hfLoadProjects(false); else hfRenderProjects(); };
+$('hfBtn').onclick = () => { $('hfp').hidden = false; $('hfGateBtn').textContent = 'Connect Higgsfield'; if (!HF_DIRECT) return; if (HFP.projects === null || !HFP.projects.length) hfLoadProjects(false); else { hfRenderProjects(); hfOpenLast(); } };
 $('hfGateBtn').onclick = () => $('hfConnect').onclick();
 $('hfClose').onclick = () => { $('hfp').hidden = true; };
 let HF_DIRECT = null;
@@ -1064,7 +1084,14 @@ $('hfSearch').oninput = hfRenderProjects;
 $('hfp').addEventListener('click', e => {
   if (e.target === $('hfp')) { $('hfp').hidden = true; return; }
   const p = e.target.closest('[data-p]');
-  if (p) { HFP.project = HFP.projects.find(x => x.id === p.dataset.p); HFP.path = []; HFP.loading = false; hfRenderProjects(); hfLoadImages(false); return; }
+  const sec = e.target.closest('[data-sec]');
+  if (sec) { const k = sec.dataset.sec; if (hfShut.has(k)) hfShut.delete(k); else hfShut.add(k);
+    try { localStorage.setItem('mp.hfshut', JSON.stringify([...hfShut])); } catch (err) { /* no storage */ }
+    hfRenderProjects(); return; }
+  const pn = e.target.closest('[data-pin]');
+  if (pn) { const id = pn.dataset.pin, i = hfPins.indexOf(id); if (i >= 0) hfPins.splice(i, 1); else hfPins.push(id); hfPinsSave(); hfRenderProjects(); return; }
+  if (p) { try { localStorage.setItem('mp.hflast', JSON.stringify(p.dataset.p)); } catch (err) { /* no storage */ }
+    HFP.project = HFP.projects.find(x => x.id === p.dataset.p); HFP.path = []; HFP.loading = false; hfRenderProjects(); hfLoadImages(false); return; }
   const fo = e.target.closest('[data-folder]');
   if (fo) { HFP.path.push({id: fo.dataset.folder, name: fo.dataset.fname}); HFP.loading = false; hfLoadImages(false); return; }
   const up = e.target.closest('[data-up]');
