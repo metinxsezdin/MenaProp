@@ -133,6 +133,313 @@ class ExportTests(unittest.TestCase):
         self.assertTrue(self.job['export']['folder'].endswith('/crate1'))
 
 
+class CandidateTests(unittest.TestCase):
+    """Low-poly candidates and finals: what is refused, and what a pick and a final mark do (no Blender is run)."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix='menaprop_cand_')
+        out = os.path.join(self.tmp, 'run')
+        os.makedirs(os.path.join(out, 'source'))
+        os.makedirs(os.path.join(out, 'substance'))
+        self.job = {'id': 'c' * 10, 'name': 'urn1', 'mode': 'tripo', 'status': 'done', 'out_dir': out,
+                    'settings': {'faceLimit': 5000, 'sizeLog2': 10}, 'chat': []}
+
+    def test_candidates_need_an_hd_model_and_sane_face_counts(self):
+        with self.assertRaises(ValueError) as e:
+            server.candidates_start(self.job, {'faces': [1000, 3000]})
+        self.assertIn('no HD model', str(e.exception))
+        open(os.path.join(self.job['out_dir'], 'source', 'urn1_high_src.glb'), 'w').close()
+        for faces in ([100], [6000], list(range(500, 4500, 500)), 'x'):
+            with self.assertRaises((ValueError, TypeError), msg=faces):
+                server.candidates_start(self.job, {'faces': faces})
+        self.job['status'] = 'pipeline'
+        with self.assertRaises(ValueError):
+            server.candidates_start(self.job, {'faces': [1000]})
+        self.assertNotIn(self.job['id'], server.CAND_BUSY)
+
+    def test_pick_sets_the_face_limit_and_runs_the_free_part_again(self):
+        self.job['candidates'] = [{'n': 1, 'faces': 1000, 'tris': 980, 'pic': 'candidates/c1.jpg', 'batch': 1}]
+        queued = []
+        with mock.patch.object(server, 'update', lambda j, **kw: j.update(kw)), mock.patch.object(server, 'chat_note', lambda *a: None),                 mock.patch.object(server, 'schedule', lambda j, kind, from_chat=True: queued.append(kind) or True):
+            with self.assertRaises(ValueError):
+                server.candidate_pick(self.job, 7)
+            server.candidate_pick(self.job, 1)
+        self.assertEqual(self.job['settings']['faceLimit'], 1000)
+        self.assertEqual(self.job['picked'], 1)
+        self.assertEqual(queued, ['pipeline'])
+
+    def test_final_copies_the_unity_files_and_never_deletes(self):
+        d = self.job['out_dir']
+        with mock.patch.object(server, 'update', lambda j, **kw: j.update(kw)), mock.patch.object(server, 'chat_note', lambda *a: None),                 mock.patch.object(server, 'config', lambda: {'runs': os.path.join(self.tmp, 'runs')}):
+            with self.assertRaises(ValueError):                   # nothing finished yet
+                server.final_set(self.job, True)
+            for f in ('urn1_low.fbx', 'substance/urn1_AlbedoTransparency.png', 'substance/urn1_MetallicSmoothness.png', 'substance/urn1_Normal.png'):
+                open(os.path.join(d, f), 'w').close()
+            server.final_set(self.job, True)
+            folder = os.path.join(self.tmp, 'runs', '_final', 'urn1')
+            self.assertEqual(len(os.listdir(folder)), 4)
+            self.assertTrue(self.job['final']['t'])
+            server.final_set(self.job, False)
+            self.assertIsNone(self.job['final'])
+            self.assertEqual(len(os.listdir(folder)), 4)
+
+
+class PaidCandidateTests(unittest.TestCase):
+    """Tripo-made candidates, candidates from files and the stop before the texture. No Tripo, Claude or Blender runs:
+    the agent and the picture are replaced, so what is checked is what gets asked for and what is recorded."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix='menaprop_paid_')
+        out = os.path.join(self.tmp, 'run')
+        os.makedirs(os.path.join(out, 'source'))
+        os.makedirs(os.path.join(out, 'input'))
+        open(os.path.join(out, 'source', 'urn1_high_src.glb'), 'w').close()
+        with open(os.path.join(out, 'input', 'urn1.png'), 'wb') as f:
+            f.write(b'png')
+        self.blender = os.path.join(self.tmp, 'blender.exe')
+        open(self.blender, 'w').close()
+        self.job = {'id': 'd' * 10, 'name': 'urn1', 'mode': 'tripo', 'status': 'done', 'out_dir': out, 'image': 'input/urn1.png',
+                    'settings': {'faceLimit': 5000, 'sizeLog2': 10}, 'chat': [], 'tripo': {'hd_model_id': 'H' * 36}}
+        self.notes = []
+        self.patches = [mock.patch.object(server, 'update', lambda j, **kw: j.update(kw)),
+                        mock.patch.object(server, 'chat_note', lambda j, t: self.notes.append(t)),
+                        mock.patch.object(server, 'chat_add', lambda j, role, text, **kw: j['chat'].append(dict(kw, role=role, text=text, id='m%d' % len(j['chat'])))),
+                        mock.patch.object(server, 'log', lambda *a: None),
+                        mock.patch.object(server, 'save_jobs', lambda: None),
+                        mock.patch.object(server, 'config', lambda: {'blender': self.blender, 'runs': self.tmp}),
+                        mock.patch.object(server, 'COSTS_FILE', os.path.join(self.tmp, 'costs.json')),
+                        mock.patch.object(server.tripo_agent, 'find_claude', lambda: 'claude')]
+        for p in self.patches:
+            p.start()
+
+    def tearDown(self):
+        for p in self.patches:
+            p.stop()
+        server.CAND_BUSY.discard(self.job['id'])
+
+    def start(self, d):
+        """candidates_start with the worker thread run inline; returns the thread's (function, arguments)."""
+        got = []
+
+        class T:
+            def __init__(self, target, args, daemon=None):
+                got.append((target, args))
+
+            def start(self):
+                pass
+        with mock.patch.object(server.threading, 'Thread', T):
+            server.candidates_start(self.job, d)
+        return got[0]
+
+    def test_paid_candidates_need_the_approval_flag(self):
+        for src in ('p1', 'p2', 'retopo'):
+            with self.assertRaises(ValueError) as e:
+                server.candidates_start(self.job, {'source': src, 'faces': [1000]})
+            self.assertIn('approve', str(e.exception))
+            with self.assertRaises(ValueError):
+                server.candidates_start(self.job, {'source': src, 'faces': [1000], 'paid': 'yes'})
+        self.assertNotIn(self.job['id'], server.CAND_BUSY)
+        self.assertNotIn('cand_pending', self.job)
+
+    def test_what_each_paid_kind_needs(self):
+        with self.assertRaises(ValueError):
+            server.candidates_start(self.job, {'source': 'nope', 'faces': [1000], 'paid': True})
+        self.job['tripo'] = {}
+        with self.assertRaises(ValueError) as e:
+            server.candidates_start(self.job, {'source': 'retopo', 'faces': [1000], 'paid': True})
+        self.assertIn('not on Tripo', str(e.exception))
+        self.job['image'] = None
+        with self.assertRaises(ValueError) as e:
+            server.candidates_start(self.job, {'source': 'p1', 'faces': [1000], 'paid': True})
+        self.assertIn('concept image', str(e.exception))
+
+    def test_retopo_uses_the_untextured_model_when_there_is_one(self):
+        fn, args = self.start({'source': 'retopo', 'faces': [1000], 'paid': True})
+        self.assertEqual((args[1], args[2], args[7]), ('retopo', 'smart', 'H' * 36))
+        server.CAND_BUSY.discard(self.job['id'])
+        self.job['tripo']['high_model_id'] = 'U' * 36
+        self.job['cand_pending'] = None
+        fn, args = self.start({'source': 'retopo', 'faces': [1000], 'paid': True})
+        self.assertEqual((args[2], args[7]), ('remesh', 'U' * 36))
+
+    def test_the_same_request_again_keeps_its_numbers_and_keys(self):
+        self.job['candidates'] = [{'n': 1, 'faces': 1000, 'tris': 900, 'batch': 1}, {'n': 2, 'faces': 2000, 'tris': 1900, 'batch': 1}]
+        fn, a1 = self.start({'source': 'p1', 'faces': [1000, 3000], 'paid': True})
+        self.assertEqual((a1[4], a1[5]), (3, 2))                        # first number, batch
+        server.CAND_BUSY.discard(self.job['id'])
+        fn, a2 = self.start({'source': 'p1', 'faces': [1000, 3000], 'paid': True})        # it stopped half way: asked again
+        self.assertEqual((a2[4], a2[5]), (3, 2))
+        server.CAND_BUSY.discard(self.job['id'])
+        fn, a3 = self.start({'source': 'p1', 'faces': [1500], 'paid': True})              # something else: new numbers
+        self.assertEqual((a3[4], a3[5]), (5, 3))
+        k = server.tripo_agent.candidate_key
+        self.assertEqual(k('mp-urn1-x', 'p1', 2, 3, 1000), k('mp-urn1-x', 'p1', 2, 3, 1000))
+        self.assertNotEqual(k('mp-urn1-x', 'p1', 2, 3, 1000), k('mp-urn1-x', 'p1', 3, 3, 1000))
+
+    def test_a_tripo_batch_records_models_costs_and_failures(self):
+        fn, args = self.start({'source': 'p1', 'faces': [1000, 3000], 'paid': True})
+        out = os.path.join(self.job['out_dir'], 'candidates')
+
+        def agent(kind, items, key_prefix, batch, work_dir, on_step, on_proc=None, image=None, source_model=None):
+            self.assertEqual((kind, items, batch), ('p1', [(1, 1000), (2, 3000)], 1))
+            self.assertTrue(os.path.isfile(image))
+            for n, f in items:
+                key = {'idempotency_key': server.tripo_agent.candidate_key(key_prefix, kind, batch, n, f)}
+                on_step('Tripo: model task started', 'tripo_image_to_model', key)
+                on_step('Tripo: model task started', 'tripo_image_to_model', key)      # a replay is not a second charge
+            on_step('Tripo: waiting for the task', 'tripo_get_model_task', {})
+            return {'ok': True, 'candidates': [{'n': 1, 'model_id': 'M1', 'url': 'https://x.tripo3d.com/a/c1.glb?sig=1'},
+                                               {'n': 2, 'error': 'the task failed on Tripo'}, {'n': 9, 'url': 'https://evil/x.glb'}]}
+
+        def fetch(url, out_dir, stem):
+            self.assertIn('tripo3d.com', url)
+            os.makedirs(out_dir, exist_ok=True)
+            open(os.path.join(out_dir, stem + '.glb'), 'w').close()
+            return os.path.join(out_dir, stem + '.glb')
+        with mock.patch.object(server.tripo_agent, 'candidates', agent), mock.patch.object(server, 'fetch_model', fetch), \
+                mock.patch.object(server, 'cand_picture', lambda b, o, n, p: 1234):
+            fn(*args)
+        c = self.job['candidates']
+        self.assertEqual(len(c), 1)
+        self.assertEqual((c[0]['n'], c[0]['source'], c[0]['file'], c[0]['tris'], c[0]['faces'], c[0]['model']),
+                         (1, 'p1', 'candidates/c1.glb', 1234, 1000, 'M1'))
+        self.assertTrue(os.path.isfile(os.path.join(out, 'c1.glb')))
+        self.assertEqual([x['kind'] for x in self.job['costs']], ['tripo_candidate', 'tripo_candidate'])
+        self.assertIsNone(self.job['cand_pending'])
+        self.assertTrue(any('#2' in n and 'failed on Tripo' in n for n in self.notes))
+        self.assertNotIn(self.job['id'], server.CAND_BUSY)
+        self.assertFalse(any('sig=' in json.dumps(self.job) for _ in [0]))          # no signed link in the record
+
+    def test_a_stopped_batch_keeps_its_request_for_the_next_try(self):
+        fn, args = self.start({'source': 'p2', 'faces': [1000], 'paid': True})
+
+        def agent(*a, **kw):
+            raise RuntimeError('Claude Code gave no result')
+        with mock.patch.object(server.tripo_agent, 'candidates', agent):
+            fn(*args)
+        self.assertEqual(self.job['cand_pending']['kind'], 'p2')
+        self.assertTrue(any('without paying twice' in n for n in self.notes))
+        self.assertNotIn(self.job['id'], server.CAND_BUSY)
+
+    def test_model_links_must_be_tripo_https_models(self):
+        for url in ('http://x.tripo3d.com/a.glb', 'https://evil.example/a.glb', 'https://x.tripo3d.com/a.exe', 'file:///c:/a.glb'):
+            with self.assertRaises(RuntimeError, msg=url):
+                server.fetch_model(url, self.tmp, 'c1')
+
+    def test_files_become_candidates_and_a_pick_makes_the_file_the_low(self):
+        good = os.path.join(self.tmp, 'web.glb')
+        open(good, 'w').close()
+        for files in ([], [os.path.join(self.tmp, 'missing.glb')], [__file__], [good] * 7, 'x'):
+            with self.assertRaises(ValueError, msg=files):
+                server.candidates_start(self.job, {'source': 'file', 'files': files})
+        fn, args = self.start({'source': 'file', 'files': [good]})
+        with mock.patch.object(server, 'cand_picture', lambda b, o, n, p: 8200):
+            fn(*args)
+        c = self.job['candidates'][0]
+        self.assertEqual((c['n'], c['source'], c['file'], c['origin']), (1, 'file', 'candidates/c1.glb', 'web.glb'))
+        self.assertFalse(self.job.get('costs'))
+        queued = []
+        with mock.patch.object(server, 'schedule', lambda j, kind, from_chat=True: queued.append(kind) or True):
+            server.candidate_pick(self.job, 1)
+        self.assertEqual((self.job['low_pick'], self.job['picked'], self.job['settings']['faceLimit']), ('candidates/c1.glb', 1, 5000))
+        self.assertEqual(server.low_pick(self.job), os.path.join(self.job['out_dir'], 'candidates/c1.glb'))
+        self.job['candidates'].append({'n': 2, 'faces': 1000, 'tris': 990, 'batch': 2, 'source': 'blender'})
+        with mock.patch.object(server, 'schedule', lambda j, kind, from_chat=True: True):
+            server.candidate_pick(self.job, 2)                                   # back to one the pipeline makes itself
+        self.assertIsNone(self.job['low_pick'])
+        self.assertIsNone(server.low_pick(self.job))
+
+    def test_the_pipeline_is_told_about_a_picked_low(self):
+        os.makedirs(os.path.join(self.job['out_dir'], 'candidates'))
+        open(os.path.join(self.job['out_dir'], 'candidates', 'c3.fbx'), 'w').close()
+        self.job['low_pick'] = 'candidates/c3.fbx'
+        cmds = []
+
+        class P:
+            stdout, returncode = [], 1
+
+            def __init__(self, cmd, **kw):
+                cmds.append(cmd)
+
+            def wait(self):
+                pass
+        with mock.patch.object(server.subprocess, 'Popen', P):
+            for kw in ({}, {'material_only': True}, {'edit_low': 'x.fbx'}):
+                try:
+                    server.run_pipeline(self.job, **kw)
+                except Exception:  # noqa: BLE001  the fake run "fails"; only the command matters here
+                    pass
+        self.assertIn('--outside-low', cmds[0])
+        self.assertEqual(cmds[0][cmds[0].index('--low-file') + 1], os.path.join(self.job['out_dir'], 'candidates/c3.fbx'))
+        self.assertNotIn('--outside-low', cmds[1])
+        self.assertNotIn('--outside-low', cmds[2])
+        self.assertIn('--edited-low', cmds[2])
+
+    def test_the_stop_before_the_texture(self):
+        j = self.job
+        j['tripo'] = {}
+        self.assertFalse(server.model_gate(j))                       # the setting is off: nothing changes
+        j['settings']['approveModel'] = True
+        calls = []
+
+        def run_tripo(job, paid=None, geometry_only=False):
+            calls.append(geometry_only)
+            job['tripo'] = dict(job.get('tripo') or {}, high_model_id='U' * 36)
+            return 'https://x.tripo3d.com/a/geo.glb?sig=1'
+        with mock.patch.object(server, 'run_tripo', run_tripo), mock.patch.object(server, 'fetch_model', lambda u, d, s: os.path.join(d, s + '.glb')), \
+                mock.patch.object(server.subprocess, 'run', lambda *a, **kw: mock.Mock(stdout='', returncode=1)):
+            self.assertTrue(server.model_gate(j))
+            self.assertEqual(calls, [True])
+            self.assertEqual(j['status'], 'waiting')
+            ask = [m for m in j['chat'] if m['role'] == 'confirm']
+            self.assertEqual((len(ask), ask[0]['action']['type'], ask[0]['state']), (1, 'texture', 'pending'))
+            self.assertTrue(server.model_gate(j))                    # run again before an answer: asked again, never textured
+            self.assertEqual(calls, [True, True])
+            self.assertEqual([m['state'] for m in j['chat'] if m['role'] == 'confirm'], ['declined', 'pending'])
+            j['model_ok'] = True                                     # what the approval sets
+            self.assertFalse(server.model_gate(j))
+            j['model_ok'] = False
+            j['tripo']['hd_model_id'] = 'H' * 36                     # textured already
+            self.assertFalse(server.model_gate(j))
+        self.assertFalse(any('sig=' in json.dumps(m) for m in j['chat']))
+
+    def test_the_agent_never_textures_from_the_geometry_step(self):
+        ta = server.tripo_agent
+        seen = []
+        with mock.patch.object(ta, '_agent', lambda text, allowed, *a, **kw: seen.append((text, allowed)) or {'ok': True}):
+            img = os.path.join(self.job['out_dir'], 'input', 'urn1.png')
+            ta.run(img, 'k', 1000000, self.tmp, None, geometry_only=True)
+            ta.run(img, 'k', 1000000, self.tmp, None, geometry_only=True, existing={'high_model_id': 'U' * 36})
+            ta.run(img, 'k', 1000000, self.tmp, None, existing={'high_model_id': 'U' * 36})
+        self.assertIn('texture=false', seen[0][0])
+        self.assertNotIn('tripo_texture_model(', seen[0][0])
+        self.assertEqual(seen[1][1], ta.ASSETS_ONLY)                 # the model exists: only its link is read
+        self.assertNotIn('tripo_texture_model', seen[1][0])
+        self.assertIn('tripo_texture_model(source_model_id="%s"' % ('U' * 36), seen[2][0])      # after the approval
+
+    def test_candidate_prompts_allow_only_their_own_paid_tool(self):
+        ta = server.tripo_agent
+        seen = []
+        with mock.patch.object(ta, '_agent', lambda text, allowed, *a, **kw: seen.append((text, allowed)) or {'ok': True}):
+            img = os.path.join(self.job['out_dir'], 'input', 'urn1.png')
+            ta.candidates('p1', [(1, 1000)], 'k', 1, self.tmp, None, image=img)
+            ta.candidates('p2', [(1, 1000)], 'k', 1, self.tmp, None, image=img)
+            ta.candidates('remesh', [(1, 1000), (2, 2000)], 'k', 1, self.tmp, None, source_model='U' * 36)
+            ta.candidates('smart', [(1, 1000)], 'k', 1, self.tmp, None, source_model='H' * 36)
+            with self.assertRaises(RuntimeError):
+                ta.candidates('remesh', [(1, 1000)], 'k', 1, self.tmp, None)
+        paid = ('mcp__tripo__tripo_image_to_model', 'mcp__tripo__tripo_remesh_model', 'mcp__tripo__tripo_smart_low_poly_model',
+                'mcp__tripo__tripo_texture_model', 'mcp__tripo__tripo_multiview_to_model')
+        want = ['mcp__tripo__tripo_image_to_model'] * 2 + ['mcp__tripo__tripo_remesh_model', 'mcp__tripo__tripo_smart_low_poly_model']
+        for (text, allowed), tool in zip(seen, want):
+            self.assertEqual([t for t in allowed if t in paid], [tool])
+        self.assertIn('Nexus-v1.0-20260214', seen[0][0])
+        self.assertIn('quad=true', seen[1][0])
+        self.assertEqual(seen[2][0].count('tripo_remesh_model(source_model_id='), 2)
+        self.assertIn('k-cand-remesh-b1-c2-2000', seen[2][0])
+        self.assertIn('parts_known', seen[3][0])
+
+
 class InstallerTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix='menaprop_inst_')

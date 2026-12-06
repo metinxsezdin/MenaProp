@@ -69,6 +69,44 @@ Optional: Prism, Unity, Higgsfield. The checks are in `app/machine.py`; they wri
 button is **Export**: the Unity FBX, the three maps and the preview picture into `<folder you pick>\<name>\`.
 With Prism, Export is in the object's "⋯" menu.
 
+## Low-poly candidates and finals
+
+The idea comes from the `naci_development` branch: look at several models at different face counts and pick one
+before more work is spent, and mark what is approved.
+
+- **Low-poly candidates…** (object menu) asks where the candidates come from. Each one is shown in the chat as a
+  clay + wireframe picture of both sides; **Use this one** runs the free part of the pipeline again with it.
+  - *From this object's HD model*: up to six face counts (500 to 5000), made with the pipeline's own geometry code
+    (`tripo/candidates.py`). Free; a minute or two. A pick sets the object's face limit.
+  - *My own model files*: up to six `.glb` / `.fbx` files, for example what you generated and downloaded on the Tripo
+    website. Free. A pick makes that file the low-poly: it is fitted onto the HD model, unwrapped if it has no UVs,
+    and gets the HD's colour and bakes (`prepare_pair.py --outside-low`).
+  - *Tripo's low-poly of the HD model*: one paid Tripo job per candidate, asked for again before it starts. Tripo's
+    retopology when the object has an untextured model on Tripo (see the stop before the texture), otherwise Tripo's
+    Smart Low Poly of the textured model. It is the same shape as the HD, so the bakes fit (compass test,
+    2026-12-06: 1,497 triangles looked like the pipeline's own 2,940).
+  - *Tripo Smart Mesh P1 / P2*: a new model from the concept image, one paid Tripo job per candidate (P2: quads,
+    costs more). Clean topology, but it is a different shape than the HD, so the baked relief and colour smear where
+    they differ (same test: clearly worse than the two above). The run warns when a picked low differs from the HD.
+  - A paid batch that stopped half way: ask for the same kind and face counts again. The keys are the same, so tasks
+    that already started on Tripo are picked up, not paid twice. A failed task is never started again by the app.
+- **Final** (the star next to the object's name): approved. The low-poly FBX, the three Unity maps and the preview are
+  copied to `<runs>\_final\<name>\`; the library gets a "Finals" filter and a gold star. Taking the mark off deletes
+  nothing.
+- From the same branch, taken as they are: the preview renders use Blender's interior HDRI (`tripo/preview_pbr.py`;
+  `PREVIEW_HDRI`, `PREVIEW_STRENGTH`, `PREVIEW_KEY` change it), the candidate picture script and the prompts in
+  `prompts/` (flatten sheet, Tripo-friendly clay redraw, dimensional parts).
+- **Approve the model before texture** (a switch on the New object page, Tripo only, not with four views): the HD
+  model is made without its texture (one paid job), the app shows both sides of it and waits. Approving starts the
+  texture (a second paid job) and then the free part; cancelling stops there and nothing more is spent. The
+  untextured model stays on Tripo, which is what Tripo's retopology needs.
+- Tried for real on 2026-12-06 with one object: the stop before the texture, the texture, one retopology candidate and
+  one Smart Mesh P1 candidate, each picked and run through Blender and Painter. Not tried yet: Smart Mesh P2, and
+  Tripo's Smart Low Poly for an object that has only a textured model on Tripo (it stops without spending when Tripo
+  gives no part list for the model).
+- Not in the app: texturing a picked Smart Mesh on Tripo itself, nc's normal recipe and smart material (those are in
+  his Painter scripts, which changed the same files as this branch).
+
 ## Objects and chats on several computers
 
 Off by default. The switch is in the bell menu: **Share on the project drive**. When it is on, every object is also

@@ -25,6 +25,7 @@ SCHEMA = {
         'ok': {'type': 'boolean'},
         'error': {'type': 'string'},
         'hd_model_id': {'type': 'string'},
+        'high_model_id': {'type': 'string'},
         'high_url': {'type': 'string'},
     },
     'required': ['ok'],
@@ -43,15 +44,24 @@ LABELS = {  # tool name -> what the app shows
     'tripo_get_image_task': 'Tripo: waiting for the views',
     'tripo_get_image_asset': 'Tripo: reading the views',
     'tripo_multiview_to_model': 'Tripo: model from the four views started',
+    'tripo_remesh_model': 'Tripo: retopology started',
+    'tripo_smart_low_poly_model': 'Tripo: low-poly started',
 }
 
+
+# Only plain `curl ...` and `sleep N` are on the allow-list. A run on 2026-12-06 added `>/dev/null; echo "exit=$?"` to
+# the upload command and was blocked before anything started, so the form of a Bash call is spelled out.
+PLAIN = """Every Bash call must be ONE plain command, exactly `curl ...` or `sleep N`, with nothing added to it: no `;`,
+`&&`, `|`, redirection, `echo` or variables (anything else is blocked). curl prints nothing when it worked; a failure
+shows as an error. If a Bash call is blocked, make it again as the plain command only."""
 
 RULES = """You are one step inside the MenaProp app. Do exactly the Tripo steps below with the Tripo MCP tools, then
 stop. Do not do anything else, do not write files, do not explain. Never retry a paid step (image_to_model,
 texture_model) with a new idempotency key: if a paid step fails, stop and report it. If a call says the idempotency
 key was already used, that is fine: it returns the task that already exists; use it. Wait for a task by calling
 tripo_get_model_task; between checks run Bash `sleep 15`; stop waiting after 25 minutes. When a task succeeds its
-model id is task.model_ids[0]. Never echo signed URLs or upload keys in text, except high_url in the final output."""
+model id is task.model_ids[0]. Never echo signed URLs or upload keys in text, except high_url in the final output.
+""" + PLAIN
 
 
 def upload_step(img, size_bytes, content_type):
@@ -70,6 +80,16 @@ def prompt(image, size_bytes, content_type, key_prefix, high_faces, untextured_h
     n = '%02d' % attempt
     q = texture_quality if texture_quality in ('standard', 'detailed') else 'standard'
     upload = upload_step(img, size_bytes, content_type)
+    if mode == 'geometry':            # the model only; its texture is a second paid step the user approves after a look
+        return f"""{RULES}
+
+{upload}
+2. tripo_image_to_model(family="hd", model_version="v3.5-20261108", texture=false, geometry_quality="standard",
+   face_limit={high_faces}, image_key=<object_key>, idempotency_key="{key_prefix}-hdgeo-{n}"). Wait for it.
+3. tripo_get_model_asset(model_id=<the model id from step 2>): take model_url.
+Final structured output: ok=true, high_model_id=<that model id>, high_url=<its model_url>.
+If anything failed: ok=false, error = one short English sentence saying which step failed and why, plus the
+high_model_id if you already have it."""
     if mode in ('texture', 'retexture') and untextured_hd:
         if texture_prompt:
             upload = '1. (no upload needed: the texture comes from a text prompt)'
@@ -172,18 +192,108 @@ def find_claude():
     return local if os.path.isfile(local) else None
 
 
+# ---- low-poly candidates made by Tripo (2026-12-06; the flow is nc's, branch naci_development). Each candidate is its
+# own paid task with its own fixed key, so asking for the same batch again returns the tasks that already exist.
+CAND_BASE = ['mcp__tripo__tripo_get_model_task', 'mcp__tripo__tripo_get_model_task_progress',
+             'mcp__tripo__tripo_get_model_asset', 'mcp__tripo__tripo_get_model_task_by_idempotency_key', 'Bash(sleep:*)']
+CAND_TOOL = {'p1': 'tripo_image_to_model', 'p2': 'tripo_image_to_model', 'remesh': 'tripo_remesh_model',
+             'smart': 'tripo_smart_low_poly_model'}
+CAND_SCHEMA = {
+    'type': 'object',
+    'properties': {
+        'ok': {'type': 'boolean'},
+        'error': {'type': 'string'},
+        'candidates': {'type': 'array', 'items': {'type': 'object', 'properties': {
+            'n': {'type': 'integer'}, 'model_id': {'type': 'string'}, 'url': {'type': 'string'},
+            'error': {'type': 'string'}}, 'required': ['n']}},
+    },
+    'required': ['ok'],
+}
+
+
+def candidate_key(key_prefix, kind, batch, n, faces):
+    return '%s-cand-%s-b%d-c%d-%d' % (key_prefix, kind, batch, n, faces)
+
+
+def candidates_prompt(kind, items, key_prefix, batch, image=None, size_bytes=0, content_type='', source_model=None):
+    """kind: p1 / p2 (Smart Mesh from the image), remesh (Tripo retopology of an untextured HD: source_model),
+    smart (Tripo low-poly of a textured HD: source_model). items = [(n, faces), ...]."""
+    tool = CAND_TOOL[kind]
+    rules = f"""You are one step inside the MenaProp app. Do exactly the Tripo steps below with the Tripo MCP tools, then
+stop. Do not do anything else, do not write files, do not explain. Every {tool} call is PAID: make each call listed
+below once, with exactly the idempotency key given; never use another key and never start a task that is not listed.
+If a call says the idempotency key was already used, that is fine: it returns the task that already exists; use it.
+If a call is refused because too many tasks are running, run Bash `sleep 20` and make the SAME call with the SAME key
+again. If a task fails, do not start it again: report that candidate with an error and go on with the next one.
+Work on one candidate at a time: start its task, wait for it by calling tripo_get_model_task (Bash `sleep 15`
+between checks; give up on a candidate after 20 minutes and report it with an error), then start the next. When a
+task succeeds its model id is task.model_ids[0]: call tripo_get_model_asset(model_id=<it>) and keep its model_url.
+Never echo signed URLs or upload keys in text, except url in the final output.
+{PLAIN}"""
+    lines = []
+    for n, faces in items:
+        key = candidate_key(key_prefix, kind, batch, n, faces)
+        if kind in ('p1', 'p2'):
+            lines.append('   c%d: tripo_image_to_model(family="smart_mesh", model_version="%s", texture=false, %sface_limit=%d, '
+                         'image_key=<object_key>, idempotency_key="%s")' % (
+                             n, 'Nexus-v2.0-20260801' if kind == 'p2' else 'Nexus-v1.0-20260214',
+                             'quad=true, ' if kind == 'p2' else '', faces, key))
+        elif kind == 'remesh':
+            lines.append('   c%d: tripo_remesh_model(source_model_id="%s", face_limit=%d, quad=false, idempotency_key="%s")' % (
+                n, source_model, faces, key))
+        else:
+            lines.append('   c%d: tripo_smart_low_poly_model(source_model_id="%s", face_limit=%d, quad=false, do_bake=false, '
+                         'part_names=<every part name from step 1>, idempotency_key="%s")' % (n, source_model, faces, key))
+    if kind in ('p1', 'p2'):
+        first = upload_step((image or '').replace('\\', '/'), size_bytes, content_type)
+    elif kind == 'smart':
+        first = f"""1. tripo_get_model_asset(model_id="{source_model}"). If parts_known is not true or part_names is empty, start
+   nothing: final output ok=false, error="Tripo has no part list for this model, so it cannot make a low-poly from it."
+"""
+    else:
+        first = '1. (nothing to upload: the candidates are made from a model that is already on Tripo)'
+    return f"""{rules}
+
+{first}
+2. The candidates, in this order:
+{chr(10).join(lines)}
+Final structured output: candidates = one entry for every candidate above: {{n, model_id, url}} when it worked,
+{{n, error}} (one short English sentence) when it did not. ok=true when at least one candidate has a url; otherwise
+ok=false and error = one short English sentence saying what went wrong."""
+
+
+def candidates(kind, items, key_prefix, batch, work_dir, on_step, on_proc=None, image=None, source_model=None,
+               model='sonnet'):
+    """Runs one batch of Tripo candidates. Returns {ok, error, candidates: [{n, model_id, url} | {n, error}]}.
+    on_step(label, tool, tool_input): tool_input holds the idempotency key of a paid call."""
+    if kind not in CAND_TOOL:
+        raise RuntimeError('unknown candidate kind')
+    size, ctype = 0, ''
+    if kind in ('p1', 'p2'):
+        ext = os.path.splitext(image or '')[1].lower()
+        ctype = {'.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp'}.get(ext)
+        if not ctype or not os.path.isfile(image):
+            raise RuntimeError('the image must be PNG, JPG or WebP')
+        size = os.path.getsize(image)
+        if size > 20 * 1024 * 1024:
+            raise RuntimeError('the image is over the 20 MB limit')
+        allowed = CAND_BASE + ['mcp__tripo__tripo_create_image_upload_grant', 'mcp__tripo__tripo_image_to_model', 'Bash(curl:*)']
+    elif not source_model:
+        raise RuntimeError('this needs a model that is already on Tripo')
+    else:
+        allowed = CAND_BASE + ['mcp__tripo__' + CAND_TOOL[kind]]
+    text = candidates_prompt(kind, items, key_prefix, batch, os.path.abspath(image) if image else None, size, ctype, source_model)
+    return _agent(text, allowed, CAND_SCHEMA, work_dir, on_step, on_proc, model, (10 + 22 * len(items)) * 60, tool_input=True)
+
+
 def run(image, key_prefix, high_faces, work_dir, on_step, on_proc=None, model='sonnet', timeout_s=40 * 60,
-        existing=None, paid=None, multiview=False, views_dir=None):
+        existing=None, paid=None, multiview=False, views_dir=None, geometry_only=False):
     """Runs the Tripo step. Returns the structured result dict (ok, hd_model_id, high_url) or raises RuntimeError.
     existing = the job's stored ids. With 'hd_model_id' (a textured HD) no task is started at all, only the short-lived
     download link is read again (free). With only an old untextured 'high_model_id', that model is textured (one paid
     task) instead of generating a new one.
     paid = an explicit paid request from the job's chat (after the user confirmed it in the app):
       {'action': 'regenerate' | 'retexture', 'attempt': n, 'texture_quality': ..., 'texture_prompt': ..., 'high_faces': ...}"""
-    exe = find_claude()
-    if not exe:
-        raise RuntimeError('Claude Code not found (setup: MenaProp-Kur.cmd)')
-    os.makedirs(work_dir, exist_ok=True)
     existing = existing or {}
     if paid:
         ext = os.path.splitext(image)[1].lower()
@@ -203,6 +313,10 @@ def run(image, key_prefix, high_faces, work_dir, on_step, on_proc=None, model='s
             text = prompt(os.path.abspath(image), size, ctype, key_prefix, int(paid.get('high_faces') or paid.get('highFaces') or high_faces),
                           None, 'regenerate', paid.get('attempt', 2), paid.get('texture_quality', 'standard'))
         allowed = ALLOWED + MULTIVIEW_TOOLS
+    elif geometry_only and existing.get('high_model_id'):
+        # the untextured model exists: only its link is read. Never the texture step from here: that one is paid and
+        # starts only after the user approved the model.
+        text, allowed = assets_prompt(existing['high_model_id']), ASSETS_ONLY
     elif existing.get('hd_model_id'):
         text, allowed = assets_prompt(existing['hd_model_id']), ASSETS_ONLY
     else:
@@ -214,16 +328,27 @@ def run(image, key_prefix, high_faces, work_dir, on_step, on_proc=None, model='s
         if size > 20 * 1024 * 1024:
             raise RuntimeError('the image is over the 20 MB limit')
         old = existing.get('high_model_id')
-        if multiview and views_dir and not old:
+        if geometry_only and not old:
+            text, allowed = prompt(os.path.abspath(image), size, ctype, key_prefix, high_faces, mode='geometry'), ALLOWED
+        elif multiview and views_dir and not old:
             os.makedirs(views_dir, exist_ok=True)
             text, allowed = multiview_prompt(os.path.abspath(image), size, ctype, key_prefix, high_faces,
                                              os.path.abspath(views_dir)), ALLOWED + MULTIVIEW_TOOLS
         else:
             text, allowed = prompt(os.path.abspath(image), size, ctype, key_prefix, high_faces,
                                    untextured_hd=old, mode='texture' if old else 'new'), ALLOWED
+    return _agent(text, allowed, SCHEMA, work_dir, on_step, on_proc, model, timeout_s)
+
+
+def _agent(text, allowed, schema, work_dir, on_step, on_proc, model, timeout_s, tool_input=False):
+    """One headless Claude Code run with an allow-list; returns its structured output."""
+    exe = find_claude()
+    if not exe:
+        raise RuntimeError('Claude Code not found (open the setup screen from the menu)')
+    os.makedirs(work_dir, exist_ok=True)
     cmd = [exe, '-p', text,
            '--output-format', 'stream-json', '--verbose', '--permission-mode', 'dontAsk',
-           '--allowedTools', *allowed, '--no-session-persistence', '--json-schema', json.dumps(SCHEMA)]
+           '--allowedTools', *allowed, '--no-session-persistence', '--json-schema', json.dumps(schema)]
     if model:
         cmd += ['--model', model]
     p = subprocess.Popen(cmd, cwd=work_dir, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=subscription_env(),
@@ -245,7 +370,7 @@ def run(image, key_prefix, high_faces, work_dir, on_step, on_proc=None, model='s
                         name = c.get('name', '')
                         short = name.replace('mcp__tripo__', '')
                         if short in LABELS:
-                            on_step(LABELS[short], short)
+                            on_step(LABELS[short], short, c.get('input') or {}) if tool_input else on_step(LABELS[short], short)
             elif e.get('type') == 'result':
                 result = e
         p.wait()
@@ -261,5 +386,9 @@ def run(image, key_prefix, high_faces, work_dir, on_step, on_proc=None, model='s
         except ValueError:
             raise RuntimeError('Claude Code did not give the expected result: %s' % str(result.get('result'))[:200])
     if result.get('permission_denials'):
-        on_step('Tripo: a step that is not allowed was blocked', 'denied')
+        # which tool and, for a shell command, only its first word: the rest can hold signed links
+        what = sorted({'%s %s' % (d.get('tool_name', '?'), str((d.get('tool_input') or {}).get('command') or '').split(' ')[0][:20])
+                       for d in result['permission_denials'] if isinstance(d, dict)})
+        label = 'Tripo: a step that is not allowed was blocked (%s)' % ', '.join(w.strip() for w in what)[:120]
+        on_step(label, 'denied', {}) if tool_input else on_step(label, 'denied')
     return out

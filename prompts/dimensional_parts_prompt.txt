@@ -1,0 +1,9 @@
+Exploded parts sheet of the object in the reference image, drawn as clean 3D product renders for 3D reconstruction.
+
+Break the object into its main modular pieces, the way it is built and assembled, and show each distinct piece once, separated from the others with clear space. A piece that repeats is shown once. Keep the exact shapes, proportions, carving and ornament of every piece; complete what the reference hides; do not add, remove, merge or redesign anything. Leave out light, flame, glow, glass, liquid and thin parts (chains, ropes, wires, hooks).
+
+Every piece is a real 3D object with full volume and depth, seen in a three-quarter view from slightly above and to the front, all pieces from the same angle, so their thickness, rims, undersides and rounded forms read clearly. Mild perspective, like a product photo with a long lens.
+
+Material: plain matte light grey primer on every piece, like unpainted resin. One uniform grey, no colour, no metal, no shine, no reflections, no specular highlights. Soft even studio light from the upper left, gentle form shading and soft ambient occlusion in every recess, crisp sharp edges. No cast shadows on the background, no drop shadows.
+
+Background: one flat, solid pale pink colour (#F2D4DC), no gradient, no floor. Pieces in a tidy grid, same scale for all, nothing cropped. Square image, high resolution, sharp focus. No text, no labels, no extra objects.

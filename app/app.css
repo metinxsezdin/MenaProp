@@ -866,3 +866,40 @@ input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-
 .stage:not(.light) .seg{background:rgba(255,255,255,.14)}
 .stage:not(.light) .seg button{color:#fff}
 .stage:not(.light) .seg button.on{background:#fff;color:var(--ink)}
+
+/* low-poly candidates and finals (nc's idea, branch naci_development) */
+.cgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px}
+.cgrid figure{margin:0;border-radius:14px;overflow:hidden;background:var(--card);border:2px solid transparent;transition:border-color .2s,transform .2s}
+.cgrid figure:hover{transform:translateY(-2px)}
+.cgrid figure.on{border-color:var(--acc)}
+.cgrid img{width:100%;aspect-ratio:2/1;object-fit:cover;display:block;cursor:zoom-in;background:#eeedeb}
+.cgrid figcaption{display:flex;flex-direction:column;gap:6px;padding:8px 10px 10px;font-size:11.5px}
+.cgrid figcaption b{font-weight:600}
+.cgrid .btn{padding:6px 10px;font-size:11.5px}
+.hbtn.star{width:42px;padding:0;display:grid;place-items:center;color:#b5b5b5}
+.hbtn.star svg{width:16px;height:16px}
+.hbtn.star.on{color:#c9a24a;border-color:#e6d3a3;background:#fbf4e2}
+.hbtn.star.on svg{fill:#c9a24a}
+.item .fin{order:2;color:#c9a24a;font-size:11px}
+.lfilt [data-f="final"] b{background:rgba(201,162,74,.16);color:#a2650f}
+
+/* ---- candidates dialog: where the candidates come from (2026-12-06) */
+.dlgwin.cdlg{width:min(520px,100%)}
+.copts{display:flex;flex-direction:column;gap:6px;margin-top:14px}
+.copt{display:flex;align-items:center;gap:11px;padding:10px 12px;border:1.5px solid transparent;border-radius:14px;background:var(--card);text-align:left;transition:background .2s,border-color .2s}
+.copt.on{background:#fceee8;border-color:var(--acc)}
+.copt:disabled{opacity:.5;cursor:default}
+.copt .radio{flex:none;width:16px;height:16px;border-radius:50%;border:1.5px solid #cfcfcf;background:#fff;transition:border .2s}
+.copt.on .radio{border:5px solid var(--acc)}
+.copt span{display:flex;flex-direction:column;gap:2px;min-width:0}
+.copt b{font-size:12.5px;font-weight:600}
+.copt small{font-size:11px;color:var(--muted);line-height:1.4}
+.cdlg .cf{display:block;margin-top:14px;font-size:11.5px;color:var(--muted)}
+.cdlg .cf .di{margin-top:6px}
+.cdlg .cfrow{display:flex;gap:8px;align-items:center}
+.cdlg .cfrow .di{flex:1;min-width:0}
+.cdlg .cfrow .hbtn{margin-top:6px;height:42px;flex:none}
+.cdlg .err{margin:8px 0 0;min-height:0}
+.cgrid figcaption small{color:var(--muted);font-size:10.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.card.confirm .rrow{margin-top:10px}
+.card.confirm .rrow.wide img{width:100%;max-width:520px;height:auto;aspect-ratio:2/1;object-fit:cover;border-radius:12px;cursor:zoom-in}

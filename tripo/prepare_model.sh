@@ -26,9 +26,9 @@ fn = os.path.join(out, name + '_basecolor' + ('.jpg' if im.get('mimeType') == 'i
 open(fn, 'wb').write(data); print('basecolor', fn, len(data))
 PY
 blender --background --factory-startup --python "$here/glb_to_fbx.py" -- "$out/$name.glb" "$out/$name.fbx" 2>&1 | grep -E "^FBX |rror" || true
-blender --background --factory-startup --python "$here/shots_lowpoly.py" -- "$out/$name.glb" "$out/shots/$name" 2>&1 | grep -E "STATS|rror" || true
-cd "$out/shots"
-magick "${name}_front.png" "${name}_side.png" "${name}_top.png" +append r1.png
-magick "${name}_front_wire.png" "${name}_side_wire.png" "${name}_top_wire.png" +append r2.png
-magick r1.png r2.png -append -resize 1800x -quality 88 "${name}_sheet.jpg"; rm r1.png r2.png
+# The model picture: flat-sheet view, the model's own texture on the left, wireframe on the right (nc 2026-12-05:
+# the old front/side/top sheet was plain grey, so a textured model did not look textured).
+blender --background --factory-startup --python "$here/candidate_shot.py" -- "$out/$name.glb" "$out/shots/$name.png" texture 2>&1 | grep -E "TRIS|rror" || true
+magick "$out/shots/${name}_solid.png" "$out/shots/${name}_wire.png" +append -resize 1800x -quality 88 "$out/shots/${name}_sheet.jpg"
+rm -f "$out/shots/${name}_solid.png" "$out/shots/${name}_wire.png"
 echo "prepared $out/$name.fbx"

@@ -97,6 +97,13 @@ class WindowApi:
         got = self._win().create_file_dialog(dialog)
         return (got[0] if got else '') or ''
 
+    def pick_models(self):
+        """Windows' file picker for model files (.glb / .fbx), several at once. Returns a list of paths."""
+        import webview
+        dialog = getattr(getattr(webview, 'FileDialog', None), 'OPEN', None) or webview.OPEN_DIALOG
+        got = self._win().create_file_dialog(dialog, allow_multiple=True, file_types=('3D models (*.glb;*.fbx)',))
+        return [str(p) for p in (got or [])]
+
     def pick_file(self):
         """Windows' file picker for a program (.exe). Returns the path, or '' when the user closed it."""
         import webview

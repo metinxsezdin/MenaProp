@@ -10,7 +10,95 @@ Why each rule is there:
 - Curved parts unrolled, repeated parts shown once: the prop budget is 5k faces in total; relief comes from the normal map
   and the flat modules are bent or revolved afterwards.
 
-## Prompt CURRENT (v5, 2026-12-05): agnostic + always flat + always oxidized silver
+## Prompt CURRENT (v7, 2026-12-05): main pieces only, each piece (front view) or (unrolled)
+
+nc marked the balance scale by hand: only 5 pieces (half beam, central pillar, top orb, one pan, base); no chains, no hangers.
+"orta direk gibi curvy şeylerde ve terazi kolu gibi şeylerde UV kuralına gerek yok; flat üreten bunu düşünerek prompt vermeli her seferinde."
+So the splitter tags every piece: (front view) keeps its own curved outline; (unrolled) only for bands/rings/sleeves or domes/lids.
+
+```
+Flat modular parts sheet of the object in the reference image.
+
+Break the object down into its separate modular building pieces, the way it would be manufactured and assembled, and show each distinct piece once, isolated, next to the others. A piece that repeats on the object is shown only one time, as a single reusable module. Use the reference only for the design: keep the exact shapes, proportions and ornament of every piece, complete what the reference hides, and do not add, remove or redesign anything. Do not copy the reference's perspective or its ellipses. Leave out everything that is not a solid piece of the object (light, flame, glow, glass, liquid, background) and leave out all thin parts (chains, ropes, cords, strings, wires, hooks, thin rods) and small connecting fittings (hangers, clasps, links).
+
+IMPORTANT, every piece is drawn as a flat plate with shallow relief, like stamped metal, photographed from exactly above. The list at the end says for each piece how it is drawn:
+- (front view): the piece's own outline exactly as seen straight from the front, pressed flat. Keep its real curves, taper, bulges and scrolls; do not straighten, unroll or redesign it. Pillars, arms, beams, handles, bowls, bases and ornaments are drawn this way.
+- (unrolled): only for a surface whose ornament runs all the way around the object (a band, a ring, a sleeve). Cut it along one seam and press it flat into a straight rectangle, its pattern evenly spaced from end to end. A dome, lid or cone marked (unrolled) becomes one flat sector.
+- Strictly orthographic and front-on, the camera exactly perpendicular to the table: zero perspective, no ellipses, no visible top, bottom, inner or side faces, no thickness visible. No piece is drawn as a 3D object in perspective. Holes are pure white background.
+
+Material: antique oxidized silver on every piece, always, whatever the reference shows. Satin grey silver on the raised surfaces. The shading reads like a baked ambient occlusion map combined with a curvature map: the tarnish darkness follows ambient occlusion, darkest deep inside recesses, grooves and under overhangs, fading smoothly to clean silver on open surfaces; the fine detail follows curvature, every concave carved line a thin dark line and every convex edge and ridge a thin bright polished line, so the relief reads clearly. The dark tarnish is a deep warm shade of the silver itself, never pure black. Painted look, matte: no mirror reflections, no glare, no environment reflections. The pieces look three-dimensional: soft directional light from the upper left gives every raised detail and every rounded edge clear volume and depth, with soft form shading on the relief. No cast shadows on the background, no drop shadows.
+
+Draw exactly the pieces listed at the end, one of each, no more and no fewer. Never split a listed piece into smaller pieces, never draw its ornament as a separate piece, never add extra hooks, links, rings or fragments.
+
+Pure white background, pieces arranged in a tidy grid with wide white gaps between them, same scale for all pieces, nothing cropped. Square image, 1:1 aspect ratio. No text, no labels, no numbers, no arrows, no extra objects.
+```
+
+Piece-splitter instruction (JS source in panel/index.html). v7.1: object-agnostic, examples of three different builds
+(nc: "mantığa adaptable olmalı; sandıkta başka şeyler geçerli, aynada"); they show the format only:
+
+```
+'You are helping a 3D artist. The attached image is a concept render of one game prop' + (obj ? ' (' + obj + ')' : '') + '. '
+    + 'First decide what the object really is and how THIS object is built (a chest is boards, lid and metal fittings; a mirror is a frame and a stand; a lantern is a cage, bands and a dome; '
+    + 'every object has its own logic), then list only its MAIN modular pieces, the big parts a 3D artist models one by one and assembles, '
+    + 'so an image model can draw them as a flat parts sheet. Fewer, bigger pieces are better: usually 3 to 6, never more than 8. '
+    + 'Rules: a piece that repeats is listed once; a mirror-symmetric piece (like one arm of a beam) is listed as one half; ornament, carving, relief, gems and small knobs stay ON '
+    + 'the piece they belong to and are never separate pieces; one structural part is one piece, never split into segments; '
+    + 'leave out thin parts completely (chains, ropes, cords, strings, wires, hooks, thin rods) and small connecting fittings (hangers, clasps, links, rings that only join parts); '
+    + 'leave out light, flame, glass, liquid. '
+    + 'After each piece write how it is drawn: (front view) = seen straight on from the side that shows its outline and ornament best, keeping its curves; use this for flat panels, '
+    + 'pillars, arms, beams, handles, frames, bowls, bases, ornaments and anything curvy. (unrolled) = cut along a seam and pressed flat; use it only for a band, ring or sleeve '
+    + 'whose ornament runs all the way around, or a dome or curved lid that must become a flat sector. Most pieces are (front view). '
+    + 'Name each piece by what it is and say where it starts and ends when that is not obvious. '
+    + 'The examples below only show the FORMAT and the kind of reasoning; never copy their pieces, take the pieces from the object in the image. '
+    + 'Balance scale: Pieces of this object (exactly 5): 1. one half of the beam with its scroll end (front view), 2. the central pillar with its carved relief, from the beam joint '
+    + 'down to the collar above the base (front view), 3. the top orb (front view), 4. one pan (front view), 5. the base, from the collar to the foot (front view). '
+    + 'Treasure chest: Pieces of this object (exactly 5): 1. the front board with its carving (front view), 2. one side board (front view), 3. the curved lid surface (unrolled), '
+    + '4. one corner bracket (front view), 5. the lock plate with its keyhole (front view). '
+    + 'Standing mirror: Pieces of this object (exactly 3): 1. one half of the ornate frame, top to bottom (front view), 2. the crest ornament on top of the frame (front view), '
+    + '3. one foot of the stand (front view). '
+    + 'Reply with ONE line only, in English, exactly in this form and nothing else:\n'
+    + 'Pieces of this object (exactly N): 1. ..., 2. ..., 3. ...'
+```
+
+## Prompt (v6, superseded by v7, 2026-12-05): exact modular pieces, no thin parts, AO + curvature shading, dimensional light
+
+nc: the terazi sheet had 13 pieces for a 6-piece object; "parçaya bölücü flattener", fewer modular pieces; ip, zincir vs iptal;
+koyuluk AO ile, curvature mantığı, orthographic; boyutlu görünsün (Tripo texture runs with remove lighting = delight true).
+The panel appends one line written by Claude from the image: "Pieces of this object (exactly N): 1. ..., 2. ...".
+
+```
+Flat UV-unwrap parts sheet of the object in the reference image.
+
+Break the object down into its separate modular building pieces, the way it would be manufactured and assembled, and show each distinct piece once, isolated, next to the others. A piece that repeats on the object is shown only one time, as a single reusable module. Use the reference only for the design: keep the exact shapes, proportions and ornament of every piece, complete what the reference hides, and do not add, remove or redesign anything. Do not copy the reference's perspective or its ellipses. Leave out everything that is not a solid piece of the object (light, flame, glow, glass, liquid, background) and leave out all thin parts (chains, ropes, cords, strings, wires, hooks, thin rods).
+
+IMPORTANT, the pieces are NOT drawn as 3D objects. Think of a UV unwrap, a sewing pattern or an unfolded papercraft net: every surface of the object is cut along one seam, peeled off and pressed completely flat on a table, then photographed from exactly above. The sheet shows flat 2D shapes with shallow relief, like stamped metal plates.
+- Nothing is wrapped, rolled, bent or curved in depth. No cylinders, no rings, no hoops, no bowls, no domes, no cones, no cages, no tubes.
+- Anything that goes around the object becomes a straight flat rectangle: straight horizontal top and bottom edges, straight vertical ends, its pattern evenly sized and spaced from one end to the other.
+- Anything dome-, lid- or cone-shaped becomes one flat sector, like a slice cut from sheet metal.
+- Strictly orthographic and front-on, the camera exactly perpendicular to the table: zero perspective, no ellipses, no visible top, bottom, inner or side faces, no thickness visible. Holes are pure white background.
+
+Material: antique oxidized silver on every piece, always, whatever the reference shows. Satin grey silver on the raised surfaces. The shading reads like a baked ambient occlusion map combined with a curvature map: the tarnish darkness follows ambient occlusion, darkest deep inside recesses, grooves and under overhangs, fading smoothly to clean silver on open surfaces; the fine detail follows curvature, every concave carved line a thin dark line and every convex edge and ridge a thin bright polished line, so the relief reads clearly. The dark tarnish is a deep warm shade of the silver itself, never pure black. Painted look, matte: no mirror reflections, no glare, no environment reflections. The pieces look three-dimensional: soft directional light from the upper left gives every raised detail and every rounded edge clear volume and depth, with soft form shading on the relief. No cast shadows on the background, no drop shadows.
+
+Draw exactly the pieces listed at the end, one of each, no more and no fewer. Never split a listed piece into smaller pieces, never draw its ornament as a separate piece, never add extra hooks, links, rings or fragments.
+
+Pure white background, pieces arranged in a tidy grid with wide white gaps between them, same scale for all pieces, nothing cropped. Square image, 1:1 aspect ratio. No text, no labels, no numbers, no arrows, no extra objects.
+```
+
+Piece-splitter instruction the panel sends to Claude with the image (JS source):
+
+```
+'You are helping a 3D artist. The attached image is a concept render of one game prop' + (obj ? ' (' + obj + ')' : '') + '. '
+    + 'First decide what the object really is and how it is built, then list its MAIN modular pieces, the way a craftsman would make and assemble it, '
+    + 'so an image model can draw them as a flat parts sheet. Fewer, bigger pieces are better. '
+    + 'Rules: at most 8 pieces, usually 4 to 6; a piece that repeats is listed once; ornament, carving, relief and small knobs stay ON the piece they belong to '
+    + 'and are never separate pieces; one structural part is one piece, never split into segments; surfaces that wrap around the object are unrolled into one flat strip; '
+    + 'domes, lids and cones become one flat sector; a mirror-symmetric piece is shown as one half when that is simpler; leave out thin parts completely (chains, ropes, cords, strings, wires, hooks, thin rods), '
+    + 'and leave out light, flame, glass, liquid. Name each piece by what it is (the pillar, the beam, the pan). '
+    + 'Reply with ONE line only, in English, exactly in this form and nothing else:\n'
+    + 'Pieces of this object (exactly N): 1. ..., 2. ..., 3. ...'
+```
+
+## Prompt (v5, superseded by v6, 2026-12-05): agnostic + always flat + always oxidized silver
 
 nc's test: v4 without the flat line gave wrapped pieces (rings, domes, cylinder cages) in silver; the v3-style
 UV-unwrap wording gave flat pieces. v5 = v4 with the unwrap block built in, not optional.

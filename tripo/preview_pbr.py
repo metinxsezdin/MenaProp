@@ -32,9 +32,16 @@ for o in meshes:
     for p in o.data.polygons: p.use_smooth = True
 world = bpy.data.worlds.new("w"); sc.world = world; world.use_nodes = True
 wn = world.node_tree; env = wn.nodes.new("ShaderNodeTexEnvironment")
-hdr = os.path.join(bpy.utils.resource_path("LOCAL"), "datafiles", "studiolights", "world", "studio.exr")
+# Light: one of Blender's bundled HDRIs (PREVIEW_HDRI, default below) plus a soft key light, so silver reads like Painter's viewport.
+hdr = os.path.join(bpy.utils.resource_path("LOCAL"), "datafiles", "studiolights", "world", os.environ.get("PREVIEW_HDRI", "interior") + ".exr")
 env.image = bpy.data.images.load(hdr); wn.links.new(env.outputs["Color"], wn.nodes["Background"].inputs["Color"])
-wn.nodes["Background"].inputs[1].default_value = 1.2
+wn.nodes["Background"].inputs[1].default_value = float(os.environ.get("PREVIEW_STRENGTH", "1.0"))
+key = float(os.environ.get("PREVIEW_KEY", "0"))
+if key > 0:
+    L = bpy.data.objects.new("key", bpy.data.lights.new("key", "AREA")); sc.collection.objects.link(L)
+    L.data.energy = key * max(size) ** 2 * 40; L.data.size = max(size) * 1.5
+    L.location = c + Vector((-1.0, -1.5, 1.2)) * max(size) * 1.5
+    L.rotation_euler = (c - L.location).to_track_quat("-Z", "Y").to_euler()
 for eng in ("BLENDER_EEVEE", "BLENDER_EEVEE_NEXT", "CYCLES"):
     try:
         sc.render.engine = eng; break

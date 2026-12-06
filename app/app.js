@@ -84,6 +84,7 @@ function entries() {
     const uni = prod ? UNITY.imports[e.path + '|' + prod.name] : null;
     return Object.assign(e, {
       prod, latest: prod && prod.latest || '', review: prod && prod.latest ? prod.review || 'open' : '', sel: j ? j.id : 'asset:' + e.path,
+      final: e.jobs.some(x => x.final),
       approval: e.jobs.some(x => (x.chat || []).some(m => m.role === 'confirm' && m.state === 'pending')),
       error: e.jobs.some(x => x.status === 'failed'),
       unpublished: !!j && !(prod && prod.latest),                      // only in this app, not in Prism yet
@@ -98,7 +99,7 @@ function entries() {
 }
 const FILTERS = [['all', 'All', () => true], ['approval', 'Approval', e => e.approval], ['unpublished', 'Unpublished', e => e.unpublished],
                  ['open', 'To review', e => e.review === 'open'], ['changes', 'Changes wanted', e => e.review === 'changes'],
-                 ['approved', 'Approved', e => e.review === 'approved'], ['drift', 'Changed', e => e.drift], ['error', 'Error', e => e.error], ['recent', 'Today', e => e.recent]];
+                 ['approved', 'Approved', e => e.review === 'approved'], ['drift', 'Changed', e => e.drift], ['final', 'Finals', e => e.final], ['error', 'Error', e => e.error], ['recent', 'Today', e => e.recent]];
 function badge(e) {
   const v = e.latest ? e.latest + (e.drift ? ' ↑' : '') : (e.jobs.length && PLIB.tree ? 'new' : '');
   const rv = REVIEW[e.review] ? ' ' + e.review : '';
@@ -110,7 +111,7 @@ function rowHtml(e, showPath) {
     <div class="cap"><span>${esc(e.name)}</span>${e.dot ? `<i class="dot ${e.dot}"></i>` : ''}</div></div>`;
   return `<div class="item ${on} ${ms}" data-sel="${esc(e.sel)}" data-path="${esc(e.path)}" title="${esc(e.path)}">${e.img ? `<img src="${e.img}" alt="" loading="lazy">` : '<span class="ph"></span>'}${pin}
     <span class="t"><div class="n">${esc(e.name)}</div><div class="s">${esc(showPath ? e.path.split('/').slice(0, -1).join(' / ') || e.sub : e.sub)}</div></span>
-    ${e.unity && e.unityOld ? `<span class="uni ${e.unityOld ? 'old' : ''}" title="Unity has ${esc(e.unity)}${e.unityOld ? ', Prism has ' + esc(e.latest) : ''}">U ${esc(e.unity)}</span>` : ''}${e.jobs[0] && (e.jobs[0].away || e.jobs[0].busy_on) ? `<span class="far${e.jobs[0].busy_on ? ' busy' : ''}" title="${e.jobs[0].busy_on ? 'In use on ' + esc(e.jobs[0].busy_on.who) : 'Working files on ' + esc(e.jobs[0].home)}"><svg class="i" viewBox="0 0 24 24"><rect width="20" height="14" x="2" y="3" rx="2"/><path d="M8 21h8"/><path d="M12 17v4"/></svg></span>` : ''}${badge(e)}${e.dot ? `<i class="dot ${e.dot}"></i>` : ''}</div>`;
+    ${e.unity && e.unityOld ? `<span class="uni ${e.unityOld ? 'old' : ''}" title="Unity has ${esc(e.unity)}${e.unityOld ? ', Prism has ' + esc(e.latest) : ''}">U ${esc(e.unity)}</span>` : ''}${e.jobs[0] && (e.jobs[0].away || e.jobs[0].busy_on) ? `<span class="far${e.jobs[0].busy_on ? ' busy' : ''}" title="${e.jobs[0].busy_on ? 'In use on ' + esc(e.jobs[0].busy_on.who) : 'Working files on ' + esc(e.jobs[0].home)}"><svg class="i" viewBox="0 0 24 24"><rect width="20" height="14" x="2" y="3" rx="2"/><path d="M8 21h8"/><path d="M12 17v4"/></svg></span>` : ''}${e.final ? '<span class="fin" title="Final: approved">★</span>' : ''}${badge(e)}${e.dot ? `<i class="dot ${e.dot}"></i>` : ''}</div>`;
 }
 const wrap = rows => lGrid ? `<div class="tiles">${rows}</div>` : rows;
 function renderList() {
@@ -335,7 +336,8 @@ function stats(j) {
 }
 // paid generator jobs: recorded by the server when each paid step is submitted (no money amounts)
 const COST_NAMES = {tripo_model: ['Tripo model', 'Tripo models'], tripo_views: ['views job', 'views jobs', 'Tripo four views'],
-                    tripo_texture: ['Tripo texture', 'Tripo textures'], hunyuan_model: ['Hunyuan model', 'Hunyuan models']};
+                    tripo_texture: ['Tripo texture', 'Tripo textures'], hunyuan_model: ['Hunyuan model', 'Hunyuan models'],
+                    tripo_candidate: ['Tripo candidate', 'Tripo candidates']};
 const costName = (k, n) => (COST_NAMES[k] || [k, k])[n === 1 ? 0 : 1];
 function renderSpend(month) {
   const h = Object.keys(COST_NAMES).filter(k => month[k]).map(k => `${month[k]} ${costName(k, month[k])}`).join(' · ');
@@ -358,6 +360,74 @@ function resultCard(j, m) {
   return `<div class="card bake"><div class="h">${esc(m.text.replace(/[.]$/, ''))}<small>${ago(m.finished || j.finished)}</small></div>
     ${facts.length ? `<div class="facts">${facts.map(x => `<div><b>${x[0]}</b><span>${x[1]}</span></div>`).join('')}</div>` : ''}
     ${shots.length ? `<div class="rrow">${shots.map(k => `<img src="${fileUrl(j, f[k])}" data-zoom alt="">`).join('')}</div>` : ''}</div>`;
+}
+function candCard(j, m) {
+  // low-poly candidates of one batch: pictures to pick from (free; the pick runs the pipeline again at that face count)
+  const cs = (j.candidates || []).filter(c => (c.batch || 1) === (m.batch || 1));
+  const busy = running(j) || j.status === 'queued' || j.cand_busy || j.away;
+  const from = {file: 'from your files · free', p1: 'Tripo Smart Mesh P1 · paid', p2: 'Tripo Smart Mesh P2 · paid', retopo: "Tripo's low-poly of the HD · paid"}[m.source] || "from this object's HD model · free";
+  return `<div class="card cands"><div class="h">Low-poly candidates<small>${from}</small></div>
+    <div class="cgrid">${cs.map(c => `<figure class="${j.picked === c.n ? 'on' : ''}"><img src="${fileUrl(j, c.pic)}" data-zoom alt="" loading="lazy">
+      <figcaption><b>#${c.n} · ${c.tris.toLocaleString('en-US')} tris</b>${c.origin ? `<small>${esc(c.origin)}</small>` : c.file && c.faces ? `<small>${c.faces.toLocaleString('en-US')} asked</small>` : ''}<button class="btn${j.picked === c.n ? '' : ' pri'}" data-pick="${c.n}"${busy || j.picked === c.n ? ' disabled' : ''}>${j.picked === c.n ? 'In use' : 'Use this one'}</button></figcaption></figure>`).join('')}</div></div>`;
+}
+function candDialog(j) {
+  // where the candidates come from: made here for free, the user's own files, or made by Tripo (paid, asked again before it starts)
+  return new Promise(done => {
+    const ids = j.tripo || {}, hasImg = !!j.image, onTripo = !!(ids.high_model_id || ids.hd_model_id);
+    const opts = [
+      ['blender', "From this object's HD model", 'Made in Blender at each face count · free', true],
+      ['file', 'My own model files', '.glb / .fbx, for example downloaded from the Tripo website · free', true],
+      ['p1', 'Tripo Smart Mesh P1', 'A new model from the concept image, triangles. Its shape differs from the HD, so baked detail can smear · one paid Tripo job each', hasImg],
+      ['p2', 'Tripo Smart Mesh P2', 'A new model from the concept image, quads. Its shape differs from the HD too · one paid Tripo job each, costs more than P1', hasImg],
+      ['retopo', "Tripo's low-poly of the HD model", (ids.high_model_id ? 'Retopology of the same model, so the bakes fit' : onTripo ? 'Made from this object’s model on Tripo, so the bakes fit' : 'The HD model of this object is not on Tripo') + ' · one paid Tripo job each', onTripo]];
+    let src = 'blender', files = [];
+    const el = document.createElement('div');
+    el.className = 'dlg';
+    el.innerHTML = `<div class="dlgwin cdlg" role="dialog" aria-modal="true"><p class="dt">Low-poly candidates</p>
+      <p class="dd2">Several versions of the low-poly to pick from. The one you pick is fitted onto the HD model and gets its colour and bakes.</p>
+      <div class="copts">${opts.map(o => `<button type="button" class="copt" data-src="${o[0]}"${o[3] ? '' : ' disabled'}><i class="radio"></i><span><b>${esc(o[1])}</b><small>${esc(o[2])}</small></span></button>`).join('')}</div>
+      <label class="cf" id="cdFaces">Face counts (500 to 5000, up to six)<input class="di" value="1000, 2000, 3000, 5000" autocomplete="off" spellcheck="false"></label>
+      <div class="cf" id="cdFiles" hidden>Model files (up to six)<div class="cfrow"><input class="di" placeholder="C:\\...\\model.glb; C:\\...\\other.fbx" autocomplete="off" spellcheck="false"><button type="button" class="hbtn" data-x="browse">Choose…</button></div></div>
+      <p class="err" id="cdErr"></p>
+      <div class="db"><button type="button" class="hbtn" data-x="no">Cancel</button><button type="button" class="cta" data-x="yes">Make candidates</button></div></div>`;
+    document.body.appendChild(el);
+    const q = s => el.querySelector(s), paid = () => ['p1', 'p2', 'retopo'].includes(src);
+    const draw = () => {
+      el.querySelectorAll('.copt').forEach(b => b.classList.toggle('on', b.dataset.src === src));
+      q('#cdFaces').hidden = src === 'file'; q('#cdFiles').hidden = src !== 'file';
+      q('[data-x=yes]').textContent = paid() ? 'Continue' : 'Make candidates'; q('#cdErr').textContent = '';
+    };
+    const end = v => { el.classList.add('out'); document.removeEventListener('keydown', key, true); setTimeout(() => el.remove(), 160); done(v); };
+    const ok = () => {
+      if (src === 'file') {
+        files = q('#cdFiles input').value.split(';').map(s => s.trim().replace(/^"|"$/g, '')).filter(Boolean);
+        if (!files.length || files.length > 6) { q('#cdErr').textContent = 'Give one to six model files.'; return; }
+        return end({source: src, files});
+      }
+      const faces = q('#cdFaces input').value.split(/[ ,;]+/).filter(Boolean).map(Number);
+      if (!faces.length || faces.length > 6 || faces.some(f => !(f >= 500 && f <= 5000))) { q('#cdErr').textContent = 'Give one to six face counts between 500 and 5000.'; return; }
+      end({source: src, faces, paid: paid(), label: (opts.find(o => o[0] === src) || [])[1]});
+    };
+    const key = e => {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); end(null); }
+      else if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); ok(); }
+    };
+    document.addEventListener('keydown', key, true);
+    el.addEventListener('mousedown', e => { if (e.target === el) end(null); });
+    el.addEventListener('click', async e => {
+      const o = e.target.closest('.copt'); if (o && !o.disabled) { src = o.dataset.src; draw(); return; }
+      const b = e.target.closest('[data-x]'); if (!b) return;
+      if (b.dataset.x === 'no') return end(null);
+      if (b.dataset.x === 'yes') return ok();
+      try {                                                    // browse: the Windows file picker (typing the paths works too)
+        const a = window.pywebview && window.pywebview.api;
+        if (a && a.pick_models) { const got = await a.pick_models(); if (got && got.length) q('#cdFiles input').value = got.join('; '); }
+        else q('#cdErr').textContent = 'Type the full paths here, separated by ;';
+      } catch (err) { q('#cdErr').textContent = 'Type the full paths here, separated by ;'; }
+    });
+    draw();
+    q('#cdFaces input').focus();
+  });
 }
 function prismCard(m) {
   const r = m.prism || {};
@@ -406,6 +476,7 @@ function renderMsgs(j) {
     }
     else if (m.role === 'result') { if (m === lastRes) out.push(resultCard(j, m)); }   // older results add nothing
     else if (m.role === 'prism') out.push(prismCard(m));
+    else if (m.role === 'candidates') out.push(candCard(j, m));
     else if (m.role === 'export') out.push(`<div class="note">Exported to <b>${esc(m.folder || '')}</b> <button class="link" data-act="reveal">Open folder</button></div>`);
     else if (m.role === 'confirm') {
       const a = m.action || {}, p = a.params || {}, isPrism = a.type === 'publish_prism';
@@ -416,7 +487,7 @@ function renderMsgs(j) {
         out.push(`<div class="note">${m.state === 'approved' ? 'Approved' : 'Cancelled'}: ${esc(m.text)}</div>`);
         continue;
       }
-      out.push(`<div class="card confirm"><div class="h">${isPrism ? 'Send to Prism?' : 'Spends ' + (j.provider === 'hunyuan' ? 'Hunyuan' : 'Tripo') + ' credits'}</div><div>${esc(m.text)}</div>${det ? `<div class="det">${det}</div>` : ''}
+      out.push(`<div class="card confirm"><div class="h">${isPrism ? 'Send to Prism?' : 'Spends ' + (j.provider === 'hunyuan' ? 'Hunyuan' : 'Tripo') + ' credits'}</div><div>${esc(m.text)}</div>${det ? `<div class="det">${det}</div>` : ''}${m.pic ? `<div class="rrow wide"><img src="${fileUrl(j, m.pic)}" data-zoom alt=""></div>` : ''}
         <div class="btns"><button class="btn pri" data-confirm="${m.id}" data-accept="1" data-kind="${isPrism ? 'prism' : 'paid'}">Approve</button><button class="btn" data-confirm="${m.id}">Cancel</button></div></div>`);
     }
   }
@@ -447,6 +518,7 @@ function renderHead(j) {
   const items = ['<button data-act="open">Open folder</button>'];
   if (canRerun && f.maps && PRISM) items.push(`<button data-act="export"${j.export_busy ? ' disabled' : ''}>${j.export_busy ? 'Exporting…' : 'Export to a folder…'}</button>`);
   if (j.export && j.export.folder) items.push('<button data-act="reveal">Open the last export</button>');
+  if (canRerun && !j.away && (f.glb || f.maps)) items.push(`<button data-act="candidates"${j.cand_busy ? ' disabled' : ''}>${j.cand_busy ? 'Making candidates…' : 'Low-poly candidates…'}</button>`);
   if (j.away) items.push(`<button data-act="takeover"${j.asked || j.busy_on ? ' disabled' : ''}>${j.asked ? 'Asked: waiting for ' + esc(j.home) : 'Work on it here…'}</button>`);
   if (canRerun && (Object.keys(j.tripo || {}).length || j.hunyuan || j.mode === 'files')) items.push('<button data-act="rerun">Run again without credits</button>');
   if (j.status === 'failed' || j.status === 'canceled') items.push('<button data-act="resume">Continue where it stopped</button>');
@@ -456,6 +528,7 @@ function renderHead(j) {
     <div><div class="n">${esc(j.name)}</div><div class="s">${esc(statusText(j))}${j.busy_on ? ` · in use on ${esc(j.busy_on.who)} (${esc(j.busy_on.what)})` : j.away ? ` · working files on ${esc(j.home)}${j.asked ? ' · asked to bring them here' : ''}` : j.asked ? ` · ${esc(j.asked)} asked for it` : ''}</div></div>
     <span class="sp"></span>
     ${f.glb ? '<button class="hbtn only-narrow" data-act="view3d">3D</button>' : ''}
+    ${canRerun && f.maps ? `<button class="hbtn star${j.final ? ' on' : ''}" data-act="final" title="${j.final ? 'Final: approved. Click to take the mark off (its files stay).' : 'Mark as final: approved; its files are copied to the _final folder'}"><svg class="i" viewBox="0 0 24 24"><path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z"/></svg></button>` : ''}
     ${canRerun && f.maps ? (PRISM ? '<button class="hbtn" data-act="prismform">Send to Prism</button>'
       : `<button class="hbtn cta2" data-act="export"${j.export_busy ? ' disabled' : ''}>${j.export_busy ? 'Exporting…' : 'Export'}</button>`) : ''}
     <div class="menu" id="menu"><button class="hbtn" data-act="menu" title="More">⋯</button><div class="pop">${items.join('')}</div></div>`;
@@ -625,8 +698,8 @@ $('form').addEventListener('submit', async e => {
 });
 $('sugs').addEventListener('click', e => { const b = e.target.closest('[data-sug]'); if (b) { $('ta').value = b.dataset.sug; autosize(); $('form').requestSubmit(); } });
 
-// buttons anywhere in the conversation / header
-document.querySelector('.chat').addEventListener('click', async e => {
+// buttons anywhere in the conversation / header (the header sits in the title row, outside the conversation card)
+const onAct = async e => {
   const z = e.target.closest('[data-zoom]');
   if (z) { $('lbImg').src = z.src; $('lb').classList.add('on'); return; }
   const o = e.target.closest('[data-open]'); if (o) { select(o.dataset.open); return; }
@@ -641,6 +714,13 @@ document.querySelector('.chat').addEventListener('click', async e => {
     catch (err) { alert(err.message); c.disabled = false; }
     return;
   }
+  const pk = e.target.closest('button[data-pick]');
+  if (pk && !pk.disabled) {
+    const pc = (j.candidates || []).find(c => c.n === +pk.dataset.pick) || {};
+    if (!await uiConfirm(`Use candidate #${pk.dataset.pick}?\n\n` + (pc.file ? 'This model becomes the low-poly: it is fitted onto the HD model, then the colour, the bakes and the material are made for it.' : 'The low-poly, the bakes and the material are made again at that face count.') + ' No credits; a few minutes.', 'Use it')) return;
+    try { await api(`/api/jobs/${j.id}/pick`, {n: +pk.dataset.pick}); stick = true; refresh(); } catch (err) { alert(err.message); }
+    return;
+  }
   const b = e.target.closest('button[data-act]'); if (!b || b.disabled) return;
   const act = b.dataset.act;
   if (act === 'menu') { $('menu').classList.toggle('on'); return; }
@@ -651,6 +731,14 @@ document.querySelector('.chat').addEventListener('click', async e => {
     try { const r = await api(`/api/jobs/${j.id}/takeover`, {}); stick = true; refresh(); if (r.note) alert(r.note); } catch (err) { alert(err.message); }
     return;
   }
+  if (act === 'candidates') {
+    const req = await candDialog(j);
+    if (!req) return;
+    if (req.paid && !await uiConfirm(`Spend Tripo credits?\n\n${req.faces.length} paid Tripo job${req.faces.length > 1 ? 's' : ''}: ${req.label}, ${req.faces.join(', ')} faces. Each candidate is its own job; one that fails is not started again.`, 'Spend credits')) return;
+    try { await api(`/api/jobs/${j.id}/candidates`, {source: req.source, faces: req.faces, files: req.files, paid: !!req.paid}); stick = true; refresh(); } catch (err) { alert(err.message); }
+    return;
+  }
+  if (act === 'final') { try { await api(`/api/jobs/${j.id}/final`, {on: !j.final}); refresh(); } catch (err) { alert(err.message); } return; }
   if (act === 'export') { exportTo(j); return; }
   if (act === 'reveal') { try { await api(`/api/jobs/${j.id}/reveal`, {}); } catch (err) { alert(err.message); } return; }
   if (act === 'prismform') { openPrism(j); return; }
@@ -664,7 +752,9 @@ document.querySelector('.chat').addEventListener('click', async e => {
   b.disabled = true;
   try { await api(`/api/jobs/${j.id}/${act}`, {}); if (act === 'delete') select(null); stick = true; refresh(); }
   catch (err) { alert(err.message); b.disabled = false; }
-});
+};
+document.querySelector('.chat').addEventListener('click', onAct);
+document.querySelector('.titlerow').addEventListener('click', onAct);
 // ---------------- Prism Pipeline: publish the finished prop as a product version
 async function loadPrismProjects(force) {
   const sel = $('pProject'); if (!sel) return;
@@ -724,16 +814,18 @@ function setMode(m) {
   $('advSum').textContent = `${$('fFaces').value} faces · ${$('fHigh').selectedOptions[0].textContent} detail · ${$('fSize').selectedOptions[0].textContent} px`;
   const hy = HUNYUAN && $('fProv').value === 'hunyuan';
   $('mvRow').hidden = m !== 'tripo' || hy; const mv = !$('mvRow').hidden && $('fMv').checked;
+  $('amRow').hidden = m !== 'tripo' || hy || mv; const am = !$('amRow').hidden && $('fAm').checked;
   const many = m === 'tripo' && batch.length > 1;
   $('assetRow').hidden = !PRISM; $('nameRow').hidden = many; $('assetLbl').textContent = many ? 'Prism folder' : 'Prism asset'; $('batch').hidden = !many;
   $('start').textContent = many ? `Add ${batch.length} to the queue` : 'Start';
-  $('costNote').textContent = many ? 'Nothing is spent yet: each object asks for your approval before it starts.' : m !== 'tripo' ? 'Spends no credits.' : hy ? `Spends Hunyuan credits (one paid job, model ${HUNYUAN_MODEL}).` : mv ? 'Spends Tripo credits (two paid jobs: four views, then the model).' : 'Spends Tripo credits (one paid job).';
+  $('costNote').textContent = many ? 'Nothing is spent yet: each object asks for your approval before it starts.' : m !== 'tripo' ? 'Spends no credits.' : hy ? `Spends Hunyuan credits (one paid job, model ${HUNYUAN_MODEL}).` : mv ? 'Spends Tripo credits (two paid jobs: four views, then the model).' : am ? 'Spends Tripo credits (the model now; its texture is a second paid job after your approval).' : 'Spends Tripo credits (one paid job).';
   if (m === 'files') document.querySelector('details.set').open = true;
   validate();
 }
 let HUNYUAN = false, HUNYUAN_MODEL = '';
 $('fProv').value = localStorage.getItem('mp.prov') || 'tripo';
 $('fMv').onchange = () => setMode(mode);
+$('fAm').onchange = () => setMode(mode);
 $('fProv').onchange = () => { localStorage.setItem('mp.prov', $('fProv').value); setMode(mode); };
 $('modeLink').onclick = () => setMode(mode === 'tripo' ? 'files' : 'tripo');
 $('mopts').onclick = e => { const b = e.target.closest('.mopt'); if (b && !b.disabled) { $('fProv').value = b.dataset.prov; $('fProv').onchange(); } };
@@ -798,7 +890,7 @@ drop.addEventListener('drop', e => takeFiles(e.dataTransfer.files, batch.length 
 $('start').onclick = async () => {
   $('start').disabled = true; $('err').textContent = '';
   const body = {mode, prism_asset: $('fAsset').value.trim() || null, name: $('fName').value.trim(), faceLimit: +$('fFaces').value, highFaces: +$('fHigh').value, sizeLog2: +$('fSize').value};
-  if (mode === 'tripo') { body.multiview = !$('mvRow').hidden && $('fMv').checked; if (hfId) body.higgsfield_id = hfId; else body.image = image; body.provider = HUNYUAN ? $('fProv').value : 'tripo'; } else { body.highFile = $('fHighFile').value.trim(); body.lowFile = $('fLowFile').value.trim(); }
+  if (mode === 'tripo') { body.multiview = !$('mvRow').hidden && $('fMv').checked; body.approveModel = !$('amRow').hidden && $('fAm').checked; if (hfId) body.higgsfield_id = hfId; else body.image = image; body.provider = HUNYUAN ? $('fProv').value : 'tripo'; } else { body.highFile = $('fHighFile').value.trim(); body.lowFile = $('fLowFile').value.trim(); }
   try {
     let j = null;
     if (mode === 'tripo' && batch.length > 1) {          // held objects: nothing starts before each approval

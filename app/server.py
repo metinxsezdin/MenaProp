@@ -48,7 +48,7 @@ import higgsfield_mcp  # noqa: E402
 import unity_agent  # noqa: E402
 import machine  # noqa: E402
 import shared  # noqa: E402
-from run_prop import MATERIAL_PARAMS, material_values, painter_open, PAINTER_OPEN  # noqa: E402
+from run_prop import MATERIAL_PARAMS, material_values, painter_open, PAINTER_OPEN, TRIPO_HOSTS  # noqa: E402
 
 APP_DIR = os.path.join(os.environ.get('LOCALAPPDATA', os.path.expanduser('~')), 'PropPipeline', 'app')
 CFG = os.path.join(os.path.dirname(APP_DIR), 'config.json')
@@ -132,15 +132,20 @@ def costs_load():
         COSTS = []
 
 
-def cost_add(j, kind, dedupe=True):
+def cost_add(j, kind, dedupe=True, key=None):
     """Record one paid step of j. A resumed Tripo run calls the same tool with the same idempotency key and is not
-    charged again, so Tripo steps count once per (kind, attempt)."""
+    charged again, so Tripo steps count once per (kind, attempt); a candidate counts once per key (its own task)."""
     attempt = int(j.get('tripo_attempt') or 1)
     with LOCK:
         costs = j.setdefault('costs', [])
-        if dedupe and any(c.get('kind') == kind and c.get('attempt') == attempt for c in costs):
+        if key:
+            if any(c.get('key') == key for c in costs):
+                return
+        elif dedupe and any(c.get('kind') == kind and c.get('attempt') == attempt for c in costs):
             return
         c = {'kind': kind, 't': now_ms(), 'attempt': attempt}
+        if key:
+            c['key'] = key
         costs.append(c)
         COSTS.append(dict(c, job=j['id'], name=j['name']))
         try:
@@ -231,6 +236,10 @@ def new_job(d):
                           'multiview': bool(d.get('multiview')) and mode == 'tripo' and provider == 'tripo'},
              'out_dir': out, 'log': [], 'tripo': {}, 'provider': provider if mode == 'tripo' else None,
              'prism_asset': prism_asset or None}
+        # look at the model before its texture is paid for (nc: "ben modeli onaylamadan texture basma"); Tripo only,
+        # and not with the four-views route (kept to the one path that was tried)
+        j['settings']['approveModel'] = (bool(d.get('approveModel')) and mode == 'tripo' and provider == 'tripo'
+                                         and not j['settings']['multiview'])
         if mode == 'tripo':
             if d.get('higgsfield_id'):
                 src = HF['urls'].get(str(d['higgsfield_id']))
@@ -268,7 +277,8 @@ def new_job(d):
     if hold:
         what = ('Hunyuan: textured HD model (one paid job)' if provider == 'hunyuan' else
                 'Tripo: four views, then a textured HD model (two paid jobs)' if j['settings']['multiview'] else
-                'Tripo: textured HD model (one paid job)')
+                'Tripo: the HD model first; its texture after you approve the model (two paid jobs)'
+                if j['settings']['approveModel'] else 'Tripo: textured HD model (one paid job)')
         chat_add(j, 'confirm', 'Start %s. %s' % (name, what), action={'type': 'start', 'params': {}}, state='pending')
     WAKE.set()
     return j
@@ -280,16 +290,21 @@ def kill_tree(p):
                        creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
 
 
-def run_tripo(j, paid=None):
+def run_tripo(j, paid=None, geometry_only=False):
+    """Returns the HD model's download link. geometry_only (the stop before the texture): the model without its
+    texture; when it exists already only its link is read again."""
     s = j['settings']
     have = j.get('tripo') or {}
     update(j, status='tripo', step='Tripo: starting (Claude Code)')
-    if paid:
+    if geometry_only:
+        log(j, 'The model exists already: only reading its download link (no credits)' if have.get('high_model_id')
+            else 'Tripo started: HD v3.5 model without texture (one paid job); the texture waits for your approval')
+    elif paid:
         log(j, 'Paid job approved in the chat: %s' % ('new HD model' if paid['action'] == 'regenerate' else 'new texture'))
     elif have.get('hd_model_id'):
         log(j, 'A textured HD model already exists: only reading its download link (no credits)')
     elif have.get('high_model_id'):
-        log(j, 'The old job has an HD model: adding a texture to it (one paid job)')
+        log(j, 'The HD model exists: adding a texture to it (one paid job)')
     elif s.get('multiview'):
         log(j, 'Tripo started: four views, then a textured HD v3.5 model from them (two paid jobs)')
     else:
@@ -307,8 +322,18 @@ def run_tripo(j, paid=None):
     res = tripo_agent.run(os.path.join(j['out_dir'], j['image']), 'mp-%s-%s' % (j['name'], j['id']),
                           s['highFaces'], os.path.join(APP_DIR, 'agent'), step,
                           on_proc=lambda p: PROCS.__setitem__(j['id'], p), existing=have, paid=paid,
-                          multiview=bool(s.get('multiview')), views_dir=os.path.join(j['out_dir'], 'multiview'))
+                          multiview=bool(s.get('multiview')), views_dir=os.path.join(j['out_dir'], 'multiview'),
+                          geometry_only=geometry_only)
     ids = dict(have)
+    if geometry_only:
+        got = res.get('high_model_id') or res.get('hd_model_id')        # the link-only read answers as hd_model_id
+        if got and not ids.get('high_model_id'):
+            ids['high_model_id'] = got
+        update(j, tripo=ids)
+        if not res.get('ok') or not res.get('high_url'):
+            raise RuntimeError('Tripo: %s' % (res.get('error') or 'no model link came back'))
+        log(j, 'Tripo done: HD model without texture %s' % ids.get('high_model_id', '?')[-8:])
+        return res['high_url']
     if res.get('hd_model_id'):
         if paid and ids.get('hd_model_id') and ids['hd_model_id'] != res['hd_model_id']:
             ids.setdefault('previous_hd', []).append(ids['hd_model_id'])
@@ -374,6 +399,7 @@ def run_pipeline(j, high_url=None, material_only=False, edit_low=None, painter_p
     if j.get('material'):
         cmd += ['--material-params', json.dumps(j['material'])]
     src = os.path.join(j['out_dir'], 'source')
+    pick = None if (material_only or painter_prep or painter_project or edit_low) else low_pick(j)
     if material_only:
         cmd += ['--material-only']
         keep_before(j)
@@ -385,7 +411,7 @@ def run_pipeline(j, high_url=None, material_only=False, edit_low=None, painter_p
     elif high_url:                         # the low is made from the high in Blender
         cmd += ['--high-url', high_url]
     elif j['mode'] == 'files':
-        cmd += ['--high-file', j['high_file']] + (['--low-file', j['low_file']] if j.get('low_file') and not edit_low else [])
+        cmd += ['--high-file', j['high_file']] + (['--low-file', j['low_file']] if j.get('low_file') and not edit_low and not pick else [])
     else:                                  # re-run without Tripo: the HD downloaded last time
         hs = [f for f in os.listdir(src) if f.startswith('%s_high_src' % j['name'])] if os.path.isdir(src) else []
         if not hs:
@@ -394,11 +420,14 @@ def run_pipeline(j, high_url=None, material_only=False, edit_low=None, painter_p
     if edit_low:                           # the user's Blender edit is the low (same HD as before)
         cmd += ['--low-file', edit_low, '--edited-low']
         keep_before(j)
+    elif pick:                             # a picked Tripo candidate / imported file is the low
+        cmd += ['--low-file', pick, '--outside-low']
     steps = [('aligning', 'Blender: aligning the low to the high'), ('making the low', 'Blender: making the low from the HD + colour bake'),
              ('Substance Painter', 'Substance Painter: bake + material + export'),
              ('Painter started', 'Substance Painter is running (hidden)'), ('result: OK', 'Render and maps are being prepared'),
 
              ('downloaded', 'Models downloaded'), ('your edited low', 'Blender: your mesh + colour bake'),
+             ('using the picked low', 'Blender: fitting the picked low + colour bake'),
              ('preparing your copy', 'Painter: preparing your copy'), ('your Painter project', 'Painter: exporting your paint')]
     failed = None
     env = dict(os.environ, PROP_ROOT=ROOT, PYTHONIOENCODING='utf-8')
@@ -1031,6 +1060,338 @@ def export_start(j, d):
     threading.Thread(target=run_export, args=(j, folder, bool(d.get('lods'))), daemon=True).start()
 
 
+# ---- Low-poly candidates and finals (the idea is nc's, branch naci_development: look at several models at different
+# face counts and pick one before more work is spent; mark the approved one as final). Where a candidate comes from:
+#   blender  made from the object's own HD with the pipeline's geometry code (tripo/candidates.py): free
+#   file     a .glb / .fbx the user has (made on the Tripo website, or anywhere else): free
+#   p1, p2   Tripo Smart Mesh from the concept image: one paid Tripo job per candidate
+#   retopo   Tripo's own low-poly of this object's HD model: one paid Tripo job per candidate
+# Picking a "blender" candidate sets the face limit and the pipeline makes that low again. Picking any other makes
+# that model file the low: the pipeline fits it onto the HD and bakes the HD's colour and relief onto it.
+CAND_BUSY = set()
+CAND_DEFAULT = [1000, 2000, 3000, 5000]
+CAND_PAID = {'p1': 'Smart Mesh P1', 'p2': 'Smart Mesh P2 (quads)', 'retopo': "Tripo's low-poly of the HD model"}
+CAND_FILE_MAX = 300 * 1024 * 1024
+
+
+def candidates_hd(j):
+    """The object's HD model file on this computer, or raise."""
+    if j.get('mode') == 'files' and j.get('high_file') and os.path.isfile(j['high_file']):
+        return j['high_file']
+    src = os.path.join(j['out_dir'], 'source')
+    hs = sorted(f for f in os.listdir(src) if f.startswith('%s_high_src' % j['name'])) if os.path.isdir(src) else []
+    if not hs:
+        raise ValueError('This object has no HD model yet; candidates can be made when its first run has finished.')
+    return os.path.join(src, hs[0])
+
+
+def low_pick(j):
+    """The model file of the picked candidate when it is not one the pipeline makes itself, else None."""
+    rel = j.get('low_pick')
+    p = os.path.join(j['out_dir'], rel) if rel else None
+    return p if p and os.path.isfile(p) else None
+
+
+def cand_next(j):
+    """(first free candidate number, next batch number); numbers of a paid batch that did not finish stay taken."""
+    old = j.get('candidates') or []
+    pend = j.get('cand_pending') or {}
+    ns = [c['n'] for c in old] + [pend['first'] + len(pend['faces']) - 1 if pend else 0]
+    return 1 + max(ns or [0]), 1 + max([c.get('batch', 1) for c in old] + [pend.get('batch', 0)] or [0])
+
+
+def candidates_start(j, d):
+    partial_guard(j)
+    source = d.get('source') or 'blender'
+    if source not in ('blender', 'file') and source not in CAND_PAID:
+        raise ValueError('Unknown kind of candidate.')
+    if j['status'] in ('queued', 'tripo', 'pipeline', 'waiting'):
+        raise ValueError('The object is still running; make candidates when it finishes.')
+    if j['id'] in CAND_BUSY:
+        raise ValueError('Candidates are already being made for this object.')
+    hd = candidates_hd(j)
+
+    def blender():
+        cfg = config()
+        if not cfg.get('blender') or not os.path.isfile(cfg['blender']):
+            raise ValueError('Blender not found.')
+        return cfg['blender']
+    if source == 'file':
+        files = d.get('files')
+        if not isinstance(files, list) or not 1 <= len(files) <= 6:
+            raise ValueError('Give one to six model files.')
+        files = [str(f).strip('" ') for f in files]
+        for f in files:
+            if os.path.splitext(f)[1].lower() not in ('.glb', '.fbx') or not os.path.isfile(f):
+                raise ValueError('Model file not found or not .glb/.fbx: %s' % f)
+            if os.path.getsize(f) > CAND_FILE_MAX:
+                raise ValueError('That file is over 300 MB; a low-poly model is expected: %s' % os.path.basename(f))
+        exe = blender()
+        CAND_BUSY.add(j['id'])
+        threading.Thread(target=run_file_candidates, args=(j, files, exe), daemon=True).start()
+        return
+    faces = d.get('faces') or CAND_DEFAULT
+    if not isinstance(faces, list) or not 1 <= len(faces) <= 6:
+        raise ValueError('Give one to six face counts.')
+    faces = [int(f) for f in faces]
+    if any(not 500 <= f <= 5000 for f in faces):
+        raise ValueError('Each face count must be between 500 and 5000 (the limit of a prop).')
+    if source == 'blender':
+        exe = blender()
+        CAND_BUSY.add(j['id'])
+        threading.Thread(target=run_candidates, args=(j, hd, faces, exe), daemon=True).start()
+        return
+    # ---- paid: Tripo makes them
+    if d.get('paid') is not True:
+        raise ValueError('Tripo candidates spend credits (one Tripo job each): approve them first.')
+    if not tripo_agent.find_claude():
+        raise ValueError('Claude Code not found; it runs the Tripo steps.')
+    ids = j.get('tripo') or {}
+    image, model = None, None
+    if source == 'retopo':
+        if ids.get('high_model_id'):                 # the untextured HD: Tripo's retopology takes only that
+            kind, model = 'remesh', ids['high_model_id']
+        elif ids.get('hd_model_id'):
+            kind, model = 'smart', ids['hd_model_id']
+        else:
+            raise ValueError('The HD model of this object is not on Tripo, so Tripo cannot make a low-poly from it.')
+    else:
+        kind = source
+        image = os.path.join(j['out_dir'], j['image']) if j.get('image') else ''
+        if not image or not os.path.isfile(image):
+            raise ValueError('This object has no concept image; Smart Mesh candidates are made from the image.')
+    exe = blender()
+    pend = j.get('cand_pending') or {}
+    if pend and (pend.get('kind'), pend.get('faces'), pend.get('model')) == (kind, faces, model):
+        first, batch = pend['first'], pend['batch']  # the same request again: same keys, started tasks are not paid twice
+    else:
+        first, batch = cand_next(j)
+        update(j, cand_pending={'kind': kind, 'faces': faces, 'first': first, 'batch': batch, 'model': model})
+    CAND_BUSY.add(j['id'])
+    threading.Thread(target=run_tripo_candidates, args=(j, source, kind, faces, first, batch, image, model, exe),
+                     daemon=True).start()
+
+
+def run_candidates(j, hd, faces, blender):
+    try:
+        old = j.get('candidates') or []
+        first, batch = cand_next(j)
+        out = os.path.join(j['out_dir'], 'candidates')
+        log(j, 'Low-poly candidates: %s faces (Blender, free)' % ', '.join(str(f) for f in faces))
+        p = subprocess.run([blender, '--background', '--factory-startup', '--python', os.path.join(ROOT, 'tripo', 'candidates.py'),
+                            '--', hd, out, ','.join(str(f) for f in faces), str(first)],
+                           capture_output=True, text=True, encoding='utf-8', errors='replace', creationflags=NOWIN, timeout=1800)
+        made = []
+        for line in (p.stdout or '').splitlines():
+            m = re.match(r'CAND (\d+) (\d+) (\d+)$', line.strip())
+            if m and os.path.isfile(os.path.join(out, 'c%s.jpg' % m.group(1))):
+                made.append({'n': int(m.group(1)), 'faces': int(m.group(2)), 'tris': int(m.group(3)),
+                             'pic': 'candidates/c%s.jpg' % m.group(1), 'batch': batch, 'source': 'blender'})
+        if not made:
+            raise RuntimeError((p.stdout + p.stderr).strip()[-300:] or 'Blender made no candidate')
+        update(j, candidates=old + made)
+        chat_add(j, 'candidates', '%d low-poly candidate%s' % (len(made), '' if len(made) == 1 else 's'), batch=batch)
+    except Exception as e:  # noqa: BLE001  shown in the object's chat
+        log(j, 'Candidates failed: %s' % e)
+        chat_note(j, 'The candidates could not be made: %s' % str(e)[:300])
+    finally:
+        CAND_BUSY.discard(j['id'])
+
+
+def cand_picture(blender, out, n, path):
+    """Draw one existing model as candidate n (candidates/c<n>.jpg); returns its triangle count."""
+    p = subprocess.run([blender, '--background', '--factory-startup', '--python', os.path.join(ROOT, 'tripo', 'candidates.py'),
+                        '--', 'FILES', out, str(n), path],
+                       capture_output=True, text=True, encoding='utf-8', errors='replace', creationflags=NOWIN, timeout=900)
+    m = re.search(r'^CAND %d 0 (\d+)\s*$' % n, p.stdout or '', re.M)
+    if not m or not os.path.isfile(os.path.join(out, 'c%d.jpg' % n)):
+        bad = re.search(r'^CANDFAIL %d (.+)$' % n, p.stdout or '', re.M)
+        raise RuntimeError(bad.group(1).strip() if bad else 'Blender could not open the model')
+    return int(m.group(1))
+
+
+def cand_entry(n, tris, batch, source, ext, faces=None, **more):
+    return dict({'n': n, 'faces': faces or tris, 'tris': tris, 'pic': 'candidates/c%d.jpg' % n, 'batch': batch,
+                 'source': source, 'file': 'candidates/c%d%s' % (n, ext)}, **more)
+
+
+def run_file_candidates(j, files, blender):
+    """Model files the user has (downloaded from the Tripo website, or made anywhere) become candidates. Free."""
+    try:
+        first, batch = cand_next(j)
+        out = os.path.join(j['out_dir'], 'candidates')
+        os.makedirs(out, exist_ok=True)
+        log(j, 'Candidates from %d model file%s (free)' % (len(files), '' if len(files) == 1 else 's'))
+        made, failed = [], []
+        for i, src in enumerate(files):
+            n, ext = first + i, os.path.splitext(src)[1].lower()
+            dst = os.path.join(out, 'c%d%s' % (n, ext))
+            try:
+                shutil.copyfile(src, dst)
+                made.append(cand_entry(n, cand_picture(blender, out, n, dst), batch, 'file', ext, origin=os.path.basename(src)[:80]))
+            except (OSError, RuntimeError, subprocess.SubprocessError) as e:
+                failed.append('%s: %s' % (os.path.basename(src), str(e)[:120]))
+        if made:
+            update(j, candidates=(j.get('candidates') or []) + made)
+            chat_add(j, 'candidates', '%d candidate%s from your files' % (len(made), '' if len(made) == 1 else 's'),
+                     batch=batch, source='file')
+        if failed:
+            chat_note(j, 'Could not use: %s' % '; '.join(failed)[:400])
+    except Exception as e:  # noqa: BLE001  shown in the object's chat
+        log(j, 'Candidates failed: %s' % e)
+        chat_note(j, 'The candidates could not be made: %s' % str(e)[:300])
+    finally:
+        CAND_BUSY.discard(j['id'])
+
+
+def fetch_model(url, out_dir, stem):
+    """Download one model from a signed Tripo link (curl: Tripo's file host refuses urllib). The link is never logged."""
+    u = urllib.parse.urlparse(url)
+    if u.scheme != 'https' or not (u.hostname or '').endswith(TRIPO_HOSTS):
+        raise RuntimeError('the model link is not a Tripo address')
+    ext = os.path.splitext(u.path)[1].lower()
+    if ext not in ('.glb', '.fbx'):
+        raise RuntimeError('the model is not a .glb or .fbx file')
+    curl = shutil.which('curl') or shutil.which('curl.exe')
+    if not curl:
+        raise RuntimeError('curl not found')
+    os.makedirs(out_dir, exist_ok=True)
+    dst = os.path.join(out_dir, stem + ext)
+    p = subprocess.run([curl, '-s', '-S', '--fail', '-L', '--proto', '=https', '--proto-redir', '=https',
+                        '--max-filesize', '800000000', '--retry', '2', '-o', dst, '-w', '%{http_code}', url],
+                       capture_output=True, text=True, creationflags=NOWIN, timeout=1800)
+    if p.returncode != 0 or not os.path.isfile(dst) or not os.path.getsize(dst):
+        raise RuntimeError('the download failed (HTTP %s)' % (p.stdout.strip() or '?'))
+    return dst
+
+
+def run_tripo_candidates(j, source, kind, faces, first, batch, image, model, blender):
+    """One paid Tripo job per candidate (tripo_agent.candidates), then a picture of each model that came back."""
+    what = CAND_PAID[source]
+    try:
+        out = os.path.join(j['out_dir'], 'candidates')
+        items = [(first + i, f) for i, f in enumerate(faces)]
+        log(j, 'Tripo candidates (%s): %s faces, one paid job each' % (what, ', '.join(str(f) for f in faces)))
+        last = {'label': None}
+
+        def step(label, tool, tool_input):
+            key = str(tool_input.get('idempotency_key') or '')
+            if tool == tripo_agent.CAND_TOOL[kind] and key:
+                cost_add(j, 'tripo_candidate', key=key.split('-cand-', 1)[-1])
+            if label != last['label']:
+                last['label'] = label
+                log(j, label)
+
+        res = tripo_agent.candidates(kind, items, 'mp-%s-%s' % (j['name'], j['id']), batch, os.path.join(APP_DIR, 'agent'),
+                                     step, on_proc=lambda p: PROCS.__setitem__('cand-' + j['id'], p), image=image,
+                                     source_model=model)
+        want, made, failed = dict(items), [], []
+        for c in res.get('candidates') or []:
+            n = c.get('n')
+            if n not in want or any(m['n'] == n for m in made):
+                continue
+            if not c.get('url'):
+                failed.append('#%d: %s' % (n, str(c.get('error') or 'no model came back')[:120]))
+                continue
+            try:
+                path = fetch_model(c['url'], out, 'c%d' % n)
+                made.append(cand_entry(n, cand_picture(blender, out, n, path), batch, source, os.path.splitext(path)[1],
+                                       faces=want[n], model=str(c.get('model_id') or '')[:40]))
+            except (OSError, RuntimeError, subprocess.SubprocessError) as e:
+                failed.append('#%d: %s' % (n, str(e)[:120]))
+        update(j, cand_pending=None)       # every task of this batch has ended on Tripo, one way or the other
+        if made:
+            update(j, candidates=(j.get('candidates') or []) + made)
+            chat_add(j, 'candidates', '%d candidate%s made by Tripo' % (len(made), '' if len(made) == 1 else 's'),
+                     batch=batch, source=source)
+        if failed or not made:
+            chat_note(j, 'Tripo candidates that did not work: %s' % ('; '.join(failed) or res.get('error') or 'none came back')[:400])
+    except Exception as e:  # noqa: BLE001  shown in the object's chat
+        log(j, 'Tripo candidates failed: %s' % e)
+        chat_note(j, 'The Tripo candidates stopped: %s. Tasks that had started keep running on Tripo; asking for the '
+                     'same candidates again (same kind, same face counts) picks them up without paying twice.' % str(e)[:240])
+    finally:
+        PROCS.pop('cand-' + j['id'], None)
+        CAND_BUSY.discard(j['id'])
+
+
+def candidate_pick(j, n):
+    """Use candidate n. One the pipeline makes itself (source blender): its face count becomes the object's limit.
+    Any other: its model file becomes the low. Then the free part of the pipeline runs again."""
+    partial_guard(j)
+    c = next((x for x in j.get('candidates') or [] if x['n'] == n), None)
+    if not c:
+        raise ValueError('No such candidate.')
+    if j['id'] in CAND_BUSY:
+        raise ValueError('Candidates are still being made.')
+    if c.get('file'):
+        if not os.path.isfile(os.path.join(j['out_dir'], c['file'])):
+            raise ValueError('The model file of this candidate is not on this computer.')
+        update(j, settings=dict(j['settings'], faceLimit=max(500, min(5000, int(c.get('faces') or c['tris'])))),
+               picked=n, low_pick=c['file'])
+    else:
+        update(j, settings=dict(j['settings'], faceLimit=c['faces']), picked=n, low_pick=None)
+    started = schedule(j, 'pipeline', from_chat=False)
+    chat_note(j, 'Candidate #%d picked (%s): the %s, bakes and material are %s. No credits.' % (
+        n, '%d tris, its own mesh' % c['tris'] if c.get('file') else '%d faces' % c['faces'],
+        'colour bake' if c.get('file') else 'low-poly',
+        'being made again' if started else 'made again when this job finishes'))
+
+
+def model_gate(j):
+    """The stop before the texture (settings.approveModel). Makes the HD model without texture if it does not exist
+    yet (one paid job), shows its picture and waits: True = the run stops here until the user approves the texture."""
+    ids = j.get('tripo') or {}
+    if not (j.get('settings') or {}).get('approveModel') or ids.get('hd_model_id') or j.get('model_ok'):
+        return False
+    url = run_tripo(j, geometry_only=True)
+    update(j, step='Drawing the model')
+    src = os.path.join(j['out_dir'], 'source')
+    pic = None
+    try:
+        path = fetch_model(url, src, '%s_geo_src' % j['name'])
+        blender = config().get('blender') or ''
+        dst = os.path.join(j['out_dir'], 'model_check.jpg')
+        p = subprocess.run([blender, '--background', '--factory-startup', '--python', os.path.join(ROOT, 'tripo', 'candidates.py'),
+                            '--', 'CLAY', dst, path],
+                           capture_output=True, text=True, encoding='utf-8', errors='replace', creationflags=NOWIN, timeout=1800)
+        if os.path.isfile(dst) and 'CLAY ' in (p.stdout or ''):
+            pic = 'model_check.jpg'
+    except (OSError, RuntimeError, subprocess.SubprocessError) as e:
+        log(j, 'The model picture could not be made: %s' % str(e)[:200])
+    if j.get('status') == 'canceled':
+        return True
+    for m in j.get('chat', []):                      # an older question about this model is replaced by the new one
+        if m.get('role') == 'confirm' and m.get('state') == 'pending' and (m.get('action') or {}).get('type') == 'texture':
+            m['state'] = 'declined'
+    update(j, status='waiting', step='Waiting for approval')
+    chat_add(j, 'confirm', 'The model of %s is ready%s. Texture it? (one paid Tripo job, then the free part runs)' % (
+        j['name'], '' if pic else ' (its picture could not be made; open it on Tripo to look)'),
+        action={'type': 'texture', 'params': {}}, state='pending', pic=pic)
+    return True
+
+
+def final_set(j, on):
+    """Mark the object as final (approved). Its Unity files are copied to <runs>/_final/<name>/; nothing is deleted
+    when the mark is taken off again."""
+    if not on:
+        update(j, final=None)
+        return
+    if j['status'] in ('queued', 'tripo', 'pipeline'):
+        raise ValueError('The object is still running; mark it final when it finishes.')
+    try:
+        low, maps = unity_files(j)
+    except RuntimeError as e:
+        raise ValueError(str(e))
+    dst = os.path.join(config()['runs'], '_final', j['name'])
+    os.makedirs(dst, exist_ok=True)
+    extra = [os.path.join(j['out_dir'], '%s_preview_persp.png' % j['name'])]
+    for f in [low] + list(maps.values()) + [x for x in extra if os.path.isfile(x)]:
+        shutil.copyfile(f, os.path.join(dst, os.path.basename(f)))
+    update(j, final={'t': now_ms(), 'folder': dst.replace(os.sep, '/')})
+    chat_note(j, 'Marked final. Its files are in %s' % dst)
+
+
 def run_prism(j, req):
     """Unity FBX (maps embedded) in Blender, then a new product version in the Prism project."""
     try:
@@ -1120,10 +1481,14 @@ def worker():
                 hy = j.get('provider') == 'hunyuan'
                 if want == 'paid':
                     paid = j.pop('paid_request')
+                    if paid.get('action') == 'regenerate' and j.get('low_pick'):
+                        update(j, low_pick=None, picked=None)     # the picked low belonged to the model being replaced
                     run_pipeline(j, run_hunyuan(j, fresh=True) if hy else run_tripo(j, paid=paid))
                 elif want == 'material':
                     run_pipeline(j, material_only=True)
                 elif j['mode'] == 'tripo' and want != 'pipeline':
+                    if not hy and model_gate(j):
+                        continue                     # stopped before the texture: the user's approval starts it again
                     run_pipeline(j, run_hunyuan(j) if hy else run_tripo(j))
                 else:
                     run_pipeline(j)
@@ -1958,6 +2323,7 @@ def public(j):
     d['chat_busy'] = j['id'] in CHAT_BUSY
     d['unity_busy'] = j['id'] in UNITY_BUSY
     d['export_busy'] = j['id'] in EXPORT_BUSY
+    d['cand_busy'] = j['id'] in CAND_BUSY
     d['busy_on'] = SHARE['busy'].get(j['id'])
     d['away'] = away(j)                                  # its working files are on another computer (j['home'])
     d['asked'] = SHARE['want'].get(j['id']) or ''        # who asked to take it over
@@ -2209,12 +2575,21 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, prism_review(d))
             if u.path == '/api/prism-projects':
                 return self._send(200, prism_projects(force=bool(d.get('force'))))
-            m = re.fullmatch(r'/api/jobs/([0-9a-f]{10})/(cancel|resume|rerun|open|delete|chat|confirm|prism|material|chatset|chatstop|unity|edit|export|reveal|takeover)', u.path)
+            m = re.fullmatch(r'/api/jobs/([0-9a-f]{10})/(cancel|resume|rerun|open|delete|chat|confirm|prism|material|chatset|chatstop|unity|edit|export|reveal|takeover|candidates|pick|final)', u.path)
             if m:
                 j = job(m.group(1))
                 if not j:
                     return self._send(404, {'error': 'no such job'})
                 act = m.group(2)
+                if act == 'candidates':               # low-poly candidates: free ones, or Tripo's after an approval
+                    candidates_start(j, d)
+                    return self._send(200, {'ok': True})
+                if act == 'pick':
+                    candidate_pick(j, int(d.get('n') or 0))
+                    return self._send(200, {'ok': True})
+                if act == 'final':
+                    final_set(j, bool(d.get('on')))
+                    return self._send(200, {'ok': True})
                 if act == 'takeover':                 # bring the working files to this computer (shared objects)
                     return self._send(200, {'ok': True, 'note': takeover_ask(j)})
                 if act == 'export':                   # the Unity files into a folder (no Prism needed)
@@ -2285,13 +2660,14 @@ class Handler(BaseHTTPRequestHandler):
                     msg = next((c for c in j.get('chat', []) if c.get('id') == d.get('msg_id') and c.get('role') == 'confirm'), None)
                     if not msg or msg.get('state') != 'pending':
                         raise ValueError('This confirmation is no longer valid.')
-                    start = msg['action']['type'] == 'start'
+                    kind = msg['action']['type']
+                    start = kind in ('start', 'texture')   # texture: the stop before the texture (model_gate)
                     if j['status'] == 'waiting' and not start:
                         raise ValueError('This object has not started yet; approve its start first.')
                     if not d.get('accept'):
                         msg['state'] = 'declined'
                         if start and j['status'] == 'waiting':
-                            j.update(status='canceled', step='Not started')
+                            j.update(status='canceled', step='Not started' if kind == 'start' else 'Stopped before the texture')
                         update(j)
                         chat_note(j, 'Cancelled: %s' % msg['text'])
                         return self._send(200, {'ok': True})
@@ -2299,8 +2675,10 @@ class Handler(BaseHTTPRequestHandler):
                         if j['status'] != 'waiting':
                             raise ValueError('This confirmation is no longer valid.')
                         msg['state'] = 'approved'
+                        if kind == 'texture':
+                            j['model_ok'] = True
                         update(j, status='queued', step='Queued', error='')
-                        log(j, 'Start approved')
+                        log(j, 'Start approved' if kind == 'start' else 'Model approved: the texture starts')
                         WAKE.set()
                         return self._send(200, {'ok': True})
                     if msg['action']['type'] == 'publish_prism':

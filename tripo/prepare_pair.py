@@ -25,6 +25,11 @@
 # baked from the high onto them (its old texture belongs to the old UVs). It already sits in the high's space, so it is
 # left where it is unless it is clearly off (low->high median above EDIT_ALIGN_PCT, e.g. moved as a whole): then it is
 # fitted like a separate low, with "as is" as one of the candidates. --no-align keeps it in place in every case.
+#
+# OUTSIDE LOW (2026-12-06): <high> <candidates/c<n>.glb|fbx> <out_dir> <name> --outside-low [--tex N]
+# A low-poly that was not made from this high: a Tripo candidate (Smart Mesh, Tripo's retopology) or a file the user
+# downloaded from the Tripo website. It is always fitted onto the high (it comes in its own space), keeps its UVs when
+# it has them (otherwise it is unwrapped here), and gets the high's colour baked onto it like an edited low.
 import json, math, os, sys
 import bpy, bmesh
 import numpy as np
@@ -36,6 +41,7 @@ high_src, low_src, out, name = args[:4]
 from_high = low_src == "FROM_HIGH"
 do_align = "--no-align" not in args and not from_high
 edited = "--edited-low" in args and not from_high
+outside = "--outside-low" in args and not from_high and not edited
 EDIT_ALIGN_PCT = 0.5        # median low->high, % of the high's diagonal; a low made from the high sits far below it
 face_target = int(args[args.index("--faces") + 1]) if "--faces" in args else 5000
 tex_size = int(args[args.index("--tex") + 1]) if "--tex" in args else 2048
@@ -240,7 +246,20 @@ else:
 # ---- base colour from the low's material (glb: packed image; fbx: embedded or next to the file)
 if edited and not (low.data.polygons and low.data.uv_layers):
     raise SystemExit("PAIR ERROR the edited low has %s" % ("no faces" if not low.data.polygons else "no UVs"))
-for slot in ([] if from_high or edited else low.material_slots):
+if outside:
+    if not low.data.polygons:
+        raise SystemExit("PAIR ERROR the low model has no faces")
+    low.data.materials.clear()
+    if not low.data.uv_layers:
+        say("the low has no UVs: unwrapping it")
+        try:
+            geo.uv_charts(low, say=say)
+        except Exception as e:                      # noqa: BLE001  same fallback as make_low
+            say("WARNING uv charts failed (%s): Smart UV Project used" % e)
+            if bpy.context.object and bpy.context.object.mode != "OBJECT":
+                bpy.ops.object.mode_set(mode="OBJECT")
+            geo.uv_smart(low)
+for slot in ([] if from_high or edited or outside else low.material_slots):
     m = slot.material
     if not (m and m.node_tree):
         continue
@@ -255,7 +274,7 @@ for slot in ([] if from_high or edited else low.material_slots):
             break
     if basecolor:
         break
-if not basecolor and not edited:                  # the edited low gets its colour baked after the alignment
+if not basecolor and not edited and not outside:  # the edited low gets its colour baked after the alignment
     say("WARNING no base colour texture found on the low model")
 
 # ---- alignment
@@ -339,7 +358,7 @@ if do_align:
 else:
     report["after"] = report["before"]
 
-if edited:
+if edited or outside:
     # the old texture belongs to the old UVs: bake the high's colour onto the user's UVs (after any fit)
     low.data.materials.clear()
     for p in low.data.polygons:
@@ -367,7 +386,8 @@ hf, ht = faces_and_tris(high)
 report.update({"low_fbx": low_fbx, "high_fbx": high_fbx, "basecolor": basecolor,
                "low_faces": lf, "low_tris": lt, "high_faces": hf, "high_tris": ht,
                "low_has_uv": bool(low.data.uv_layers), "low_from_high": from_high,
-               "high_textured": high_has_texture(high) if from_high or edited else None})
+               "outside_low": outside,
+               "high_textured": high_has_texture(high) if from_high or edited or outside else None})
 with open(os.path.join(out, "pair.json"), "w", encoding="utf-8") as f:
     json.dump(report, f, indent=1)
 say("DONE low %d faces / %d tris, high %d tris" % (lf, lt, ht))

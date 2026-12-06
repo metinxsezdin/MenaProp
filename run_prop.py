@@ -444,6 +444,9 @@ def main():
                     help='only the Designer material again (reuses the last run: low, bakes, mesh maps); seconds')
     ap.add_argument('--edited-low', action='store_true',
                     help='the --low-file is the user\'s edit of this run\'s low: keep its UVs, bake the colour from the high')
+    ap.add_argument('--outside-low', action='store_true',
+                    help='the --low-file was not made from this high (a Tripo candidate, a file from the Tripo website): '
+                         'fit it onto the high, unwrap it if it has no UVs, bake the colour from the high')
     ap.add_argument('--painter-project', help='the user\'s painted .spp: its Unity maps replace the material (reuses the last run)')
     ap.add_argument('--painter-prep', help='make the user\'s Painter copy at this .spp path (never replaces one) and stop')
     a = ap.parse_args()
@@ -451,8 +454,8 @@ def main():
         raise SystemExit('name must be letters, digits or _')
     if not (a.high_url or a.high_file or a.material_only or a.painter_project or a.painter_prep):
         raise SystemExit('give the high model (url or file)')
-    if a.edited_low and not a.low_file:
-        raise SystemExit('--edited-low needs --low-file')
+    if (a.edited_low or a.outside_low) and not a.low_file:
+        raise SystemExit('--edited-low / --outside-low need --low-file')
     from_high = not (a.low_url or a.low_file)       # default: the low is made from the high in Blender
     params = json.loads(a.material_params) if a.material_params else {}
     material_values(params)                         # refuse unknown parameters before any work
@@ -537,6 +540,10 @@ def main():
                 say('using your edited low: its UVs kept, base colour baked from the high (Blender)')
                 blender(cfg, 'prepare_pair.py', high, low, out, a.name, '--edited-low',
                         '--tex', str(2 ** max(a.size_log2 + 1, 11)), *(['--no-align'] if a.no_align else []))
+            elif a.outside_low:
+                say('using the picked low: fitted onto the high, base colour baked from the high (Blender)')
+                blender(cfg, 'prepare_pair.py', high, low, out, a.name, '--outside-low',
+                        '--tex', str(2 ** max(a.size_log2 + 1, 11)), *(['--no-align'] if a.no_align else []))
             else:
                 say('aligning the low onto the high (Blender)')
                 blender(cfg, 'prepare_pair.py', high, low, out, a.name, *(['--no-align'] if a.no_align else []))
@@ -546,11 +553,17 @@ def main():
             if not pair.get('low_has_uv'):
                 raise SystemExit('the low model has no UVs')
             warn = []
-            if pair.get('low_from_high') and not pair.get('high_textured'):
+            if (pair.get('low_from_high') or pair.get('outside_low')) and not pair.get('high_textured'):
                 warn.append('the high model has no texture: the base colour is flat grey (was the HD made with texture?)')
             if pair['low_faces'] > a.face_limit * 1.1:
                 warn.append('low has %d faces, budget %d' % (pair['low_faces'], a.face_limit))
             after = pair['after']
+            worst = max(after['low_to_high']['p95_pct'], after['high_to_low']['p95_pct'])
+            if pair.get('outside_low') and 1.5 < worst <= 5.0:
+                # compass test, 2026-12-06: Tripo's retopology of the HD sat at 0.5%, a Smart Mesh made from the image
+                # at 2.7%, and at 2.7% the baked relief and colour were visibly smeared
+                warn.append('the picked low has a different shape than the HD (p95 %.1f%% of the size): the baked detail '
+                            'is smeared where they differ' % worst)
             if max(after['low_to_high']['p95_pct'], after['high_to_low']['p95_pct']) > 5.0:
                 warn.append('models still differ a lot after alignment (p95 > 5%% of the size): the bake will have misses')
             dist = a.distance or ray_distance(pair)

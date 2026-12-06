@@ -323,7 +323,7 @@ class NewJob(AppTest):
         self.assertEqual(j['status'], 'queued')
         self.assertEqual(j['provider'], 'tripo')
         self.assertEqual(j['prism_asset'], 'Props/Kitchen/cup1')
-        self.assertEqual(j['settings'], {'faceLimit': 5000, 'highFaces': 1000000, 'sizeLog2': 10, 'multiview': False})
+        self.assertEqual(j['settings'], {'faceLimit': 5000, 'highFaces': 1000000, 'sizeLog2': 10, 'multiview': False, 'approveModel': False})
         self.assertEqual(j['out_dir'], os.path.join(RUNS, 'cup1_tripo'))
         with open(os.path.join(j['out_dir'], j['image']), 'rb') as f:
             self.assertEqual(f.read(), PNG)
@@ -342,7 +342,7 @@ class NewJob(AppTest):
     def test_settings_and_multiview(self):
         j = server.new_job({'name': 'x', 'image': PNG_URL, 'faceLimit': '500', 'highFaces': 20000, 'sizeLog2': 11,
                             'multiview': True})
-        self.assertEqual(j['settings'], {'faceLimit': 500, 'highFaces': 20000, 'sizeLog2': 11, 'multiview': True})
+        self.assertEqual(j['settings'], {'faceLimit': 500, 'highFaces': 20000, 'sizeLog2': 11, 'multiview': True, 'approveModel': False})
 
     def test_bad_name(self):
         for n in ('', ' ', 'a b', 'x' * 61, 'ä', 'a/b', '..'):
@@ -1704,7 +1704,7 @@ class RunPropEdit(unittest.TestCase):
         for argv in (['--name', 'x', '--edited-low', '--high-file', 'h.glb'],):
             with mock.patch.object(sys, 'argv', ['run_prop.py'] + argv), self.assertRaises(SystemExit) as c:
                 run_prop.main()
-            self.assertIn('--edited-low needs --low-file', str(c.exception))
+            self.assertIn('need --low-file', str(c.exception))
 
     def test_painter_prep_refusals(self):
         out = tempfile.mkdtemp(dir=_TMP)
