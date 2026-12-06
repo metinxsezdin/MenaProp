@@ -1,6 +1,9 @@
 {
  "about": "What's new, newest first. Shown once after an update (the versions newer than settings.json whatsnew_seen); the version number in the top bar and the bell open it again. A tip's target is a CSS selector the Show me button points at; how says where to find it when it is not on the screen.",
  "versions": [
+  {"version": "0.27.1", "tips": [
+   {"title": "Higgsfield prompt in the chat", "text": "In the chat of an object made from a Higgsfield image, ask for a change to its image (for example \"make the cage taller\"). Claude edits the prompt and a card shows it with the price; after your OK the image is made and appears in the chat with Remake this object and New object.", "target": "#ta", "how": "Select an object made from a Higgsfield image and write in its chat."}
+  ]},
   {"version": "0.27.0", "tips": [
    {"title": "Higgsfield prompt", "text": "For an object made from a Higgsfield image, Higgsfield prompt… in its menu (⋯) shows that image's prompt and references, kept in the object's folder. Edit the prompt and make the image again (same model, settings and references; paid, the price is on the button), then remake this object or start a new one from it.", "target": "#chead [data-act=\"menu\"]", "how": "Select an object made from a Higgsfield image, open its ⋯ menu: Higgsfield prompt…"}
   ]},

@@ -831,6 +831,19 @@ function renderMsgs(j) {
         <div class="btns"><button class="btn pri" data-confirm="${m.id}" data-accept="1" data-kind="paid">Texture it</button><button class="btn" data-texpick="gate">Choose another image…</button>${tf ? '<button class="btn" data-texconcept="1">Back to the concept image</button>' : ''}<button class="btn" data-confirm="${m.id}">Stop</button></div></div>`);
       continue;
     }
+    else if (m.role === 'confirm' && (m.action || {}).type === 'hf_image') {     // Claude's edited Higgsfield prompt
+      const p = (m.action || {}).params || {};
+      if (m.state !== 'pending') { out.push(`<div class="note">${m.state === 'approved' ? 'Approved' : 'Cancelled'}: ${esc(m.text)}</div>`); continue; }
+      out.push(`<div class="card confirm"><div class="h">Spends Higgsfield credits${p.price != null ? `<small>≈ ${esc(p.price)} credits</small>` : ''}</div><div>${esc(m.text)}</div>
+        <details class="tprompt" open><summary>The new prompt</summary><p>${esc(p.prompt || '')}</p></details>
+        <div class="det">Same model, settings and reference images as the source image. The image is kept in input/source.</div>
+        <div class="btns"><button class="btn pri" data-confirm="${m.id}" data-accept="1" data-kind="hf">Approve</button><button class="btn" data-confirm="${m.id}">Cancel</button></div></div>`);
+    }
+    else if (m.role === 'hfimage') {                     // an image made from an edited Higgsfield prompt
+      out.push(`<div class="card hfimg"><div class="h">${esc(m.text)}</div><div class="rrow"><img src="${fileUrl(j, m.image)}" data-zoom alt=""></div>
+        ${m.prompt ? `<details class="tprompt"><summary>Its prompt</summary><p>${esc(m.prompt)}</p></details>` : ''}
+        <div class="btns"><button class="btn" data-hfuse="revise" data-f="${esc(m.image)}" title="This object's model is made again from this image (a paid Tripo job; a card asks first)">Remake this object</button><button class="btn" data-hfuse="new" data-f="${esc(m.image)}" title="A new object of its own from this image (a paid Tripo job; a card asks first)">New object…</button></div></div>`);
+    }
     else if (m.role === 'confirm') {
       const a = m.action || {}, p = a.params || {}, isPrism = a.type === 'publish_prism';
       const det = isPrism ? [(p.project || '').split(/[\\/]/).slice(-3, -2)[0], p.asset_path, p.product].filter(Boolean).map(esc).join(' · ')
@@ -1143,10 +1156,21 @@ const onAct = async e => {
     const accept = !!c.dataset.accept;
     const cm = (j.chat || []).find(m => m.id === c.dataset.confirm) || {}, ca = cm.action || {};
     const est = j.provider === 'hunyuan' ? 0 : tripoCost(ca.type, ca.params, j);
-    if (accept && c.dataset.kind !== 'prism' && c.dataset.kind !== 'material' && !await uiConfirm('This job spends ' + (j.provider === 'hunyuan' ? 'Hunyuan' : 'Tripo') + ' credits' + (est ? ' (' + crd(est) + ', a reference price)' : '') + '. Approve?')) return;
+    if (accept && c.dataset.kind === 'hf') {
+      if (!await uiConfirm(`Make the image on Higgsfield?\n\nIt spends Higgsfield credits${ca.params && ca.params.price != null ? ' (about ' + ca.params.price + ')' : ''} and takes a minute or two.`, 'Spend credits')) return;
+    } else if (accept && c.dataset.kind !== 'prism' && c.dataset.kind !== 'material' && !await uiConfirm('This job spends ' + (j.provider === 'hunyuan' ? 'Hunyuan' : 'Tripo') + ' credits' + (est ? ' (' + crd(est) + ', a reference price)' : '') + '. Approve?')) return;
     c.disabled = true;
     try { await api(`/api/jobs/${j.id}/confirm`, {msg_id: c.dataset.confirm, accept}); stick = true; refresh(); }
     catch (err) { alert(err.message); c.disabled = false; }
+    return;
+  }
+  const hu = e.target.closest('button[data-hfuse]');
+  if (hu) {                                       // an image made from an edited prompt: remake this object / a new one
+    let name = '';
+    if (hu.dataset.hfuse === 'new') { name = await uiPrompt('Name of the new object\n\nLetters, digits and _ only.', j.name + '_v2', 'Name', 'Continue'); if (!name) return; }
+    hu.disabled = true;
+    try { await api(`/api/jobs/${j.id}/hfsource`, {action: 'use', how: hu.dataset.hfuse, file: hu.dataset.f, name}); stick = true; refresh(); }
+    catch (err) { alert(err.message); hu.disabled = false; }
     return;
   }
   const tp = e.target.closest('button[data-texpick]');

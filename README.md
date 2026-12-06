@@ -203,6 +203,13 @@ Each image is kept as `input/source/made_<n>.<ext>` with `made_<n>_prompt.txt`. 
 "Make a new HD model from the picture" card in the chat: this object's model is made again from it, paid Tripo) or
 **New object…** (a new-object card, its own paid Tripo job). Nothing paid on Tripo starts without that card's OK.
 
+**In the chat** (0.27.1): the object's Claude sees `higgsfield_source` in the app state (model, settings, prompt, the
+last images made from edited prompts; read once at the first chat turn when it was not kept yet). Asked for a change
+to the concept image, it answers with the action `hf_image` {prompt}: a card shows the new prompt and the Higgsfield
+price (a newer card replaces an older pending one). Approve (asked once more) makes the image in the background; it
+appears in the chat ("hfimage") with **Remake this object** / **New object…**, each again a paid Tripo card. Claude
+never makes Higgsfield images itself (those tools stay blocked for it); a failure is said in the chat, never retried.
+
 ## Clean prop image (before Tripo)
 
 **Crop…** (in the same bar): one object out of an image with several (three lamps side by side). On a plain background

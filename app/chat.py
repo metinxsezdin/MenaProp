@@ -17,7 +17,8 @@ import parts
 import tripo_agent
 import versions
 
-ACTIONS = ('set_material', 'rerun', 'regenerate', 'retexture', 'publish_prism', 'add_part', 'remove_part', 'use_mesh', 'new_object')
+ACTIONS = ('set_material', 'rerun', 'regenerate', 'retexture', 'publish_prism', 'add_part', 'remove_part', 'use_mesh', 'new_object',
+           'hf_image')
 PAID = ('regenerate', 'retexture', 'new_object')
 
 SCHEMA = {
@@ -155,6 +156,14 @@ Actions:
   folder>", "name": "<new object name: letters, digits, _>", "multiview": true|false}. Use when the user wants another
   object from the picture rather than replacing this one. Ask which they mean when it is not clear (a revision of this
   object = regenerate with image; a separate variation = new_object).
+- hf_image  (PAID, Higgsfield credits; ONLY when the app state has "higgsfield_source"): a new concept image made on
+  Higgsfield with the same model, settings and reference images as the image this object was made from, and your
+  edited prompt. params {"prompt": "<the whole new prompt, in English: start from higgsfield_source.prompt (or the
+  prompt of its latest made image when the user builds on that one) and change only what the user asked>"}. The app
+  shows the prompt and the price on a card; after the user's OK it makes the image and shows it in the chat with
+  "Remake this object" / "New object" (each again a paid Tripo card). Use when the user wants the concept image
+  changed (shape, proportions, details, background) before a new model, or asks to change the Higgsfield prompt. You
+  cannot make Higgsfield images yourself; this action is the only way.
 - retexture  (PAID, Tripo credits; ONLY for model_source Tripo, never offer it otherwise): keep the shape, make a new texture. params {"texture_quality": ...,
   "texture_prompt": optional English description of the wanted colours/materials; without it the concept image is
   used}. Use when the colours/pattern of the generated texture are wrong (not for oxide/shine: that is set_material, free).
@@ -212,6 +221,15 @@ Prefer free actions. Give at most one rerun/regenerate/retexture per reply. If n
 actions list."""
 
 
+def hf_state(j):
+    src = j.get('hf_source') or {}
+    if not (j.get('higgsfield') or {}).get('id') or not src.get('kept'):
+        return None
+    return {'model': src.get('model'), 'settings': src.get('params'), 'prompt': src.get('prompt'),
+            'references': len(src.get('refs') or []),
+            'made_from_edited_prompts': [{'file': m.get('file'), 'prompt': m.get('prompt')} for m in (src.get('made') or [])[-3:]] or None}
+
+
 def state_block(j, material_now):
     s = (j.get('summary') or {}).get('steps') or {}
     al = s.get('align') or {}
@@ -237,7 +255,9 @@ def state_block(j, material_now):
           'other_objects': j.get('other_objects'),
           'versions_latest': [{'n': v['n'], 'label': v.get('label'), 'by': v.get('by')} for v in versions.load(j['out_dir'])[-5:]] if j.get('out_dir') else None,
           # saved Designer looks (material library): set_material with a look's values gives this object that look
-          'material_library': [{'name': x['name'], 'values': x['values']} for x in j.get('material_library') or []] or None}
+          'material_library': [{'name': x['name'], 'values': x['values']} for x in j.get('material_library') or []] or None,
+          # the Higgsfield image this object was made from (hf_image makes a new one from an edited prompt)
+          'higgsfield_source': hf_state(j)}
     return '[App state, not from the user: %s]' % json.dumps(st, ensure_ascii=False)
 
 
@@ -255,6 +275,9 @@ CAPABILITIES = [
     (3, 'An object can now have several conversations (tabs), and you can read the other conversations of this object '
         'and the conversations and files of the other objects ("conversations_here" and "other_objects" in the app state).'),
 ]
+CAPABILITIES.append(
+    (4, 'For an object made from a Higgsfield image you can now have its concept image made again from an edited prompt '
+        '(action hf_image, paid on Higgsfield after the user OKs it; "higgsfield_source" in the app state has the prompt).'))
 CAP_REV = max(r for r, _ in CAPABILITIES)
 
 

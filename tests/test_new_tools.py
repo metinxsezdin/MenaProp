@@ -504,3 +504,54 @@ class HiggsfieldSource(Clean):
             higgsfield_mcp.generate('m', {}, [], 'p')
             higgsfield_mcp.generate('m', {}, 'one', 'p')
         self.assertEqual([len(x['params'].get('medias', [])) for x in sent], [2, 0, 1])
+
+
+class HiggsfieldInTheChat(Clean):
+    """The object's Claude edits the Higgsfield prompt (action hf_image): a card with the prompt and price; after the OK
+    the image is made and shown in the chat with remake / new object."""
+
+    _job = HiggsfieldSource._job
+
+    def test_claude_sees_the_kept_source_and_knows_the_action(self):
+        import chat
+        j = self._job()
+        self.assertIsNone(chat.hf_state(j))                                      # not kept yet: nothing to show
+        with mock.patch.object(server, 'hf_api', lambda: self.fake), mock.patch.object(server, 'hf_fetch', lambda u: tiny_png()):
+            server.hf_source_keep(j)
+        st = chat.hf_state(j)
+        self.assertEqual((st['model'], st['prompt'], st['references']), ('nano_banana_2', 'grey primer, pink background', 1))
+        self.assertIn('hf_image', chat.ACTIONS)
+        self.assertNotIn('hf_image', chat.PAID)                                  # not a Tripo job
+        self.assertIn('"higgsfield_source"', chat.state_block(j, {}))
+
+    def test_the_action_puts_a_card_and_nothing_is_paid_before_the_ok(self):
+        j = self._job()
+        with mock.patch.object(server, 'hf_api', lambda: self.fake), mock.patch.object(server, 'hf_fetch', lambda u: tiny_png()):
+            server.hf_source_keep(j)
+        with mock.patch.object(server.higgsfield_mcp, 'connected', lambda: True), \
+                mock.patch.object(server.higgsfield_mcp, 'estimate', lambda m, p: 2), \
+                mock.patch.object(server.higgsfield_mcp, 'generate') as gen:
+            server.apply_actions(j, [{'type': 'hf_image', 'params': {'prompt': 'grey primer, taller cage'}}])
+            server.apply_actions(j, [{'type': 'hf_image', 'params': {'prompt': 'grey primer, shorter cage'}}])
+        gen.assert_not_called()
+        cards = [m for m in j['chat'] if m.get('role') == 'confirm']
+        self.assertEqual([c['state'] for c in cards], ['declined', 'pending'])    # the older card is replaced
+        self.assertEqual(cards[-1]['action']['params'], {'prompt': 'grey primer, shorter cage', 'price': 2})
+        k = make_job()                                                           # not from Higgsfield
+        server.apply_actions(k, [{'type': 'hf_image', 'params': {'prompt': 'x'}}])
+        self.assertFalse([m for m in k['chat'] if m.get('role') == 'confirm'])
+
+    def test_after_the_ok_the_image_is_shown_with_what_to_do_with_it(self):
+        j = self._job()
+        with mock.patch.object(server, 'hf_api', lambda: self.fake), mock.patch.object(server, 'hf_fetch', lambda u: tiny_png()), \
+                mock.patch.object(server.higgsfield_mcp, 'connected', lambda: True), \
+                mock.patch.object(server.higgsfield_mcp, 'estimate', lambda m, p: 2), \
+                mock.patch.object(server.higgsfield_mcp, 'generate', return_value='job-1'), \
+                mock.patch.object(server.higgsfield_mcp, 'wait', lambda jid: 'https://d1.cloudfront.net/out.png'), \
+                mock.patch.object(server, 'cost_add'):
+            server.hf_image_run(j, 'grey primer, taller cage')
+        m = j['chat'][-1]
+        self.assertEqual((m['role'], m['image'], m['prompt']), ('hfimage', 'input/source/made_1.png', 'grey primer, taller cage'))
+        with mock.patch.object(server.higgsfield_mcp, 'connected', lambda: False):
+            server.hf_image_run(j, 'again')                                       # a failure is said, never retried
+        self.assertIn('was not made', j['chat'][-1]['text'])

@@ -1413,3 +1413,6 @@ input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-
 .hfsdlg .nhead{display:flex;align-items:center;gap:10px}.hfsdlg .nhead .dt{margin:0;flex:none}
 .hfsdlg .nshare{flex:1;font-size:11px;color:var(--muted)}
 .hfsdlg .nhead .rbtn{width:32px;height:32px;font-size:16px}
+.card.hfimg .rrow{margin-top:10px;grid-template-columns:minmax(0,260px)}
+.card.hfimg .rrow img{height:auto;aspect-ratio:1/1}
+.card.confirm .tprompt,.card.hfimg .tprompt{margin-top:8px}

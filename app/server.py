@@ -622,6 +622,16 @@ def hf_source_act(j, d):
     return dict(src, file=rel)
 
 
+def hf_image_run(j, prompt):
+    """After the OK on Claude's hf_image card: make the image, then show it in the chat with what can be done with it."""
+    try:
+        src = hf_source_act(j, {'action': 'make', 'prompt': prompt})
+    except Exception as e:  # noqa: BLE001  Higgsfield refused, offline, ...: said in the chat, nothing to retry on its own
+        chat_note(j, 'The Higgsfield image was not made: %s' % str(e)[:300])
+        return
+    chat_add(j, 'hfimage', 'Made on Higgsfield from the edited prompt', image=src['file'], prompt=prompt)
+
+
 def run_hunyuan(j, fresh=False):
     """Textured HD model from Tencent Hunyuan 3D (paid: one job). A job already submitted is polled, not paid again."""
     hy = dict(j.get('hunyuan') or {})
@@ -3111,6 +3121,23 @@ def apply_actions(j, actions):
                 p = {'image': img, 'name': name, 'multiview': bool(params.get('multiview'))}
                 text = a.get('summary') or 'New object %s from the picture (Tripo)' % name
                 chat_add(j, 'confirm', text, action={'type': kind, 'params': p}, state='pending', image=img)
+            elif kind == 'hf_image':                      # the concept image again from an edited prompt (paid on Higgsfield)
+                if not (j.get('higgsfield') or {}).get('id'):
+                    chat_note(j, 'This object was not made from a Higgsfield image: share a picture in the chat instead.')
+                    continue
+                prompt = str(params.get('prompt') or '').strip()
+                if not prompt or len(prompt) > 4000:
+                    raise ValueError('the prompt is empty or longer than 4000 characters')
+                price = None
+                try:
+                    price = hf_source_act(j, {'action': 'price'}).get('price')
+                except Exception:  # noqa: BLE001  not connected / offline: the card shows no price, the OK still asks
+                    pass
+                for m2 in j.get('chat', []):              # an older card of this kind is replaced
+                    if m2.get('role') == 'confirm' and m2.get('state') == 'pending' and (m2.get('action') or {}).get('type') == 'hf_image':
+                        m2['state'] = 'declined'
+                chat_add(j, 'confirm', a.get('summary') or 'Make a new image on Higgsfield from the edited prompt',
+                         action={'type': 'hf_image', 'params': {'prompt': prompt, 'price': price}}, state='pending')
             elif kind in chat.PAID:
                 if j['mode'] != 'tripo':
                     chat_note(j, 'This job was made from your own files; there is no Tripo step.')
@@ -3340,6 +3367,11 @@ def chat_turn(j, text, full=None, model=None, th='main'):
     th = th or 'main'
     THREAD_TURN[j['id']] = th
     t = thread_get(j, th)
+    if (j.get('higgsfield') or {}).get('id') and not (j.get('hf_source') or {}).get('kept') and higgsfield_mcp.connected():
+        try:
+            hf_source_keep(j)                     # its Higgsfield prompt, so Claude can offer hf_image (a free read)
+        except Exception as e:  # noqa: BLE001  offline: Claude simply does not see the source this time
+            log(j, 'Higgsfield source not read: %s' % str(e)[:200])
 
     def progress(label):
         update(j, chat_thinking=label)
@@ -3457,7 +3489,7 @@ def master_delegate(d):
     kinds = [a.get('type') for a in actions]
     with LOCK:
         slot.update(text=reply or 'No reply received.', state='done' if reply is not None else 'failed', actions=kinds,
-                    needs_confirm=any(k in chat.PAID or k == 'publish_prism' for k in kinds))
+                    needs_confirm=any(k in chat.PAID or k in ('publish_prism', 'hf_image') for k in kinds))
     master_save()
 
 
@@ -5009,6 +5041,21 @@ class Handler(BaseHTTPRequestHandler):
                     if not msg or msg.get('state') != 'pending':
                         raise ValueError('This confirmation is no longer valid.')
                     kind = msg['action']['type']
+                    if kind == 'hf_image':                 # Claude's edited prompt: the image is made on Higgsfield (paid)
+                        if not d.get('accept'):
+                            msg['state'] = 'declined'
+                            update(j)
+                            chat_note(j, 'Cancelled: %s' % msg['text'])
+                            return self._send(200, {'ok': True})
+                        if j['id'] in HF_MAKING:
+                            raise ValueError('An image is already being made for this object.')
+                        if not higgsfield_mcp.connected():
+                            raise ValueError('Connect Higgsfield first (setup screen, or "Pick from Higgsfield").')
+                        msg['state'] = 'approved'
+                        update(j)
+                        chat_note(j, 'Approved: the image is being made on Higgsfield (a minute or two).')
+                        threading.Thread(target=hf_image_run, args=(j, msg['action']['params'].get('prompt')), daemon=True).start()
+                        return self._send(200, {'ok': True})
                     if kind == 'material':                 # Claude's material plan: OK, or stop here
                         if j['status'] != 'waiting' or not j.get('material_wait'):
                             raise ValueError('This confirmation is no longer valid.')
