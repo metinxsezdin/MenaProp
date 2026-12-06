@@ -255,10 +255,11 @@ def new_job(d):
                           'multiview': bool(d.get('multiview')) and mode == 'tripo' and provider == 'tripo'},
              'out_dir': out, 'log': [], 'tripo': {}, 'provider': provider if mode == 'tripo' else None,
              'prism_asset': prism_asset or None}
-        # look at the model before its texture is paid for (nc: "ben modeli onaylamadan texture basma"); Tripo only,
-        # and not with the four-views route (kept to the one path that was tried)
-        j['settings']['approveModel'] = (bool(d.get('approveModel')) and mode == 'tripo' and provider == 'tripo'
-                                         and not j['settings']['multiview'])
+        # the model first, then the texture after a question: which image to texture it from (the concept, or another
+        # image: its Higgsfield references, any Higgsfield image, a file). Asked every time (2026-12-06; before, only with
+        # "approve the model"). Same price: HD without texture 30 + texture 10 = textured HD 40. Tripo only, and not
+        # with the four-views route (kept to the one path that was tried).
+        j['settings']['approveModel'] = mode == 'tripo' and provider == 'tripo' and not j['settings']['multiview']
         if mode == 'tripo':
             if d.get('higgsfield_id'):
                 src = HF['urls'].get(str(d['higgsfield_id']))
@@ -305,7 +306,7 @@ def new_job(d):
     if hold:
         what = ('Hunyuan: textured HD model (one paid job)' if provider == 'hunyuan' else
                 'Tripo: four views, then a textured HD model (two paid jobs)' if j['settings']['multiview'] else
-                'Tripo: the HD model first; its texture after you approve the model (two paid jobs)'
+                'Tripo: the HD model first; its texture after you choose its image (two paid jobs)'
                 if j['settings']['approveModel'] else 'Tripo: textured HD model (one paid job)')
         chat_add(j, 'confirm', 'Start %s. %s' % (name, what), action={'type': 'start', 'params': {}}, state='pending')
     WAKE.set()
@@ -350,11 +351,14 @@ def run_tripo(j, paid=None, geometry_only=False):
             update(j, step=label)
             log(j, label)
 
-    res = tripo_agent.run(os.path.join(j['out_dir'], j['image']), 'mp-%s-%s' % (j['name'], j['id']),
+    tex = texture_source(j, paid, geometry_only, have)
+    if tex:
+        log(j, 'Texture from %s (%s)' % (tex['label'], tex['file']))
+    res = tripo_agent.run(os.path.join(j['out_dir'], tex['file'] if tex else j['image']), 'mp-%s-%s' % (j['name'], j['id']),
                           s['highFaces'], os.path.join(APP_DIR, 'agent'), step,
                           on_proc=lambda p: PROCS.__setitem__(j['id'], p), existing=have, paid=paid,
                           multiview=bool(s.get('multiview')), views_dir=os.path.join(j['out_dir'], 'multiview'),
-                          geometry_only=geometry_only)
+                          geometry_only=geometry_only, texture_align='geometry' if tex else 'original_image')
     ids = dict(have)
     if geometry_only:
         got = res.get('high_model_id') or res.get('hd_model_id')        # the link-only read answers as hd_model_id
@@ -374,6 +378,97 @@ def run_tripo(j, paid=None, geometry_only=False):
         raise RuntimeError('Tripo: %s' % (res.get('error') or 'no model link came back'))
     log(j, 'Tripo done: textured HD %s' % ids.get('hd_model_id', '?')[-8:])
     return res['high_url']
+
+
+def texture_source(j, paid, geometry_only, have):
+    """The image a texture step uses when it is not the concept: {file, label}, else None. The first texture (after
+    the model question) takes the job's texture_image; a paid re-texture takes the one in its approved params."""
+    if geometry_only:
+        return None
+    if paid:
+        t = paid.get('texture_image') if paid.get('action') == 'retexture' else None
+        label = paid.get('texture_label')
+    elif have.get('high_model_id') and not have.get('hd_model_id'):
+        t, label = j.get('texture_image'), (j.get('texture_from') or {}).get('label')
+    else:
+        return None
+    if not t or not os.path.isfile(os.path.join(j['out_dir'], t)) or not os.path.realpath(os.path.join(j['out_dir'], t)).startswith(
+            os.path.realpath(j['out_dir']) + os.sep):
+        return None
+    return {'file': t, 'label': label or 'another image'}
+
+
+def texture_image_set(j, d):
+    """POST /api/jobs/<id>/teximage: the image the texture is made from. {source: concept} | {higgsfield_id} (an image
+    of a Higgsfield project or one of the source image's references) | {image: data URL} (a file). With retexture: true
+    (a finished object) a paid card asks to texture it again from that image; otherwise it is used by the waiting
+    texture question."""
+    if j.get('mode') != 'tripo' or j.get('provider') not in (None, 'tripo'):
+        raise ValueError('Choosing the texture image works for Tripo objects.')
+    if j['status'] in ('queued', 'tripo', 'pipeline'):
+        raise ValueError('It is running; choose the texture image when it stops.')
+    retex = bool(d.get('retexture'))
+    if retex and not (j.get('tripo') or {}).get('hd_model_id'):
+        raise ValueError('This object has no textured Tripo model yet.')
+    if d.get('source') == 'concept':
+        if retex:
+            raise ValueError('Choose an image to texture it from.')
+        update(j, texture_image=None, texture_from=None)
+        return {'ok': True, 'texture_image': None}
+    if d.get('higgsfield_id'):
+        src = HF['urls'].get(str(d['higgsfield_id']))
+        if not src:
+            raise ValueError('Pick the Higgsfield image again.')
+        data = hf_fetch(src['url'])
+        ext = src['url'].lower().rsplit('.', 1)[-1].replace('jpeg', 'jpg')
+        label = 'a Higgsfield reference' if src.get('ref') else 'a Higgsfield image'
+    else:
+        m = re.match(r'data:image/(png|jpeg|webp);base64,(.+)', str(d.get('image', '')), re.S)
+        if not m:
+            raise ValueError('The image must be PNG, JPG or WebP.')
+        data = base64.b64decode(m.group(2))
+        ext, label = m.group(1).replace('jpeg', 'jpg'), 'your file'
+    if ext not in ('png', 'jpg', 'webp'):
+        raise ValueError('The image must be PNG, JPG or WebP.')
+    if len(data) > 20 * 1024 * 1024:
+        raise ValueError('The image is over the 20 MB limit.')
+    d_in = os.path.join(j['out_dir'], 'input')
+    os.makedirs(d_in, exist_ok=True)
+    n = 1 + len([f for f in os.listdir(d_in) if f.startswith(j['name'] + '_texture')])
+    rel = os.path.join('input', '%s_texture%d.%s' % (j['name'], n, ext)).replace('\\', '/')
+    with open(os.path.join(j['out_dir'], rel), 'wb') as f:
+        f.write(data)
+    if retex:
+        for m2 in j.get('chat', []):              # an older question of this kind is replaced
+            if m2.get('role') == 'confirm' and m2.get('state') == 'pending' and (m2.get('action') or {}).get('type') == 'retexture':
+                m2['state'] = 'declined'
+        chat_add(j, 'confirm', 'Texture %s again from %s (one paid Tripo job; the shape stays).' % (j['name'], label),
+                 action={'type': 'retexture', 'params': {'texture_image': rel, 'texture_label': label}}, state='pending', pic=rel)
+        update(j)
+    else:
+        update(j, texture_image=rel, texture_from={'label': label})
+    log(j, 'Texture image chosen: %s (%s)' % (label, rel))
+    return {'ok': True, 'texture_image': rel}
+
+
+def hf_refs(j):
+    """POST /api/jobs/<id>/hfrefs: the references (and prompt) of the Higgsfield image this object was made from. Read
+    once from Higgsfield (free) and kept with the object."""
+    gid = (j.get('higgsfield') or {}).get('id')
+    if not gid:
+        return {'refs': [], 'prompt': '', 'source': False}
+    info = j.get('hf_refs')
+    if not info:
+        try:
+            info = hf_api().generation(gid)
+        except higgsfield_mcp.HfError as e:
+            raise ValueError(str(e))
+        update(j, hf_refs=info)
+    with HF_LOCK:                                  # thumbnails (/hf/<id>) and the pick by id work for them too
+        for r in info.get('refs') or []:
+            HF['urls'].setdefault(r['id'], {'id': r['id'], 'url': r['url'], 'thumb': r.get('thumb') or r['url'], 'liked': False, 'ref': True})
+    return {'refs': [{'id': r['id'], 'kind': r.get('kind', '')} for r in info.get('refs') or []],
+            'prompt': info.get('prompt', ''), 'model': info.get('model', ''), 'source': True}
 
 
 def run_hunyuan(j, fresh=False):
@@ -1819,7 +1914,8 @@ def model_gate(j):
         if m.get('role') == 'confirm' and m.get('state') == 'pending' and (m.get('action') or {}).get('type') == 'texture':
             m['state'] = 'declined'
     update(j, status='waiting', step='Waiting for approval')
-    chat_add(j, 'confirm', 'The model of %s is ready%s. Texture it? (one paid Tripo job, then the free part runs)' % (
+    chat_add(j, 'confirm', 'The model of %s is ready%s. Texture it from the concept image, or choose another image? '
+             '(one paid Tripo job, then the free part runs)' % (
         j['name'], '' if pic else ' (its picture could not be made; open it on Tripo to look)'),
         action={'type': 'texture', 'params': {}}, state='pending', pic=pic)
     return True
@@ -2579,8 +2675,14 @@ def hf_thumb(image_id):
     path = os.path.join(HF_CACHE, re.sub(r'[^0-9a-zA-Z-]', '', image_id) + '.' + ext)
     if not os.path.isfile(path):
         os.makedirs(HF_CACHE, exist_ok=True)
+        try:
+            data = hf_fetch(i['thumb'])
+        except (OSError, ValueError):              # a guessed small version that is not there: the image itself
+            if i['thumb'] == i['url']:
+                raise
+            data = hf_fetch(i['url'])
         with open(path, 'wb') as f:
-            f.write(hf_fetch(i['thumb']))
+            f.write(data)
     with open(path, 'rb') as f:
         return f.read(), {'png': 'image/png', 'webp': 'image/webp'}.get(ext, 'image/jpeg')
 
@@ -3271,7 +3373,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, prism_review(d))
             if u.path == '/api/prism-projects':
                 return self._send(200, prism_projects(force=bool(d.get('force'))))
-            m = re.fullmatch(r'/api/jobs/([0-9a-f]{10})/(cancel|resume|rerun|open|delete|chat|confirm|prism|material|chatset|chatstop|unity|edit|export|reveal|takeover|candidates|pick|final|rig|notes|shot|matpreview)', u.path)
+            m = re.fullmatch(r'/api/jobs/([0-9a-f]{10})/(cancel|resume|rerun|open|delete|chat|confirm|prism|material|chatset|chatstop|unity|edit|export|reveal|takeover|candidates|pick|final|rig|notes|shot|matpreview|teximage|hfrefs)', u.path)
             if m:
                 j = job(m.group(1))
                 if not j:
@@ -3283,6 +3385,10 @@ class Handler(BaseHTTPRequestHandler):
                 if act == 'notes':                    # notes on this prop
                     update(j, notes=notes.apply(j.get('notes'), d, shared.me()))
                     return self._send(200, {'ok': True, 'notes': j['notes']})
+                if act == 'teximage':                 # the image the texture is made from (concept / Higgsfield / file)
+                    return self._send(200, texture_image_set(j, d))
+                if act == 'hfrefs':                   # the source Higgsfield image's references, to texture from
+                    return self._send(200, hf_refs(j))
                 if act == 'matpreview':               # the Designer sliders, rendered small, before Apply
                     return self._send(200, material_preview(j, d))
                 if act == 'shot':                     # a picture from the full 3D viewer, kept in the object's folder

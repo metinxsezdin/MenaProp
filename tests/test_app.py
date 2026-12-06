@@ -323,7 +323,7 @@ class NewJob(AppTest):
         self.assertEqual(j['status'], 'queued')
         self.assertEqual(j['provider'], 'tripo')
         self.assertEqual(j['prism_asset'], 'Props/Kitchen/cup1')
-        self.assertEqual(j['settings'], {'faceLimit': 5000, 'highFaces': 1000000, 'sizeLog2': 12, 'material': 'auto', 'multiview': False, 'approveModel': False})
+        self.assertEqual(j['settings'], {'faceLimit': 5000, 'highFaces': 1000000, 'sizeLog2': 12, 'material': 'auto', 'multiview': False, 'approveModel': True})   # the texture question always comes
         self.assertEqual(j['out_dir'], os.path.join(RUNS, 'cup1_tripo'))
         with open(os.path.join(j['out_dir'], j['image']), 'rb') as f:
             self.assertEqual(f.read(), PNG)
@@ -584,6 +584,114 @@ class ApplyActions(AppTest):
         j = make_job()
         server.apply_actions(j, [{'type': 'set_material', 'params': [1, 2]}, {'type': 'rerun', 'params': {}}])
         self.assertTrue(self.notes(j))
+
+
+class TextureImage(AppTest):
+    """The image a Tripo texture is made from: the concept by default, or one chosen after the model is made (the
+    source image's Higgsfield references, any Higgsfield image, a file); also for a paid re-texture later."""
+
+    def tripo_job(self, **kw):
+        j = make_job(**dict({'image': 'input/obj.png', 'status': 'waiting', 'tripo': {'high_model_id': 'geo-1'}}, **kw))
+        os.makedirs(os.path.join(j['out_dir'], 'input'), exist_ok=True)
+        with open(os.path.join(j['out_dir'], 'input', 'obj.png'), 'wb') as f:
+            f.write(PNG)
+        return j
+
+    def test_every_tripo_object_asks(self):
+        j = server.new_job({'name': 'a1', 'image': PNG_URL})
+        self.assertTrue(j['settings']['approveModel'])
+        mv = server.new_job({'name': 'a2', 'image': PNG_URL, 'multiview': True})
+        self.assertFalse(mv['settings']['approveModel'])                       # the four-views route stays as it was
+
+    def test_choose_a_file_a_higgsfield_image_or_the_concept(self):
+        j = self.tripo_job()
+        r = server.texture_image_set(j, {'image': PNG_URL})
+        self.assertEqual((r['texture_image'], j['texture_from']['label']), ('input/obj_texture1.png', 'your file'))
+        self.assertTrue(os.path.isfile(os.path.join(j['out_dir'], 'input', 'obj_texture1.png')))
+        gid = str(uuid.uuid4())
+        server.HF['urls'][gid] = {'id': gid, 'url': 'https://d1.cloudfront.net/hf_x_%s.jpeg' % gid, 'thumb': '', 'ref': True}
+        with mock.patch.object(server, 'hf_fetch', lambda url: PNG):
+            r = server.texture_image_set(j, {'higgsfield_id': gid})
+        self.assertEqual((r['texture_image'], j['texture_from']['label']), ('input/obj_texture2.jpg', 'a Higgsfield reference'))
+        server.texture_image_set(j, {'source': 'concept'})
+        self.assertIsNone(j['texture_image'])
+        for bad in ({'higgsfield_id': 'nope'}, {'image': 'data:image/gif;base64,AAAA'}, {}):
+            with self.assertRaises(ValueError, msg=bad):
+                server.texture_image_set(j, bad)
+        with self.assertRaises(ValueError):
+            server.texture_image_set(self.tripo_job(status='tripo'), {'image': PNG_URL})       # running
+        with self.assertRaises(ValueError):
+            server.texture_image_set(self.tripo_job(mode='files'), {'image': PNG_URL})          # not a Tripo object
+
+    def test_a_finished_object_gets_a_paid_card(self):
+        j = self.tripo_job(status='done', tripo={'hd_model_id': 'hd-1'})
+        server.texture_image_set(j, {'image': PNG_URL, 'retexture': True})
+        c = [m for m in j['chat'] if m['role'] == 'confirm'][-1]
+        self.assertEqual((c['state'], c['action']['type']), ('pending', 'retexture'))
+        self.assertEqual(c['action']['params'], {'texture_image': 'input/obj_texture1.png', 'texture_label': 'your file'})
+        self.assertIsNone(j.get('texture_image'))                                # the job's own choice is not touched
+        with self.assertRaises(ValueError):
+            server.texture_image_set(self.tripo_job(), {'image': PNG_URL, 'retexture': True})   # no textured model yet
+
+    def run_with(self, j, **kw):
+        got = {}
+
+        def fake(image, *a, **k):
+            got.update(image=os.path.normpath(image), align=k.get('texture_align'), paid=k.get('paid'), geometry=k.get('geometry_only'))
+            return {'ok': True, 'hd_model_id': 'hd-2', 'high_model_id': 'geo-1', 'high_url': 'https://x/y.glb'}
+        with mock.patch.object(server.tripo_agent, 'run', fake):
+            server.run_tripo(j, **kw)
+        return got
+
+    def test_the_texture_step_uses_the_chosen_image(self):
+        j = self.tripo_job()
+        g = self.run_with(j)                                                     # nothing chosen: the concept
+        self.assertTrue(g['image'].endswith(os.path.join('input', 'obj.png')))
+        self.assertEqual(g['align'], 'original_image')
+        j = self.tripo_job()
+        server.texture_image_set(j, {'image': PNG_URL})
+        self.assertTrue(self.run_with(j, geometry_only=True)['image'].endswith('obj.png'))   # the model is made from the concept
+        g = self.run_with(j)
+        self.assertTrue(g['image'].endswith(os.path.join('input', 'obj_texture1.png')))
+        self.assertEqual(g['align'], 'geometry')
+        self.assertIn('Texture from your file', ' '.join(j['log']))
+        k = self.tripo_job(tripo={'hd_model_id': 'hd-1'})
+        server.texture_image_set(k, {'image': PNG_URL})                         # a re-texture takes the image in its card
+        g = self.run_with(k, paid={'action': 'retexture', 'attempt': 2, 'texture_image': 'input/obj_texture1.png', 'texture_label': 'your file'})
+        self.assertTrue(g['image'].endswith(os.path.join('input', 'obj_texture1.png')))
+        self.assertEqual(g['align'], 'geometry')
+        g = self.run_with(k, paid={'action': 'retexture', 'attempt': 3, 'texture_image': '../../etc/x.png'})
+        self.assertEqual(g['align'], 'original_image')                           # a path outside the object is never used
+
+    def test_references_are_read_once_and_kept(self):
+        gid = str(uuid.uuid4())
+        j = self.tripo_job(higgsfield={'id': gid})
+        ref = str(uuid.uuid4())
+        fake = mock.Mock()
+        fake.generation.return_value = {'prompt': 'p <<<image_1>>>', 'model': 'nano_banana_2',
+                                        'refs': [{'id': ref, 'url': 'https://d1.cloudfront.net/hf_a_%s.png' % ref, 'thumb': 'https://d1.cloudfront.net/hf_a_%s_min.webp' % ref, 'kind': 'image_job'}]}
+        with mock.patch.object(server, 'hf_api', lambda: fake):
+            r = server.hf_refs(j)
+            server.hf_refs(j)
+        self.assertEqual(fake.generation.call_count, 1)
+        self.assertEqual((r['refs'], r['prompt']), ([{'id': ref, 'kind': 'image_job'}], 'p <<<image_1>>>'))
+        self.assertTrue(server.HF['urls'][ref]['ref'])
+        self.assertEqual(server.hf_refs(self.tripo_job())['source'], False)        # not from Higgsfield: nothing to read
+
+    def test_the_client_reads_references_from_a_generation(self):
+        gid, a, b = str(uuid.uuid4()), str(uuid.uuid4()), str(uuid.uuid4())
+        resp = {'items': [{'id': gid, 'model': 'nano_banana_2', 'params': {'prompt': 'hello', 'input_images': [
+            {'id': a, 'type': 'nano_banana_2_job', 'url': 'https://d8.cloudfront.net/u/hf_2026_%s.png' % a},
+            {'id': b, 'type': 'media_input', 'url': 'https://d2.cloudfront.net/u/%s_resize.jpg' % b},
+            {'id': str(uuid.uuid4()), 'type': 'image_job', 'url': 'https://evil.example/x.png'},
+            {'id': a, 'type': 'image_job', 'url': 'https://d8.cloudfront.net/u/hf_dup_%s.png' % a}]}}]}
+        with mock.patch.object(higgsfield_mcp, 'call', lambda tool, args: resp):
+            g = higgsfield_mcp.generation(gid)
+        self.assertEqual([r['id'] for r in g['refs']], [a, b])                    # foreign host and the repeat dropped
+        self.assertTrue(g['refs'][0]['thumb'].endswith('%s_min.webp' % a))        # a generated image has a small one
+        self.assertEqual(g['refs'][1]['thumb'], g['refs'][1]['url'])                # an upload has none
+        with self.assertRaises(higgsfield_mcp.HfError):
+            higgsfield_mcp.generation('not-a-uuid')
 
 
 class DesignerPreview(AppTest):
@@ -1564,7 +1672,7 @@ class HeldObjects(Http):
         self.assertEqual(j['status'], 'waiting')
         c = self.card(j)
         self.assertEqual((c['state'], c['action']['type']), ('pending', 'start'))
-        self.assertIn('one paid job', c['text'])
+        self.assertIn('its texture after you choose its image (two paid jobs)', c['text'])
         self.assertIn('two paid jobs', self.card(self.held(name='lamp2', multiview=True))['text'])
 
     def test_hold_is_only_for_paid_starts(self):

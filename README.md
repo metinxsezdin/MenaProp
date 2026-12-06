@@ -96,10 +96,22 @@ before more work is spent, and mark what is approved.
 - From the same branch, taken as they are: the preview renders use Blender's interior HDRI (`tripo/preview_pbr.py`;
   `PREVIEW_HDRI`, `PREVIEW_STRENGTH`, `PREVIEW_KEY` change it), the candidate picture script and the prompts in
   `prompts/` (flatten sheet, Tripo-friendly clay redraw, dimensional parts).
-- **Approve the model before texture** (a switch on the New object page, Tripo only, not with four views): the HD
-  model is made without its texture (one paid job), the app shows both sides of it and waits. Approving starts the
-  texture (a second paid job) and then the free part; cancelling stops there and nothing more is spent. The
-  untextured model stays on Tripo, which is what Tripo's retopology needs.
+- **The model first, then: which image to texture it from?** (every Tripo object since 2026-12-06; before, only with
+  the "Approve the model before texture" switch, now gone. Not with four views.) The HD model is made without its
+  texture (one paid job), the chat shows it next to the image the texture will come from, and waits:
+  - **Texture it**: from the concept image (the default), or from the image chosen with
+  - **Choose another image…**: the *source image's references* (when the object was started from a Higgsfield image:
+    the images that one was generated from, with its prompt; read from Higgsfield once, free), *a Higgsfield image*
+    (the Higgsfield picker, any project), or *a file*. "Back to the concept image" undoes the choice.
+  - **Stop**: nothing more is spent. The untextured model stays on Tripo, which is what Tripo's retopology needs.
+  The texture is a second paid job; the price is the same as one textured job (HD without texture 30 + texture 10 =
+  40, reference prices). With another image than the concept, Tripo's texture alignment is "geometry" (the texture
+  follows the shape) instead of "original_image" (the concept's framing). The chosen image is kept in
+  `input/<name>_texture<n>.<ext>`.
+- **Texture from another image…** (object menu, finished Tripo objects): the same picker; then a card asks before the
+  paid Tripo re-texture (the shape stays).
+- Tried on 2026-12-06 in a test app with a real Higgsfield image (12 references read and shown, one chosen, a project
+  image chosen, a file chosen, the re-texture card); no Tripo texture job was run with another image yet.
 - Tried for real on 2026-12-06 with one object: the stop before the texture, the texture, one retopology candidate and
   one Smart Mesh P1 candidate, each picked and run through Blender and Painter. Not tried yet: Smart Mesh P2, and
   Tripo's Smart Low Poly for an object that has only a textured model on Tripo (it stops without spending when Tripo

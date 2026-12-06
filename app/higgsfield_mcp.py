@@ -331,6 +331,39 @@ def images(workspace_id, project_id, cursor=None, folder_id=None, size=24):
             'cursor': assets.get('cursor') if assets.get('has_more') else None, 'folders': folders}
 
 
+def min_url(url, kind):
+    """The small webp Higgsfield keeps next to a generated image (..._<id>.png -> ..._<id>_min.webp); uploads have none."""
+    if str(kind or '').endswith('_job') and re.search(r'/hf_[^/]+\.(png|jpe?g|webp)$', str(url)):
+        return re.sub(r'\.(png|jpe?g|webp)$', '_min.webp', url)
+    return url
+
+
+def generation(gen_id):
+    """One generation's prompt and the images it was made from (its references): {prompt, model, refs: [{id, url,
+    thumb, kind}]}. A read; spends nothing."""
+    if not UUID.fullmatch(str(gen_id)):
+        raise HfError('Not a Higgsfield generation id.')
+    r = call('show_generation_by_ids', {'jobs': [{'index': 0, 'job_id': str(gen_id)}]})
+    g = next((x for x in r.get('items') or [] if str(x.get('id')) == str(gen_id)), None)
+    if not g:
+        raise HfError('Higgsfield did not return that image.')
+    p = g.get('params') or {}
+    raw = list(p.get('input_images') or [])
+    if isinstance(p.get('input_image'), dict):
+        raw.append(p['input_image'])
+    refs, seen = [], set()
+    for x in raw:
+        if not isinstance(x, dict):
+            continue
+        rid, url = str(x.get('id') or ''), x.get('url')
+        if not UUID.fullmatch(rid) or rid in seen or not ok_url(url):
+            continue
+        seen.add(rid)
+        thumb = min_url(url, x.get('type'))
+        refs.append({'id': rid, 'url': url, 'thumb': thumb if ok_url(thumb) else url, 'kind': str(x.get('type') or '')[:40]})
+    return {'prompt': str(p.get('prompt') or '')[:4000], 'model': str(g.get('model') or '')[:60], 'refs': refs[:40]}
+
+
 # ------------------------------------------------------------------ the one thing the app makes on Higgsfield (2026-12-06)
 # A clean prop image: the concept redrawn alone on white, for the 3D generator. Only these calls, only from
 # server.clean_image(), and only after the user pressed the button that shows the model and its credits.

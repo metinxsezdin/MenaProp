@@ -72,10 +72,12 @@ def upload_step(img, size_bytes, content_type):
 
 
 def prompt(image, size_bytes, content_type, key_prefix, high_faces, untextured_hd=None, mode='new', attempt=1,
-           texture_quality='standard', texture_prompt=None):
+           texture_quality='standard', texture_prompt=None, texture_align='original_image'):
     """mode: new (textured HD from the image), texture (texture an existing HD: untextured_hd), retexture (same
     geometry, new texture; from texture_prompt text if given, else from the image), regenerate (a new HD).
-    attempt makes a new idempotency key for each deliberate repeat, so Tripo really runs it again."""
+    attempt makes a new idempotency key for each deliberate repeat, so Tripo really runs it again.
+    texture_align: original_image when the texture image is the concept the model was made from; geometry when it is
+    another image (a reference, another view): then the texture follows the shape, not that image's framing."""
     img = image.replace('\\', '/')
     n = '%02d' % attempt
     q = texture_quality if texture_quality in ('standard', 'detailed') else 'standard'
@@ -97,8 +99,9 @@ high_model_id if you already have it."""
         else:
             src = 'image_key=<object_key>'
         key = '%s-%s-%s' % (key_prefix, 'hdtexture' if mode == 'texture' else 'retex', n)
+        al = texture_align if texture_align in ('original_image', 'geometry') else 'original_image'
         step2 = f"""2. tripo_texture_model(source_model_id="{untextured_hd}", {src}, texture_quality="{q}",
-   delight=true, texture_alignment="original_image", idempotency_key="{key}"). Wait for it."""
+   delight=true, texture_alignment="{al}", idempotency_key="{key}"). Wait for it."""
     else:
         key = '%s-hdtex-%s' % (key_prefix, n)
         step2 = f"""2. tripo_image_to_model(family="hd", model_version="v3.5-20261108", texture=true, texture_quality="{q}",
@@ -287,7 +290,7 @@ def candidates(kind, items, key_prefix, batch, work_dir, on_step, on_proc=None, 
 
 
 def run(image, key_prefix, high_faces, work_dir, on_step, on_proc=None, model='sonnet', timeout_s=40 * 60,
-        existing=None, paid=None, multiview=False, views_dir=None, geometry_only=False):
+        existing=None, paid=None, multiview=False, views_dir=None, geometry_only=False, texture_align='original_image'):
     """Runs the Tripo step. Returns the structured result dict (ok, hd_model_id, high_url) or raises RuntimeError.
     existing = the job's stored ids. With 'hd_model_id' (a textured HD) no task is started at all, only the short-lived
     download link is read again (free). With only an old untextured 'high_model_id', that model is textured (one paid
@@ -304,7 +307,7 @@ def run(image, key_prefix, high_faces, work_dir, on_step, on_proc=None, model='s
                 raise RuntimeError('retexturing needs an HD model first')
             text = prompt(os.path.abspath(image), size, ctype, key_prefix, high_faces, existing['hd_model_id'],
                           'retexture', paid.get('attempt', 1), paid.get('texture_quality', 'standard'),
-                          paid.get('texture_prompt'))
+                          paid.get('texture_prompt'), texture_align)
         elif paid.get('multiview') and views_dir:
             os.makedirs(views_dir, exist_ok=True)
             text = multiview_prompt(os.path.abspath(image), size, ctype, key_prefix, int(paid.get('high_faces') or paid.get('highFaces') or high_faces),
@@ -336,7 +339,7 @@ def run(image, key_prefix, high_faces, work_dir, on_step, on_proc=None, model='s
                                              os.path.abspath(views_dir)), ALLOWED + MULTIVIEW_TOOLS
         else:
             text, allowed = prompt(os.path.abspath(image), size, ctype, key_prefix, high_faces,
-                                   untextured_hd=old, mode='texture' if old else 'new'), ALLOWED
+                                   untextured_hd=old, mode='texture' if old else 'new', texture_align=texture_align), ALLOWED
     return _agent(text, allowed, SCHEMA, work_dir, on_step, on_proc, model, timeout_s)
 
 

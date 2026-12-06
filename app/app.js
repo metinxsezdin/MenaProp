@@ -702,6 +702,15 @@ function renderMsgs(j) {
         <div class="btns"><button class="btn pri" data-confirm="${m.id}" data-accept="1" data-kind="material">Use it</button><button class="btn" data-mengine="painter">Naci's silver</button><button class="btn" data-mengine="designer">Designer sliders</button><button class="btn" data-mengine="redecide">Decide again</button><button class="btn" data-confirm="${m.id}" data-kind="material">Stop</button></div></div>`);
       continue;
     }
+    else if (m.role === 'confirm' && (m.action || {}).type === 'texture') {     // the model is made: which image to texture it from
+      if (m.state !== 'pending') { out.push(`<div class="note">${m.state === 'approved' ? 'Approved' : 'Stopped'}: ${esc(m.text)}</div>`); continue; }
+      const tf = j.texture_image, src = tf ? fileUrl(j, tf) : (j.files || {}).input ? fileUrl(j, j.files.input) : '';
+      out.push(`<div class="card confirm tex"><div class="h">Texture<small>Tripo · ${crd(tripoCost('texture', {}, j))}</small></div><div>${esc(m.text)}</div>
+        <div class="texpick">${m.pic ? `<figure><img src="${fileUrl(j, m.pic)}" data-zoom alt=""><figcaption>The model</figcaption></figure>` : ''}
+          <figure class="tsrc">${src ? `<img src="${src}" data-zoom alt="">` : ''}<figcaption>Texture from <b>${tf ? esc((j.texture_from || {}).label || 'another image') : 'the concept image'}</b></figcaption></figure></div>
+        <div class="btns"><button class="btn pri" data-confirm="${m.id}" data-accept="1" data-kind="paid">Texture it</button><button class="btn" data-texpick="gate">Choose another image…</button>${tf ? '<button class="btn" data-texconcept="1">Back to the concept image</button>' : ''}<button class="btn" data-confirm="${m.id}">Stop</button></div></div>`);
+      continue;
+    }
     else if (m.role === 'confirm') {
       const a = m.action || {}, p = a.params || {}, isPrism = a.type === 'publish_prism';
       const det = isPrism ? [(p.project || '').split(/[\\/]/).slice(-3, -2)[0], p.asset_path, p.product].filter(Boolean).map(esc).join(' · ')
@@ -746,6 +755,8 @@ function renderHead(j) {
   if (canRerun && !j.away && (f.glb || f.maps)) items.push(`<button data-act="rig"${j.chat_busy ? ' disabled' : ''}>${j.rig ? 'Rig again…' : 'Rig…'}</button>`);
   if (j.away) items.push(`<button data-act="takeover"${j.asked || j.busy_on ? ' disabled' : ''}>${j.asked ? 'Asked: waiting for ' + esc(j.home) : 'Work on it here…'}</button>`);
   if (canRerun && (Object.keys(j.tripo || {}).length || j.hunyuan || j.mode === 'files')) items.push('<button data-act="rerun">Run again without credits</button>');
+  if (canRerun && !j.away && j.mode === 'tripo' && (j.provider || 'tripo') === 'tripo' && (j.tripo || {}).hd_model_id)
+    items.push(`<button data-act="texpick" title="Pick an image (the source image's references, any Higgsfield image, a file); a card then asks before the paid Tripo job">Texture from another image…</button>`);
   if (j.status === 'failed' || j.status === 'canceled') items.push('<button data-act="resume">Continue where it stopped</button>');
   if (running(j) || j.status === 'queued') items.push('<button data-act="cancel">Cancel</button>');
   const ap = jobAsset(j), arch = ARCH.has(ap);
@@ -944,6 +955,9 @@ const onAct = async e => {
     catch (err) { alert(err.message); c.disabled = false; }
     return;
   }
+  const tp = e.target.closest('button[data-texpick]');
+  if (tp) { openTexPicker(j, tp.dataset.texpick); return; }
+  if (e.target.closest('button[data-texconcept]')) { texChoose({id: j.id, mode: 'gate'}, {source: 'concept'}); return; }
   const me = e.target.closest('button[data-mengine]');
   if (me) {                                       // another material instead of Claude's plan
     const k = me.dataset.mengine;
@@ -991,6 +1005,7 @@ const onAct = async e => {
   if (act === 'prismsend') { sendPrism(j, b); return; }
   if (act === 'prismreload') { loadPrismProjects(true); return; }
   if (act === 'view3d') { if (window.viewer) window.viewer.full(true); return; }
+  if (act === 'texpick') { openTexPicker(j, 'retexture'); return; }
   if (act === 'archive' || act === 'unarchive') { archivePaths([jobAsset(j)], act === 'archive'); return; }
   if (act === 'deleteall') { deleteAsset(jobAsset(j)); return; }
   if (act === 'cancel' && !await uiConfirm('Cancel the job? Tripo tasks that already started may keep running on Tripo.')) return;
@@ -1061,18 +1076,17 @@ function setMode(m) {
   $('advSum').textContent = `${$('fFaces').value} faces · ${$('fHigh').selectedOptions[0].textContent} detail · ${$('fSize').selectedOptions[0].textContent} px`;
   const hy = HUNYUAN && $('fProv').value === 'hunyuan';
   $('mvRow').hidden = m !== 'tripo' || hy; const mv = !$('mvRow').hidden && $('fMv').checked;
-  $('amRow').hidden = m !== 'tripo' || hy || mv; const am = !$('amRow').hidden && $('fAm').checked;
+  const am = m === 'tripo' && !hy && !mv;         // the model first, then the question: which image to texture it from
   const many = m === 'tripo' && batch.length > 1;
   $('assetRow').hidden = !PRISM; $('nameRow').hidden = many; $('assetLbl').textContent = many ? 'Prism folder' : 'Prism asset'; $('batch').hidden = !many;
   $('start').textContent = many ? `Add ${batch.length} to the queue` : 'Start';
-  $('costNote').textContent = many ? 'Nothing is spent yet: each object asks for your approval before it starts.' : m !== 'tripo' ? 'Spends no credits.' : hy ? `Spends Hunyuan credits (one paid job, model ${HUNYUAN_MODEL}).` : mv ? `Spends Tripo credits, ${crd(PRICES.tripo_views + PRICES.tripo_model)}: four views, then the model.` : am ? `Spends Tripo credits: ${crd(PRICES.tripo_model_geo)} for the model now, ${crd(PRICES.tripo_texture)} for its texture after your approval.` : `Spends Tripo credits, ${crd(PRICES.tripo_model)} (one paid job).`;
+  $('costNote').textContent = many ? 'Nothing is spent yet: each object asks for your approval before it starts.' : m !== 'tripo' ? 'Spends no credits.' : hy ? `Spends Hunyuan credits (one paid job, model ${HUNYUAN_MODEL}).` : mv ? `Spends Tripo credits, ${crd(PRICES.tripo_views + PRICES.tripo_model)}: four views, then the model.` : am ? `Spends Tripo credits: ${crd(PRICES.tripo_model_geo)} for the model, then ${crd(PRICES.tripo_texture)} for its texture after you choose its image (the concept or another one).` : `Spends Tripo credits, ${crd(PRICES.tripo_model)} (one paid job).`;
   if (m === 'files') document.querySelector('details.set').open = true;
   validate();
 }
 let HUNYUAN = false, HUNYUAN_MODEL = '';
 $('fProv').value = localStorage.getItem('mp.prov') || 'tripo';
 $('fMv').onchange = () => setMode(mode);
-$('fAm').onchange = () => setMode(mode);
 $('fProv').onchange = () => { localStorage.setItem('mp.prov', $('fProv').value); setMode(mode); };
 $('modeLink').onclick = () => setMode(mode === 'tripo' ? 'files' : 'tripo');
 $('mopts').onclick = e => { const b = e.target.closest('.mopt'); if (b && !b.disabled) { $('fProv').value = b.dataset.prov; $('fProv').onchange(); } };
@@ -1211,7 +1225,7 @@ drop.addEventListener('drop', e => takeFiles(e.dataTransfer.files, batch.length 
 $('start').onclick = async () => {
   $('start').disabled = true; $('err').textContent = '';
   const body = {mode, prism_asset: $('fAsset').value.trim() || null, name: $('fName').value.trim(), faceLimit: +$('fFaces').value, highFaces: +$('fHigh').value, sizeLog2: +$('fSize').value};
-  if (mode === 'tripo') { body.multiview = !$('mvRow').hidden && $('fMv').checked; body.approveModel = !$('amRow').hidden && $('fAm').checked; if (hfId) body.higgsfield_id = hfId; else body.image = image; if (CLEAN.meta) { body.clean = CLEAN.meta; if (CLEAN.concept) body.concept = CLEAN.concept; } body.provider = HUNYUAN ? $('fProv').value : 'tripo'; } else { body.highFile = $('fHighFile').value.trim(); body.lowFile = $('fLowFile').value.trim(); }
+  if (mode === 'tripo') { body.multiview = !$('mvRow').hidden && $('fMv').checked; if (hfId) body.higgsfield_id = hfId; else body.image = image; if (CLEAN.meta) { body.clean = CLEAN.meta; if (CLEAN.concept) body.concept = CLEAN.concept; } body.provider = HUNYUAN ? $('fProv').value : 'tripo'; } else { body.highFile = $('fHighFile').value.trim(); body.lowFile = $('fLowFile').value.trim(); }
   try {
     let j = null;
     if (mode === 'tripo' && batch.length > 1) {          // held objects: nothing starts before each approval
@@ -1290,9 +1304,9 @@ async function hfLoadImages(more, force) {
   } catch (e) { HFP.loading = false; hfRenderGrid(e.message); }
   finally { if (HFP.project && HFP.project.id === pid && hfFolder() === fid) HFP.loading = false; }
 }
-$('hfBtn').onclick = () => { $('hfp').hidden = false; $('hfGateBtn').textContent = 'Connect Higgsfield'; if (!HF_DIRECT) return; if (HFP.projects === null || !HFP.projects.length) hfLoadProjects(false); else { hfRenderProjects(); hfOpenLast(); } };
+$('hfBtn').onclick = () => { hfTarget(null); $('hfp').hidden = false; $('hfGateBtn').textContent = 'Connect Higgsfield'; if (!HF_DIRECT) return; if (HFP.projects === null || !HFP.projects.length) hfLoadProjects(false); else { hfRenderProjects(); hfOpenLast(); } };
 $('hfGateBtn').onclick = () => $('hfConnect').onclick();
-$('hfClose').onclick = () => { $('hfp').hidden = true; };
+$('hfClose').onclick = () => { $('hfp').hidden = true; hfTarget(null); };
 let HF_DIRECT = null;
 function hfDirect(on) {
   if (on === HF_DIRECT) return;
@@ -1315,7 +1329,7 @@ $('hfConnect').onclick = async () => {
 $('hfReload').onclick = () => { if (HFP.project) hfLoadImages(false, true); else hfLoadProjects(true); };
 $('hfSearch').oninput = hfRenderProjects;
 $('hfp').addEventListener('click', e => {
-  if (e.target === $('hfp')) { $('hfp').hidden = true; return; }
+  if (e.target === $('hfp')) { $('hfp').hidden = true; hfTarget(null); return; }
   const p = e.target.closest('[data-p]');
   const sec = e.target.closest('[data-sec]');
   if (sec) { const k = sec.dataset.sec; if (hfShut.has(k)) hfShut.delete(k); else hfShut.add(k);
@@ -1342,6 +1356,7 @@ function hfMark() {                              // one image is selected; "Use 
   $('hfUse').disabled = !HFP.sel;
 }
 function hfPick(id) {
+    if (HFP.target) { const t = HFP.target; hfTarget(null); $('hfp').hidden = true; texChoose(t, {higgsfield_id: id}); return; }
     hfId = id; image = 'higgsfield'; $('err').textContent = '';
     const d = $('drop'); d.querySelectorAll('img').forEach(x => x.remove());
     const im = new Image(); im.src = `/hf/${encodeURIComponent(hfId)}?t=${TOKEN}`; im.alt = ''; d.prepend(im);
@@ -1351,8 +1366,80 @@ function hfPick(id) {
     cleanOffer(`/hf/${encodeURIComponent(hfId)}?t=${TOKEN}`);
 }
 $('hfUse').onclick = () => { if (HFP.sel) hfPick(HFP.sel); };
-$('hfCancel').onclick = () => { $('hfp').hidden = true; };
-document.addEventListener('keydown', e => { if (e.key === 'Escape') $('hfp').hidden = true; });
+$('hfCancel').onclick = () => { $('hfp').hidden = true; hfTarget(null); };
+// the picker also chooses the image an object's texture is made from (HFP.target = {id, mode}); then "Use this image"
+// does not start a new object
+function hfTarget(t) {
+  HFP.target = t;
+  document.querySelector('#hfp .top b').textContent = t ? 'Texture from a Higgsfield image' : 'Pick from Higgsfield';
+  $('hfUse').firstChild.textContent = t ? 'Texture from this image' : 'Use this image';
+}
+// ---------------- the texture image: the concept (default), one of the source Higgsfield image's references, any
+// Higgsfield image, or a file. mode 'gate': for the waiting "Texture it?" question; 'retexture': a finished object,
+// then a paid card asks before the Tripo job.
+async function texChoose(t, body) {
+  try {
+    await api(`/api/jobs/${t.id}/teximage`, Object.assign({retexture: t.mode === 'retexture'}, body));
+    const d = document.getElementById('texDlg'); if (d) d.remove();
+    stick = true; keys = {}; await refresh();
+    toast(`<span>${body.source === 'concept' ? 'The texture is made from the concept image' : t.mode === 'retexture' ? 'Image chosen: a card in the chat asks before the paid Tripo job' : 'Texture image chosen: "Texture it" uses it'}</span>`, 5000);
+  } catch (err) { alert(err.message); }
+}
+function openTexPicker(j, mode) {
+  if (document.getElementById('texDlg')) return;
+  const t = {id: j.id, mode}, src = !!j.higgsfield, el = document.createElement('div');
+  el.className = 'dlg'; el.id = 'texDlg';
+  el.innerHTML = `<div class="dlgwin texdlg" role="dialog" aria-modal="true"><div class="nhead"><p class="dt">${mode === 'retexture' ? 'Texture again from…' : 'Texture from…'}</p><span class="nshare">${esc(j.name)}</span><button class="rbtn" data-tclose title="Close">×</button></div>
+    <div class="mseg ttabs">${src ? '<button data-ttab="refs">Source image’s references</button>' : ''}<button data-ttab="hf">A Higgsfield image</button><button data-ttab="file">A file</button></div>
+    <div class="tbody"></div><div class="tfoot"><span class="sp"></span><button class="btn" data-tclose>Cancel</button><button class="btn pri" data-tuse disabled>Texture from this image</button></div></div>`;
+  document.body.appendChild(el);
+  let sel = null;
+  const body = el.querySelector('.tbody'), use = el.querySelector('[data-tuse]');
+  const tab = async k => {
+    el.querySelectorAll('[data-ttab]').forEach(b => b.classList.toggle('on', b.dataset.ttab === k));
+    sel = null; use.disabled = true; use.hidden = k === 'hf';
+    if (k === 'refs') {
+      body.innerHTML = '<div class="msg">Reading the references from Higgsfield…</div>';
+      try {
+        const r = await api(`/api/jobs/${j.id}/hfrefs`, {});
+        if (!el.isConnected) return;
+        body.innerHTML = (r.refs.length ? `<div class="tgrid">${r.refs.map(x => `<button data-tref="${esc(x.id)}" title="${esc(x.kind === 'media_input' ? 'An uploaded image' : 'A Higgsfield image')}"><img loading="lazy" src="/hf/${encodeURIComponent(x.id)}?t=${TOKEN}" alt=""></button>`).join('')}</div>`
+          : '<div class="msg">The source image was made without reference images.</div>')
+          + (r.prompt ? `<details class="tprompt"><summary>Its prompt${r.model ? ' · ' + esc(r.model) : ''}</summary><p>${esc(r.prompt)}</p></details>` : '');
+      } catch (err) { body.innerHTML = `<div class="msg">${esc(err.message)}</div>`; }
+    } else if (k === 'hf') {
+      body.innerHTML = '<div class="msg">Opens the Higgsfield picker: any image of any project.<br><br><button class="btn pri" data-thf>Open the Higgsfield picker</button></div>';
+    } else {
+      body.innerHTML = `<label class="tfile"><input type="file" accept="image/png,image/jpeg,image/webp" hidden><b>Choose a file</b><small>PNG, JPG or WebP, up to 20 MB (or drop it here)</small></label>`;
+    }
+  };
+  const fromFile = f => {
+    if (!f || !/^image\/(png|jpeg|webp)$/.test(f.type)) { alert('The image must be PNG, JPG or WebP.'); return; }
+    if (f.size > 20 * 1024 * 1024) { alert('The image is over the 20 MB limit.'); return; }
+    const rd = new FileReader();
+    rd.onload = () => { sel = {image: rd.result}; body.querySelector('.tfile').innerHTML = `<img src="${rd.result}" alt=""><small>${esc(f.name)}</small>`; use.disabled = false; };
+    rd.readAsDataURL(f);
+  };
+  el.addEventListener('click', e => {
+    if (e.target === el || e.target.closest('[data-tclose]')) { el.remove(); return; }
+    const tb = e.target.closest('[data-ttab]'); if (tb) { tab(tb.dataset.ttab); return; }
+    const rf = e.target.closest('[data-tref]');
+    if (rf) { sel = {higgsfield_id: rf.dataset.tref}; el.querySelectorAll('[data-tref]').forEach(b => b.classList.toggle('on', b === rf)); use.disabled = false; return; }
+    if (e.target.closest('[data-thf]')) {
+      el.remove(); hfTarget(t); $('hfp').hidden = false;
+      if (HF_DIRECT) { if (HFP.projects === null || !HFP.projects.length) hfLoadProjects(false); else { hfRenderProjects(); hfOpenLast(); } }
+      return;
+    }
+    if (e.target.closest('[data-tuse]') && sel) { use.disabled = true; texChoose(t, sel); }
+  });
+  el.addEventListener('dblclick', e => { const rf = e.target.closest('[data-tref]'); if (rf) texChoose(t, {higgsfield_id: rf.dataset.tref}); });
+  el.addEventListener('change', e => { if (e.target.type === 'file') fromFile(e.target.files[0]); });
+  el.addEventListener('dragover', e => { if (e.target.closest('.tfile')) e.preventDefault(); });
+  el.addEventListener('drop', e => { if (e.target.closest('.tfile')) { e.preventDefault(); fromFile(e.dataTransfer.files[0]); } });
+  el.addEventListener('keydown', e => { if (e.key === 'Escape') el.remove(); });
+  tab(src ? 'refs' : 'hf');
+}
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('hfp').hidden) { $('hfp').hidden = true; hfTarget(null); } });
 
 // ---------------- right: 3D + maps of the selected object
 function renderView() {
