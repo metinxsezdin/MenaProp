@@ -32,6 +32,12 @@ foreach ($d in 'tripo', 'substance', 'designer', 'prism', 'rigging') {
     Get-ChildItem (Join-Path $root $d) -File | Where-Object { $_.Extension -in '.py', '.sbsar', '.md' } |
         Copy-Item -Destination (Join-Path $stage $d)
 }
+# nc's smart material, when someone put the .spsm in the package (the shared drive copy is found at run time)
+$spsm = Join-Path $root 'substance\smart_materials'
+if (Get-ChildItem $spsm -Filter *.spsm -ErrorAction SilentlyContinue) {
+    New-Item -ItemType Directory -Force (Join-Path $stage 'substance\smart_materials') | Out-Null
+    Copy-Item (Join-Path $spsm '*.spsm') (Join-Path $stage 'substance\smart_materials')
+}
 foreach ($need in 'MenaProp.exe', '_internal', 'run_prop.py', 'designer\prop_material.sbsar', 
                   'substance\prop_job_hook.py', 'substance\run_hidden.py', 'prism\publish_prism.py', 'tripo\prepare_pair.py', 'rigging\SKILL.md', 'rigging\rig_build.py') {
     if (-not (Test-Path (Join-Path $stage $need))) { throw "The staged program is missing $need" }

@@ -74,6 +74,10 @@ class PropJob:
     high_mesh: str = ''             # high-poly fbx/obj, already aligned to the low (tripo/prepare_pair.py)
     bake_frontal: float = 0.03      # max frontal / rear ray distance, relative to the bounding box
     bake_rear: float = 0.03
+    # material (nc's method, branch naci_development 2026-12-05; the app's default material since 2026-12-06)
+    smart_material: str = 'MenaProp Oxidized Silver'   # nc's material, saved in Painter as a smart material; '' = built-in
+    smart_material_file: str = ''   # the same material as an .spsm file (shared drive / package): imported into the
+                                    # project, so it works on computers whose Painter shelf does not have it
     # filled in while running
     normal_png: str = ''
     files: dict = dataclasses.field(default_factory=dict)
@@ -525,6 +529,9 @@ def job_from_dict(d):
     j.variants = d.get('variants')
     j.project = str(d.get('project') or '')
     j.layer_maps = d.get('layer_maps') if isinstance(d.get('layer_maps'), dict) else None
+    if 'smart_material' in d:
+        j.smart_material = str(d.get('smart_material') or '')
+    j.smart_material_file = str(d.get('smart_material_file') or '')
     return j
 
 
@@ -602,6 +609,108 @@ def _solid_png(rgb):
 
 
 def material_oxidized_silver(job: PropJob):
+    """nc's method: his smart material "MenaProp Oxidized Silver" (an .spsm next to the job, or on the Painter shelf),
+    with every base colour inside it bound to THIS model; without it the built-in oxidized silver layers below."""
+    rid = None
+    if job.smart_material_file and os.path.isfile(job.smart_material_file):
+        try:
+            rid = resource.import_project_resource(job.smart_material_file, resource.Usage.SMART_MATERIAL).identifier()
+            _say('smart material imported from %s' % job.smart_material_file)
+        except Exception as e:  # noqa: BLE001  fall back to the shelf, then to the built-in layers
+            _say('smart material file could not be imported (%s)' % e)
+    if rid is None and job.smart_material:
+        try:
+            rid = _find(job.smart_material, 'smartmaterial')
+        except RuntimeError:
+            _say('smart material %r not on the shelf: using the built-in oxidized silver layers' % job.smart_material)
+    if rid is not None:
+        _, stack = _stack()
+        g = ls.insert_smart_material(ls.InsertPosition.from_textureset_stack(stack), rid)
+        _check(job, 'smart material %s' % (job.smart_material or os.path.basename(job.smart_material_file)),
+               isinstance(g, ls.GroupLayerNode) and len(g.sub_layers()) > 0, '%d layer(s)' % len(g.sub_layers()))
+        _bind_base_colour(job, stack, g)
+        job.files['material'] = 'smart'
+        return
+    _material_builtin(job)
+    job.files['material'] = 'builtin'
+
+
+def _walk(node):
+    """Every layer and effect under node (layers, content effects, mask effects, sub layers)."""
+    out = [node]
+    for k in ('content_effects', 'mask_effects', 'sub_layers'):
+        if hasattr(type(node), k):
+            try:
+                kids = getattr(node, k)()
+            except Exception:  # noqa: BLE001
+                kids = []
+            for kid in kids:
+                out += _walk(kid)
+    return out
+
+
+def _bind_base_colour(job: PropJob, stack, g):
+    """nc 2026-12-05: base colour is the most important input and is used at the top of the material too. A smart
+    material is saved from one model, so every base colour it uses is bound again to THIS model: references go to this
+    model's anchor, bitmaps named *_basecolor become this model's base colour. Nothing of another model may remain."""
+    anchor = _anchor(stack)
+    own = None
+    for node in ls.get_root_layer_nodes(stack):
+        if node.get_name() == 'Tripo_BaseColor':
+            own = node.get_source(ts.ChannelType.BaseColor)
+    own_url = own.resource_id.url() if own is not None and hasattr(own, 'resource_id') else ''
+    tex = own.resource_id if own_url else None
+    refs = maps = 0
+    foreign = []
+    for n in _walk(g):
+        try:
+            chans = sorted(n.active_channels, key=lambda c: c.name)
+        except Exception:  # noqa: BLE001
+            chans = []
+        slots = chans if chans else ([None] if hasattr(type(n), 'get_source') and not isinstance(n, (ls.FilterEffectNode, ls.GeneratorEffectNode)) else [])
+        for ch in slots:
+            try:
+                src = n.get_source(ch)
+            except Exception:  # noqa: BLE001
+                continue
+            kind = type(src).__name__
+            try:
+                if kind == 'SourceReference':
+                    new = n.set_source(ch, anchor)
+                    new.referenced_channel = ts.ChannelType.BaseColor
+                    refs += 1
+                elif kind == 'SourceBitmap' and '_basecolor' in src.resource_id.url():
+                    if tex is None:
+                        foreign.append(n.get_name())
+                    else:
+                        n.set_source(ch, tex)
+                        maps += 1
+            except Exception as e:  # noqa: BLE001  report it, the check below fails the job
+                foreign.append('%s (%s)' % (n.get_name(), e))
+    # a smart material that carries its own height layer replaces the pipeline's, or the height would double
+    if any(x.get_name() == GROUP_NAME for x in g.sub_layers()):
+        for node in ls.get_root_layer_nodes(stack):
+            if node.get_name() == GROUP_NAME:
+                ls.delete_node(node)
+    left = []
+    for n in _walk(g):
+        try:  # active_channels raises on single-channel nodes ("Only valid in multi channel context")
+            chans = list(n.active_channels) if hasattr(type(n), 'active_channels') else []
+        except Exception:  # noqa: BLE001
+            chans = [None] if hasattr(type(n), 'get_source') else []
+        for ch in chans:
+            try:
+                src = n.get_source(ch)
+            except Exception:  # noqa: BLE001
+                continue
+            if type(src).__name__ == 'SourceBitmap' and '_basecolor' in src.resource_id.url() and src.resource_id.url() != own_url:
+                left.append(n.get_name())
+    _check(job, "material uses this model's base colour", not foreign and not left,
+           '%d reference(s) and %d base colour bitmap(s) bound to this model; foreign: %s' % (refs, maps, foreign + left))
+
+
+def _material_builtin(job: PropJob):
+    """nc's built-in oxidized silver layers (used when his smart material is not available)."""
     _, stack = _stack()
     chans = [ts.ChannelType.BaseColor, ts.ChannelType.Metallic, ts.ChannelType.Roughness]
     for name, col, metal, rough, mask, opacity in OXIDIZED_SILVER:

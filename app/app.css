@@ -964,3 +964,69 @@ input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-
 /* ---- credit figures next to paid steps (2026-12-06) */
 .card.confirm .h small{margin-left:8px;font-weight:600;color:var(--muted)}
 .paid h4 small{font-weight:500;color:var(--muted);margin-left:6px}
+
+/* ---- drag an asset onto a folder to move it (2026-12-06) */
+#list .item[draggable],#list .tile[draggable]{cursor:grab}
+#list .dragging{opacity:.45}
+#list .fold.dropon,#list .lhead.dropon{background:#fceee8;outline:1.5px dashed var(--acc);outline-offset:-1.5px;border-radius:9px;color:var(--ink)}
+#toast{position:fixed;left:50%;bottom:22px;z-index:200;transform:translate(-50%,16px);display:flex;align-items:center;gap:14px;max-width:min(640px,92vw);
+  padding:11px 16px;border-radius:14px;background:#1f1d1b;color:#fff;font-size:12.5px;box-shadow:0 14px 40px rgba(0,0,0,.25);opacity:0;pointer-events:none;transition:opacity .2s,transform .2s}
+#toast.on{opacity:1;transform:translate(-50%,0);pointer-events:auto}
+#toast b{font-weight:650}
+#toast .link{color:#ffb593;font-size:12.5px;font-weight:650}
+#toast .bad{color:#ffb4a4}
+
+/* ---- notes (2026-12-06) */
+#appNotesBtn{margin:0;width:100%;height:42px;padding:0 8px 0 6px;border-radius:12px}
+#appNotesBtn .ph{width:28px;height:28px;border-radius:9px;background:#fceee8;color:var(--acc)}
+#appNotesBtn .ph svg{width:15px;height:15px}
+#appNotesBtn .s{font-size:11px}
+.vtabs .ncount{display:inline-grid;place-items:center;min-width:16px;height:16px;margin-left:3px;padding:0 4px;border-radius:8px;background:var(--acc);color:#fff;font-size:10px;font-weight:700}
+.ncomp{display:flex;flex-direction:column;gap:8px;padding:2px 2px 12px;border-bottom:1px solid var(--line)}
+.ncomp textarea{width:100%;resize:vertical;min-height:64px;padding:10px 12px;border:1px solid #e4e4e4;border-radius:12px;background:var(--card);font:inherit;font-size:12.5px;line-height:1.45;color:var(--ink);outline:none;transition:border-color .2s,background .2s}
+.ncomp textarea:focus{border-color:#f0a07f;background:#fff}
+.ncomp .nbar{display:flex;align-items:center;justify-content:space-between}
+.ncomp .nhint{font-size:11px;color:var(--muted)}
+.ncomp .btn{padding:7px 14px;font-size:12px}
+.nkinds{display:flex;gap:6px}
+.nkinds button{padding:5px 11px;border:1px solid var(--line);border-radius:14px;background:none;font-size:11.5px;font-weight:600;color:var(--muted)}
+.nkinds button.on{background:var(--ink);border-color:var(--ink);color:#fff}
+.nlist{display:flex;flex-direction:column;gap:2px;padding-top:8px}
+.nrow{display:flex;align-items:flex-start;gap:10px;padding:9px 8px;border-radius:10px}
+.nrow:hover{background:rgba(0,0,0,.03)}
+.nchk{flex:none;width:18px;height:18px;margin-top:1px;border:1.5px solid #cfcfcf;border-radius:6px;background:#fff;color:#fff;font-size:11px;font-weight:700;line-height:1;display:grid;place-items:center;padding:0}
+.nchk:hover{border-color:var(--acc)}
+.nrow.done .nchk{background:var(--ok,#5b8c5a);border-color:var(--ok,#5b8c5a)}
+.nbody{flex:1;min-width:0}
+.ntext{font-size:12.5px;line-height:1.45;white-space:pre-wrap;word-break:break-word;user-select:text}
+.nrow.done .ntext{color:var(--muted);text-decoration:line-through}
+.nmeta{margin-top:3px;font-size:10.5px;color:var(--muted)}
+.nkind{display:inline-block;margin-bottom:3px;padding:1px 7px;border-radius:8px;font-size:10px;font-weight:700;letter-spacing:.02em;background:#eee;color:#666}
+.nkind.bug{background:#fde3dc;color:#b4401f}.nkind.idea{background:#e3eefc;color:#2f5f9e}
+.nacts{display:flex;gap:2px;opacity:0;transition:opacity .15s}
+.nrow:hover .nacts{opacity:1}
+.nacts button{width:24px;height:24px;border:0;border-radius:7px;background:none;color:var(--muted);font-size:13px;padding:0}
+.nacts button:hover{background:rgba(0,0,0,.06);color:var(--ink)}
+.dlgwin.ndlg{width:min(620px,100%);max-height:84vh;display:flex;flex-direction:column;gap:12px}
+.ndlg .nhead{display:flex;align-items:center;gap:10px}
+.ndlg .nhead .dt{flex:none}
+.ndlg .nshare{flex:1;font-size:11px;color:var(--muted)}
+.ndlg .nhead .rbtn{width:30px;height:30px;font-size:16px}
+.ndlg .nbodyall{min-height:0;overflow:auto;margin:0 -6px;padding:0 6px}
+.nfil{display:flex;align-items:center;gap:4px;padding-top:4px}
+.nfil button{padding:5px 10px;border:0;border-radius:9px;background:none;font-size:12px;font-weight:600;color:var(--muted)}
+.nfil button.on{background:var(--card);color:var(--ink)}
+.nfil button small{margin-left:5px;font-weight:600;opacity:.7}
+.nfil .sp{flex:1}
+.nfil .link{font-size:11.5px}
+.vtabs{overflow-x:auto;scrollbar-width:none}.vtabs::-webkit-scrollbar{display:none}
+.vtabs button{flex:none;padding:6px 9px}
+.vtabs{gap:0}.vtabs button{padding:5px 8px}
+
+/* ---- material engine: Painter (nc's method) or Designer sliders (2026-12-06) */
+.mseg{display:flex;gap:2px;padding:3px;margin:2px 0 12px;border-radius:12px;background:var(--card)}
+.mseg button{flex:1;padding:7px 10px;border:0;border-radius:9px;background:none;font-size:12px;font-weight:600;color:var(--muted)}
+.mseg button.on{background:#fff;color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,.08)}
+.mseg button:disabled{opacity:.6}
+.minfo{font-size:12.5px;line-height:1.5;color:var(--ink);padding:4px 2px}
+.minfo b{font-weight:650}

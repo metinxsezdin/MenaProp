@@ -323,7 +323,7 @@ class NewJob(AppTest):
         self.assertEqual(j['status'], 'queued')
         self.assertEqual(j['provider'], 'tripo')
         self.assertEqual(j['prism_asset'], 'Props/Kitchen/cup1')
-        self.assertEqual(j['settings'], {'faceLimit': 5000, 'highFaces': 1000000, 'sizeLog2': 10, 'multiview': False, 'approveModel': False})
+        self.assertEqual(j['settings'], {'faceLimit': 5000, 'highFaces': 1000000, 'sizeLog2': 12, 'material': 'painter', 'multiview': False, 'approveModel': False})
         self.assertEqual(j['out_dir'], os.path.join(RUNS, 'cup1_tripo'))
         with open(os.path.join(j['out_dir'], j['image']), 'rb') as f:
             self.assertEqual(f.read(), PNG)
@@ -342,7 +342,7 @@ class NewJob(AppTest):
     def test_settings_and_multiview(self):
         j = server.new_job({'name': 'x', 'image': PNG_URL, 'faceLimit': '500', 'highFaces': 20000, 'sizeLog2': 11,
                             'multiview': True})
-        self.assertEqual(j['settings'], {'faceLimit': 500, 'highFaces': 20000, 'sizeLog2': 11, 'multiview': True, 'approveModel': False})
+        self.assertEqual(j['settings'], {'faceLimit': 500, 'highFaces': 20000, 'sizeLog2': 11, 'material': 'painter', 'multiview': True, 'approveModel': False})
 
     def test_bad_name(self):
         for n in ('', ' ', 'a b', 'x' * 61, 'ä', 'a/b', '..'):
@@ -350,8 +350,8 @@ class NewJob(AppTest):
                 server.new_job({'name': n, 'image': PNG_URL})
 
     def test_bad_numbers(self):
-        for d in ({'faceLimit': 499}, {'faceLimit': 5001}, {'faceLimit': 'abc'}, {'highFaces': 19999},
-                  {'highFaces': 2000001}, {'sizeLog2': 12}, {'sizeLog2': 9}):
+        for d in ({'faceLimit': 499}, {'faceLimit': 50001}, {'faceLimit': 'abc'}, {'highFaces': 19999},
+                  {'highFaces': 2000001}, {'sizeLog2': 13}, {'sizeLog2': 9}):
             with self.assertRaises(ValueError, msg=repr(d)):
                 server.new_job(dict({'name': 'x', 'image': PNG_URL}, **d))
 
@@ -418,6 +418,14 @@ class ApplyActions(AppTest):
         self.schedule.assert_called_once_with(j, 'material')
         self.assertTrue(self.notes(j)[-1].startswith('Material changing: oxide_amount=0.4'), self.notes(j))
 
+    def test_set_material_moves_a_painter_object_to_designer(self):
+        j = make_job()
+        j['settings']['material'] = 'painter'
+        server.apply_actions(j, [{'type': 'set_material', 'params': {'oxide_amount': 0.4}}])
+        self.assertEqual(j['settings']['material'], 'designer')
+        self.schedule.assert_called_once_with(j, 'pipeline')          # no mesh maps on disk: the full free run
+        self.assertTrue(any('Designer sliders' in n for n in self.notes(j)))
+
     def test_set_material_reset_and_later_run(self):
         j = make_job(material={'rough_metal': 0.3})
         self.schedule.return_value = False
@@ -437,10 +445,12 @@ class ApplyActions(AppTest):
     def test_rerun_clamps(self):
         j = make_job()
         server.apply_actions(j, [{'type': 'rerun', 'params': {'faceLimit': 99999, 'sizeLog2': 11}}])
-        self.assertEqual((j['settings']['faceLimit'], j['settings']['sizeLog2']), (5000, 11))
-        server.apply_actions(j, [{'type': 'rerun', 'params': {'faceLimit': 10, 'sizeLog2': 12}}])
+        self.assertEqual((j['settings']['faceLimit'], j['settings']['sizeLog2']), (50000, 11))
+        server.apply_actions(j, [{'type': 'rerun', 'params': {'faceLimit': 10, 'sizeLog2': 13}}])
         self.assertEqual((j['settings']['faceLimit'], j['settings']['sizeLog2']), (500, 11))
-        self.assertEqual([c.args[1] for c in self.schedule.call_args_list], ['pipeline', 'pipeline'])
+        server.apply_actions(j, [{'type': 'rerun', 'params': {'sizeLog2': 12}}])
+        self.assertEqual(j['settings']['sizeLog2'], 12)
+        self.assertEqual([c.args[1] for c in self.schedule.call_args_list], ['pipeline', 'pipeline', 'pipeline'])
 
     def test_paid_action_only_makes_a_pending_card(self):
         j = make_job()

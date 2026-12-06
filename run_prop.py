@@ -295,7 +295,7 @@ def designer_material(sbsrender, sub, name, basecolor, size_log2, params=None, a
         if not os.path.isfile(p):
             raise SystemExit('material input missing: %s (%s)' % (k, p))
     mat = os.path.join(sub, 'material'); os.makedirs(mat, exist_ok=True)
-    work = size_log2 + 1                      # render one step larger, downscale for the Unity files
+    work = min(size_log2 + 1, 12)             # render one step larger (at most 4096), downscale for the Unity files
     info = None
     if auto:
         info = auto_material(os.path.dirname(os.path.abspath(sub)), name, basecolor, sbsrender, inputs)
@@ -412,6 +412,12 @@ def painter_prep(out, name, dst, size_log2, timeout_min, visible=False):
     say('your Painter copy: %s' % dst)
 
 
+def bake_tex(size_log2):
+    """Size of the base colour baked in Blender: one step over the Unity size, 2048 at least, 4096 at most (8192 on the
+    CPU takes long and much memory for no gain once Painter works at 4096)."""
+    return 2 ** min(max(size_log2 + 1, 11), 12)
+
+
 def ray_distance(pair, lo=0.01, hi=0.10):
     """Painter's frontal/rear distance from how far apart the aligned models still are (p95, both directions)."""
     a = pair['after']
@@ -426,11 +432,14 @@ def main():
     g.add_argument('--high-url'); g.add_argument('--low-url')
     g.add_argument('--high-file'); g.add_argument('--low-file')
     ap.add_argument('--out', help='run folder (default <runs>/<name>_tripo)')
-    ap.add_argument('--size-log2', type=int, default=10, help='Unity texture size: 10 = 1024, 11 = 2048')
-    ap.add_argument('--face-limit', type=int, default=5000, help='face budget of the low (rule: 5000)')
+    ap.add_argument('--size-log2', type=int, default=12, choices=(10, 11, 12), help='Unity texture size: 10 = 1024, 11 = 2048, 12 = 4096')
+    ap.add_argument('--face-limit', type=int, default=5000, help='face budget of the low (500..50000; the app default is 5000)')
     ap.add_argument('--distance', type=float, help='bake ray distance (relative); default: from the alignment')
-    ap.add_argument('--material', default='designer', choices=('designer', 'material_oxidized_silver', 'surface'),
-                    help='designer = mask material from designer/prop_material.sbsar (falls back to Painter if missing)')
+    ap.add_argument('--material', default='material_oxidized_silver', choices=('designer', 'material_oxidized_silver', 'surface'),
+                    help="material_oxidized_silver (default since 2026-12-06) = nc's method in Painter: his smart material "
+                         "'MenaProp Oxidized Silver' (or its built-in layers); designer = mask material from "
+                         "designer/prop_material.sbsar, tuned with sliders (falls back to Painter if missing)")
+    ap.add_argument('--smart-material-file', default='', help="nc's smart material as an .spsm file (imported into the project)")
     ap.add_argument('--timeout-min', type=float, default=20)
     ap.add_argument('--no-align', action='store_true')
     ap.add_argument('--uv-method', default='charts', choices=('charts', 'smart'),
@@ -534,16 +543,16 @@ def main():
             if from_high:
                 say('making the low from the high: decimate to %d tris, UV, base colour bake (Blender)' % a.face_limit)
                 blender(cfg, 'prepare_pair.py', high, 'FROM_HIGH', out, a.name, '--faces', str(a.face_limit),
-                        '--tex', str(2 ** max(a.size_log2 + 1, 11)), '--uv-method', a.uv_method,
+                        '--tex', str(bake_tex(a.size_log2)), '--uv-method', a.uv_method,
                         *(['--no-thin'] if a.no_thin else []))
             elif a.edited_low:
                 say('using your edited low: its UVs kept, base colour baked from the high (Blender)')
                 blender(cfg, 'prepare_pair.py', high, low, out, a.name, '--edited-low',
-                        '--tex', str(2 ** max(a.size_log2 + 1, 11)), *(['--no-align'] if a.no_align else []))
+                        '--tex', str(bake_tex(a.size_log2)), *(['--no-align'] if a.no_align else []))
             elif a.outside_low:
                 say('using the picked low: fitted onto the high, base colour baked from the high (Blender)')
                 blender(cfg, 'prepare_pair.py', high, low, out, a.name, '--outside-low',
-                        '--tex', str(2 ** max(a.size_log2 + 1, 11)), *(['--no-align'] if a.no_align else []))
+                        '--tex', str(bake_tex(a.size_log2)), *(['--no-align'] if a.no_align else []))
             else:
                 say('aligning the low onto the high (Blender)')
                 blender(cfg, 'prepare_pair.py', high, low, out, a.name, *(['--no-align'] if a.no_align else []))
@@ -592,13 +601,16 @@ def main():
             if material == 'designer' and not (sbsrender and os.path.isfile(SBSAR)):
                 material = 'material_oxidized_silver'
                 say('WARNING Substance Designer (sbsrender) or designer/prop_material.sbsar not found: Painter material used')
+            # the Painter material also exports the mesh maps, so the object can switch to the Designer sliders later
             stages = (['setup', 'bake_high', 'export_meshmaps'] if material == 'designer'
-                      else ['setup', 'bake_high', material, 'export_unity'])
+                      else ['setup', 'bake_high', material, 'export_unity', 'export_meshmaps'])
             sub = os.path.join(out, 'substance'); os.makedirs(sub, exist_ok=True)
             job = {'mesh': pair['low_fbx'].replace('\\', '/'), 'high_mesh': pair['high_fbx'].replace('\\', '/'),
                    'basecolor': pair['basecolor'].replace('\\', '/'), 'out_dir': sub.replace('\\', '/'), 'name': a.name,
                    'stages': stages, 'shots': [],
-                   'size_log2': a.size_log2, 'work_size_log2': 11, 'bake_frontal': dist, 'bake_rear': dist, 'quit': True}
+                   'size_log2': a.size_log2, 'work_size_log2': max(11, a.size_log2), 'bake_frontal': dist, 'bake_rear': dist, 'quit': True}
+            if material == 'material_oxidized_silver' and a.smart_material_file:
+                job['smart_material_file'] = os.path.abspath(a.smart_material_file).replace('\\', '/')
             job_path = os.path.join(sub, 'job.json')
             with open(job_path, 'w', encoding='utf-8') as f:
                 json.dump(job, f, indent=1)
@@ -618,7 +630,17 @@ def main():
             auto = None
             if material == 'designer':
                 auto = designer_material(sbsrender, sub, a.name, pair['basecolor'], a.size_log2, params)
-            done('material', kind=material, params=params if material == 'designer' else None, auto=auto)
+            smart = None
+            if material == 'material_oxidized_silver':              # which form of nc's material Painter used
+                try:
+                    checks = json.load(open(os.path.join(sub, 'checks.json'), encoding='utf-8'))
+                except (OSError, ValueError):
+                    checks = []
+                used = any(str(c.get('check', '')).startswith('smart material') and c.get('ok') for c in checks if isinstance(c, dict))
+                smart = ('file' if a.smart_material_file else 'shelf') if used else 'builtin'
+                say('material: nc\'s %s' % {'builtin': 'built-in oxidized silver layers (his smart material is not on this computer)',
+                                             'file': 'smart material (from the .spsm file)', 'shelf': 'smart material (Painter shelf)'}[smart])
+            done('material', kind=material, params=params if material == 'designer' else None, auto=auto, smart=smart)
 
         # 5 render + maps sheet
         maps = {k: os.path.join(sub, '%s_%s.png' % (a.name, k)) for k in ('AlbedoTransparency', 'MetallicSmoothness', 'Normal')}

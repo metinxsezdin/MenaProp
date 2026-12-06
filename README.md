@@ -17,7 +17,7 @@ place. One object goes through these steps:
 7. **Prism**: on request, the prop is published to the team's Prism project as a new product version.
 8. **Unity**: the Unity project imports that version with the Prism Unity package.
 
-Built-in rules: 5000 faces is the total for a prop; the relief comes from the normal map.
+Built-in rules: the low-poly face limit is 500 to 50000 (5000 by default); the relief comes from the normal map.
 
 ## What the machine needs
 
@@ -76,7 +76,7 @@ before more work is spent, and mark what is approved.
 
 - **Low-poly candidates…** (object menu) asks where the candidates come from. Each one is shown in the chat as a
   clay + wireframe picture of both sides; **Use this one** runs the free part of the pipeline again with it.
-  - *From this object's HD model*: up to six face counts (500 to 5000), made with the pipeline's own geometry code
+  - *From this object's HD model*: up to six face counts (500 to 50000; Tripo's own candidates 20000 at most), made with the pipeline's own geometry code
     (`tripo/candidates.py`). Free; a minute or two. A pick sets the object's face limit.
   - *My own model files*: up to six `.glb` / `.fbx` files, for example what you generated and downloaded on the Tripo
     website. Free. A pick makes that file the low-poly: it is fitted onto the HD model, unwrapped if it has no UVs,
@@ -106,6 +106,50 @@ before more work is spent, and mark what is approved.
   gives no part list for the model).
 - Not in the app: texturing a picked Smart Mesh on Tripo itself, nc's normal recipe and smart material (those are in
   his Painter scripts, which changed the same files as this branch).
+
+## Material: Painter (nc's method) or Designer sliders
+
+New objects get their material in Substance Painter with nc's method (branch `naci_development`): his smart
+material **MenaProp Oxidized Silver**, with every base colour inside it bound to the object
+(`prop_fakebake.material_oxidized_silver`). Painter looks for it as an `.spsm` file in the Prism project's
+`00_Pipeline/MenaProp/smart_materials/` (shared drive) or in the package's `substance/smart_materials/`, then on
+Painter's own shelf. Without it, his built-in oxidized silver layers are used; they do not carry the base colour's
+painted detail (dial markings, letters), so getting his `.spsm` file matters.
+
+The Material tab shows which one an object uses. **Designer sliders** switches to the Substance Designer material
+(seconds per change, the 16 sliders); **Painter material** goes back (a full free run, a few minutes). The Painter run
+also exports the mesh maps, so the switch is quick. Objects made before 2026-12-06 keep the Designer material.
+
+## Notes
+
+- **On a prop**: the "Notes" tab in the right panel (Ctrl+Enter adds one). Notes can be ticked off, edited and removed;
+  the tab shows how many are open. They travel with the object to the shared drive, and the object's Claude sees the
+  open ones (it is told to keep them in mind, and answers "what is left to do" from them).
+- **On the app**: "App notes" in the left panel, for bugs and ideas about MenaProp itself, each marked Bug / Idea /
+  Note. With sharing on they are one list for the whole team (`app_notes.json` in the shared objects folder),
+  otherwise on this computer. **Copy open notes** copies them as a list, for example to give them to Claude Code when
+  working on the app.
+
+## Moving objects between folders
+
+Drag an object (or a Prism asset) in the left panel onto a folder, or onto the project's name for the top level.
+"+ Folder" next to the project's name makes a new, empty folder in the Prism project to drop onto. A notice says what
+was moved and offers **Undo**. One move takes everything along, all or nothing (`app/moves.py`):
+
+- **Prism**: the asset's folder in `03_Production/Assets` moves (Prism 2.1.4 has no move of its own; its product
+  records and file names use the asset name, not its path, so a moved folder stays valid while the name is kept).
+  Links to the asset from other entities in `00_Pipeline/Assetinfo/assetInfo.json` follow.
+- **Unity** (the Unity project set in the app): `Assets/Prism/<path>` moves together with its `.meta` files, so every
+  GUID and every scene / prefab reference stays; the import record in `ProjectSettings/PrismUnity/imports/` is renamed
+  and points at the new place, so "update" keeps working; the asset definition's `entityPath` follows. The
+  Addressables address (`addressableKey`) is kept as it was, so game code that loads the prop by address keeps
+  working. These Unity changes still have to be committed to Git by the team.
+- **The app**: the object's Prism path and history.
+- Every step is written down; when one fails, the done ones are undone and nothing has moved. A check after the move
+  reads the new places back. Refused: a move onto something that exists, an asset into itself, an object that is busy,
+  a Prism project with a different folder layout.
+- Tried on 2026-12-06 on copies of the test Prism project and of the Unity project's compass1 files (move, Prism read
+  back with all versions, undo). Not tried: with the Unity editor open on the real project, on the shared drive.
 
 ## Rigging
 
@@ -198,7 +242,7 @@ Objects not in Prism yet appear with a dashed "new" badge.
 - **Log**: warnings and the full log of the object.
 
 **New object**: drop a concept image (PNG / JPG / WebP, up to 20 MB, the whole object) or "Pick from Higgsfield"; give
-a name (letters, digits, `_`) and a Prism asset path (default `Props/<name>`). Settings: low face limit (500-5000),
+a name (letters, digits, `_`) and a Prism asset path (default `Props/<name>`). Settings: low face limit (500-50000),
 high-poly detail (500k / 1M / 2M), texture 1024 / 2048, and **Four views first** (Tripo only: Tripo first draws front /
 left / back / right views of the concept and builds the model from all four; better depth, one extra paid image job;
 the model step of this path is not yet verified end to end). "Start with my own model files (no Tripo)" takes a

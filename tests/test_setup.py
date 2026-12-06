@@ -149,7 +149,7 @@ class CandidateTests(unittest.TestCase):
             server.candidates_start(self.job, {'faces': [1000, 3000]})
         self.assertIn('no HD model', str(e.exception))
         open(os.path.join(self.job['out_dir'], 'source', 'urn1_high_src.glb'), 'w').close()
-        for faces in ([100], [6000], list(range(500, 4500, 500)), 'x'):
+        for faces in ([100], [60000], list(range(500, 4500, 500)), 'x'):
             with self.assertRaises((ValueError, TypeError), msg=faces):
                 server.candidates_start(self.job, {'faces': faces})
         self.job['status'] = 'pipeline'
@@ -239,6 +239,13 @@ class PaidCandidateTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 server.candidates_start(self.job, {'source': src, 'faces': [1000], 'paid': 'yes'})
         self.assertNotIn(self.job['id'], server.CAND_BUSY)
+        self.assertNotIn('cand_pending', self.job)
+
+    def test_tripo_candidates_keep_to_what_tripo_accepts(self):
+        for src in ('p1', 'p2'):
+            with self.assertRaises(ValueError) as e:
+                server.candidates_start(self.job, {'source': src, 'faces': [25000], 'paid': True})
+            self.assertIn('20000', str(e.exception))
         self.assertNotIn('cand_pending', self.job)
 
     def test_what_each_paid_kind_needs(self):
@@ -341,7 +348,7 @@ class PaidCandidateTests(unittest.TestCase):
         queued = []
         with mock.patch.object(server, 'schedule', lambda j, kind, from_chat=True: queued.append(kind) or True):
             server.candidate_pick(self.job, 1)
-        self.assertEqual((self.job['low_pick'], self.job['picked'], self.job['settings']['faceLimit']), ('candidates/c1.glb', 1, 5000))
+        self.assertEqual((self.job['low_pick'], self.job['picked'], self.job['settings']['faceLimit']), ('candidates/c1.glb', 1, 8200))
         self.assertEqual(server.low_pick(self.job), os.path.join(self.job['out_dir'], 'candidates/c1.glb'))
         self.job['candidates'].append({'n': 2, 'faces': 1000, 'tris': 990, 'batch': 2, 'source': 'blender'})
         with mock.patch.object(server, 'schedule', lambda j, kind, from_chat=True: True):

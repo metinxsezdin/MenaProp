@@ -49,6 +49,8 @@ import unity_agent  # noqa: E402
 import machine  # noqa: E402
 import shared  # noqa: E402
 import credits  # noqa: E402
+import moves  # noqa: E402
+import notes  # noqa: E402
 from run_prop import MATERIAL_PARAMS, material_values, painter_open, PAINTER_OPEN, TRIPO_HOSTS  # noqa: E402
 
 APP_DIR = os.path.join(os.environ.get('LOCALAPPDATA', os.path.expanduser('~')), 'PropPipeline', 'app')
@@ -203,20 +205,24 @@ def tripo_status(force=False):
 
 
 # ------------------------------------------------------------------ jobs
+FACE_MAX = 50000          # low-poly face limit (2026-12-06: was 5000, the user raised it for bigger props)
+CAND_MAX = {'p1': 20000, 'p2': 20000, 'remesh': 50000, 'smart': 20000}      # what each Tripo tool accepts
+
+
 def new_job(d):
     name = str(d.get('name', '')).strip()
     if not re.fullmatch(r'[A-Za-z0-9_]{1,60}', name):
         raise ValueError('The asset name can only have letters, digits and _ (60 at most).')
     mode = d.get('mode', 'tripo')
     face_limit = int(d.get('faceLimit', 5000))
-    if not 500 <= face_limit <= 5000:
-        raise ValueError('The face limit must be between 500 and 5000.')
+    if not 500 <= face_limit <= FACE_MAX:
+        raise ValueError('The face limit must be between 500 and %d.' % FACE_MAX)
     high_faces = int(d.get('highFaces', 1000000))
     if not 20000 <= high_faces <= 2000000:
         raise ValueError('The high-poly face count must be between 20k and 2M.')
-    size_log2 = int(d.get('sizeLog2', 10))
-    if size_log2 not in (10, 11):
-        raise ValueError('The texture size must be 1024 or 2048.')
+    size_log2 = int(d.get('sizeLog2', 12))         # 4096 by default (2026-12-06; was 1024)
+    if size_log2 not in (10, 11, 12):
+        raise ValueError('The texture size must be 1024, 2048 or 4096.')
     prism_asset = str(d.get('prism_asset') or '').strip().strip('/\\').replace('\\', '/')
     if prism_asset and not re.fullmatch(PRISM_ASSET_RE, prism_asset):
         raise ValueError('The Prism asset path can have letters, digits, _ and / (e.g. Props/compass1).')
@@ -237,6 +243,7 @@ def new_job(d):
         j = {'id': jid, 'name': name, 'mode': mode, 'status': 'waiting' if hold else 'queued',
              'step': 'Waiting for approval' if hold else 'Queued', 'created': now_ms(),
              'settings': {'faceLimit': face_limit, 'highFaces': high_faces, 'sizeLog2': size_log2,
+                          'material': d.get('material') if d.get('material') in ('painter', 'designer') else 'painter',
                           'multiview': bool(d.get('multiview')) and mode == 'tripo' and provider == 'tripo'},
              'out_dir': out, 'log': [], 'tripo': {}, 'provider': provider if mode == 'tripo' else None,
              'prism_asset': prism_asset or None}
@@ -396,6 +403,21 @@ def keep_before(j):
         log(j, 'Could not keep the earlier front render: %s' % e)
 
 
+SMART_MATERIAL = 'MenaProp Oxidized Silver'
+
+
+def smart_material_file():
+    """nc's smart material as an .spsm file, when someone put it where every computer can find it: the Prism
+    project's 00_Pipeline/MenaProp/smart_materials/ (shared drive) or the package's substance/smart_materials/."""
+    proj = settings_get().get('prism_project') or ''
+    for d in ([os.path.join(os.path.dirname(proj), 'MenaProp', 'smart_materials')] if proj else []) + \
+            [os.path.join(ROOT, 'substance', 'smart_materials')]:
+        p = os.path.join(d, SMART_MATERIAL + '.spsm')
+        if os.path.isfile(p):
+            return p
+    return None
+
+
 def run_pipeline(j, high_url=None, material_only=False, edit_low=None, painter_project=None, painter_prep=None):
     """edit_low / painter_project / painter_prep: the manual fix loop (see edit_paths)."""
     s = j['settings']
@@ -405,6 +427,14 @@ def run_pipeline(j, high_url=None, material_only=False, edit_low=None, painter_p
                   '--size-log2', str(s['sizeLog2']), '--face-limit', str(s['faceLimit'])]
     if j.get('material'):
         cmd += ['--material-params', json.dumps(j['material'])]
+    if not material_only and not painter_prep and not painter_project:     # which material the full run makes
+        if s.get('material') == 'painter':
+            cmd += ['--material', 'material_oxidized_silver']
+            spsm = smart_material_file()
+            if spsm:
+                cmd += ['--smart-material-file', spsm]
+        else:                                  # objects made before 2026-12-06 keep the Designer material they had
+            cmd += ['--material', 'designer']
     src = os.path.join(j['out_dir'], 'source')
     pick = None if (material_only or painter_prep or painter_project or edit_low) else low_pick(j)
     if material_only:
@@ -935,6 +965,93 @@ def unity_set(path):
     UNITY_CACHE['data'] = None
 
 
+# ---- Moving an asset to another folder (app/moves.py): Prism, Unity and the app's records together, all or nothing.
+MOVE_LOCK = threading.Lock()
+
+
+def prism_assets_dir(config_path):
+    """<project>/03_Production/Assets for a pipeline.json, or None when the project uses another layout (then the app
+    does not move its folders: it would not know where they are)."""
+    try:
+        with open(config_path, encoding='utf-8') as f:
+            tpl = ((json.load(f).get('folder_structure') or {}).get('assets') or {}).get('value') or ''
+    except (OSError, ValueError):
+        return None
+    if tpl.replace('\\', '/') not in ('', '@project_path@/03_Production/Assets/@asset_path@'):
+        return None
+    d = os.path.join(os.path.dirname(os.path.dirname(config_path)), '03_Production', 'Assets')
+    return d if os.path.isdir(d) else None
+
+
+def prism_folder(d):
+    """A new (empty) folder in the Prism project's assets, to drag objects onto. Prism shows it as an asset folder."""
+    path = moves.norm(d.get('path'))
+    if not moves.PATH_RE.fullmatch(path):
+        raise ValueError('Folder names can have letters, digits and _ only (five levels at most).')
+    proj = PRISM_LIB['project'] or settings_get().get('prism_project')
+    base = prism_assets_dir(proj) if proj and os.path.isfile(proj) else None
+    if not base:
+        raise ValueError('The Prism project is not reachable.')
+    full = os.path.join(base, *path.split('/'))
+    parts = path.split('/')
+    for i in range(1, len(parts) + 1):             # never inside an asset
+        if moves.is_asset_dir(os.path.join(base, *parts[:i])):
+            raise ValueError('%s is an asset, not a folder.' % '/'.join(parts[:i]))
+    if os.path.isdir(full):
+        raise ValueError('That folder exists already.')
+    os.makedirs(full)
+    with LOCK:
+        tree = PRISM_LIB['tree'] or {}
+        tree.setdefault('folders', []).append(path)
+        PRISM_LIB['rev'] += 1
+    return {'ok': True, 'path': path}
+
+
+def asset_move(d):
+    old, folder = moves.norm(d.get('asset_path')), moves.norm(d.get('folder'))
+    mine = [j for j in JOBS if moves.norm(prism_defaults(j)['asset_path']) == old]
+    for j in mine:
+        partial_guard(j)
+        if j['status'] in ('queued', 'tripo', 'pipeline') or j['id'] in CHAT_BUSY or j['id'] in UNITY_BUSY or j['id'] in EXPORT_BUSY:
+            raise ValueError('%s is busy right now; move it when it is done.' % j['name'])
+    proj = PRISM_LIB['project'] or settings_get().get('prism_project')
+    base = prism_assets_dir(proj) if proj and os.path.isfile(proj) else None
+    if proj and not base and any(a.get('path') == old for a in ((PRISM_LIB['tree'] or {}).get('assets') or [])):
+        raise ValueError('The Prism project is not reachable or uses another folder layout; nothing was moved.')
+    unity = settings_get().get('unity_project') or ''
+    if not MOVE_LOCK.acquire(blocking=False):
+        raise ValueError('Another move is running.')
+    try:
+        p = moves.plan(base, unity, old, folder)
+        if not (p['prism'] or p['unity'] or p['records'] or mine):
+            raise ValueError('There is nothing at %s to move.' % old)
+        r = moves.run(p, os.path.dirname(proj) if proj else None)
+        for j in mine:                              # the app's own records follow
+            pr = dict(j.get('prism') or {})
+            if pr:
+                pr['asset_path'] = p['new']
+                pr['history'] = [dict(h, asset_path=p['new']) if moves.norm(h.get('asset_path')) == old else h
+                                 for h in pr.get('history') or []]
+            update(j, prism_asset=p['new'], **({'prism': pr} if pr else {}))
+            log(j, 'Moved from %s to %s (%s)' % (old, p['new'], ', '.join(r['done'] + ['app']) ))
+        r['objects'] = [j['name'] for j in mine]
+        with LOCK:                                  # the left panel shows it at the new place at once
+            tree = PRISM_LIB['tree'] or {}
+            for a in tree.get('assets') or []:
+                if a.get('path') == old:
+                    a['path'] = p['new']
+            parent = p['new'].rsplit('/', 1)[0] if '/' in p['new'] else ''
+            if parent and parent not in (tree.get('folders') or []):
+                tree.setdefault('folders', []).append(parent)
+            PRISM_LIB['rev'] += 1
+        UNITY_CACHE.update(t=0, data=None)
+        if base:
+            prism_library(force=True)
+        return r
+    finally:
+        MOVE_LOCK.release()
+
+
 def prism_defaults(j):
     pr = j.get('prism') or {}
     return {'project': pr.get('project') or settings_get().get('prism_project'),
@@ -1144,8 +1261,8 @@ def candidates_start(j, d):
     if not isinstance(faces, list) or not 1 <= len(faces) <= 6:
         raise ValueError('Give one to six face counts.')
     faces = [int(f) for f in faces]
-    if any(not 500 <= f <= 5000 for f in faces):
-        raise ValueError('Each face count must be between 500 and 5000 (the limit of a prop).')
+    if any(not 500 <= f <= FACE_MAX for f in faces):
+        raise ValueError('Each face count must be between 500 and %d.' % FACE_MAX)
     if source == 'blender':
         exe = blender()
         CAND_BUSY.add(j['id'])
@@ -1171,6 +1288,9 @@ def candidates_start(j, d):
         if not image or not os.path.isfile(image):
             raise ValueError('This object has no concept image; Smart Mesh candidates are made from the image.')
     exe = blender()
+    top = CAND_MAX.get(kind, FACE_MAX)
+    if any(f > top for f in faces):
+        raise ValueError('Tripo makes these with at most %d faces each.' % top)
     pend = j.get('cand_pending') or {}
     if pend and (pend.get('kind'), pend.get('faces'), pend.get('model')) == (kind, faces, model):
         first, batch = pend['first'], pend['batch']  # the same request again: same keys, started tasks are not paid twice
@@ -1337,7 +1457,7 @@ def candidate_pick(j, n):
     if c.get('file'):
         if not os.path.isfile(os.path.join(j['out_dir'], c['file'])):
             raise ValueError('The model file of this candidate is not on this computer.')
-        update(j, settings=dict(j['settings'], faceLimit=max(500, min(5000, int(c.get('faces') or c['tris'])))),
+        update(j, settings=dict(j['settings'], faceLimit=max(500, min(FACE_MAX, int(c.get('faces') or c['tris'])))),
                picked=n, low_pick=c['file'])
     else:
         update(j, settings=dict(j['settings'], faceLimit=c['faces']), picked=n, low_pick=None)
@@ -1570,16 +1690,20 @@ def apply_actions(j, actions):
                     new = dict(j.get('material') or {})
                     new.update({k: v for k, v in params.items() if k != 'reset'})
                 material_values(new)                       # validates (SystemExit on a bad key / value)
-                update(j, material=new)
-                started = schedule(j, 'material')
+                to_designer = (j.get('settings') or {}).get('material') == 'painter'
+                meshmaps = os.path.isfile(os.path.join(j['out_dir'], 'substance', '%s_AO.png' % j['name']))
+                update(j, material=new, settings=dict(j['settings'], material='designer'))
+                started = schedule(j, 'pipeline' if to_designer and not meshmaps else 'material')
+                if to_designer:
+                    chat_note(j, 'The material now comes from the Designer sliders instead of the Painter material.')
                 chat_note(j, 'Material %s: %s' % ('resetting' if not new else 'changing',
                                                   ', '.join('%s=%s' % (k, json.dumps(v)) for k, v in params.items()))
                           + ('' if started else ' (will run when the job finishes)'))
             elif kind == 'rerun':
                 s = dict(j['settings'])
                 if 'faceLimit' in params:
-                    s['faceLimit'] = max(500, min(5000, int(params['faceLimit'])))
-                if 'sizeLog2' in params and int(params['sizeLog2']) in (10, 11):
+                    s['faceLimit'] = max(500, min(FACE_MAX, int(params['faceLimit'])))
+                if 'sizeLog2' in params and int(params['sizeLog2']) in (10, 11, 12):
                     s['sizeLog2'] = int(params['sizeLog2'])
                 update(j, settings=s)
                 started = schedule(j, 'pipeline')
@@ -2432,6 +2556,26 @@ def credits_act(d):
     return credits.public(tripo_base(), costs)
 
 
+# ---- Notes (app/notes.py): on a prop (in its record) and on the app (one list for the team when sharing is on)
+NOTES_CACHE = {'t': 0, 'path': None, 'notes': []}
+
+
+def app_notes_path():
+    return notes.app_file(APP_DIR, SHARE['dir'] if SHARE['on'] and SHARE['dir'] else None)
+
+
+def app_notes(force=False):
+    p = app_notes_path()
+    if force or NOTES_CACHE['path'] != p or time.time() - NOTES_CACHE['t'] > 5:   # the shared file may change elsewhere
+        NOTES_CACHE.update(t=time.time(), path=p, notes=notes.load(p))
+    return NOTES_CACHE['notes']
+
+
+def app_notes_change(d):
+    NOTES_CACHE.update(t=time.time(), path=app_notes_path(), notes=notes.change(app_notes_path(), d, shared.me()))
+    return {'notes': NOTES_CACHE['notes'], 'shared': bool(SHARE['on'] and SHARE['dir'])}
+
+
 def share_public():
     return {'on': SHARE['on'], 'wanted': bool(settings_get().get('share')), 'error': SHARE['error'], 'dir': SHARE['dir'],
             'count': SHARE['count'], 'me': shared.me()}
@@ -2584,6 +2728,7 @@ class Handler(BaseHTTPRequestHandler):
                                     'claude': dict(chat.INFO, models=chat.MODELS, efforts=chat.EFFORTS),
                                     'higgsfield_direct': higgsfield_mcp.connected(),
                                     'credits': credits.public(tripo_base(), list(COSTS)), 'prices': credits.PRICES,
+                                    'app_notes': app_notes(), 'app_notes_shared': bool(SHARE['on'] and SHARE['dir']),
                                     'prism_lib': {k: PRISM_LIB[k] for k in ('project', 'loading', 'error', 'rev', 't')},
                                     'unity': unity_status(), 'update': update_check(),
                                     'prism_available': bool(prism_python()), 'share': share_public(), 'export_folder': settings_get().get('export_folder') or ''})
@@ -2694,13 +2839,22 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     update_check(force=True)
                 return self._send(200, dict(UPDATE['data'], current=VERSION))
+            if u.path == '/api/notes':                # notes on the app itself
+                return self._send(200, app_notes_change(d))
+            if u.path == '/api/prism/folder':
+                return self._send(200, prism_folder(d))
+            if u.path == '/api/move':                 # drag and drop in the library (Prism + Unity + app)
+                try:
+                    return self._send(200, asset_move(d))
+                except moves.MoveError as e:
+                    raise ValueError(str(e))
             if u.path == '/api/credits':
                 return self._send(200, credits_act(d))
             if u.path == '/api/prism/review':
                 return self._send(200, prism_review(d))
             if u.path == '/api/prism-projects':
                 return self._send(200, prism_projects(force=bool(d.get('force'))))
-            m = re.fullmatch(r'/api/jobs/([0-9a-f]{10})/(cancel|resume|rerun|open|delete|chat|confirm|prism|material|chatset|chatstop|unity|edit|export|reveal|takeover|candidates|pick|final|rig)', u.path)
+            m = re.fullmatch(r'/api/jobs/([0-9a-f]{10})/(cancel|resume|rerun|open|delete|chat|confirm|prism|material|chatset|chatstop|unity|edit|export|reveal|takeover|candidates|pick|final|rig|notes)', u.path)
             if m:
                 j = job(m.group(1))
                 if not j:
@@ -2709,6 +2863,9 @@ class Handler(BaseHTTPRequestHandler):
                 if act == 'candidates':               # low-poly candidates: free ones, or Tripo's after an approval
                     candidates_start(j, d)
                     return self._send(200, {'ok': True})
+                if act == 'notes':                    # notes on this prop
+                    update(j, notes=notes.apply(j.get('notes'), d, shared.me()))
+                    return self._send(200, {'ok': True, 'notes': j['notes']})
                 if act == 'rig':                      # Claude rigs it in Blender (free)
                     rig_start(j, d)
                     return self._send(200, {'ok': True})
@@ -2734,6 +2891,13 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(200, {'ok': True})
                 if act == 'edit':                     # manual fix loop: {tool: blender|painter, action: open|apply|revert}
                     return self._send(200, {'ok': True, 'state': edit_action(j, d.get('tool'), d.get('action'))})
+                if act == 'material' and d.get('engine') == 'painter':    # back to nc's Painter material
+                    partial_guard(j)
+                    update(j, settings=dict(j['settings'], material='painter'))
+                    started = schedule(j, 'pipeline')
+                    chat_note(j, "The material is made in Painter again (nc's method): %s." % (
+                        'running now, a few minutes' if started else 'when this job finishes'))
+                    return self._send(200, {'ok': True})
                 if act == 'material':                 # the Materyal panel: same free path as the chat's set_material
                     partial_guard(j)
                     if not os.path.isdir(os.path.join(j['out_dir'], 'substance')):

@@ -11,6 +11,7 @@ import subprocess
 import threading
 import time
 
+import notes
 import tripo_agent
 
 ACTIONS = ('set_material', 'rerun', 'regenerate', 'retexture', 'publish_prism')
@@ -126,11 +127,17 @@ shots/<name>_sheet.jpg (low-poly shape), <name>_maps.jpg (Unity maps), input/ (t
 The pipeline changes go through "actions" in your structured output; the app runs them right after your reply.
 For those, never say something is already done: say what will run now.
 
+The material: new objects get it in Substance Painter with nc's method (his smart material "MenaProp Oxidized
+Silver", or its built-in layers when that file is not on the computer). "material_engine" in the app state says
+which one the object uses. set_material switches the object to the Substance Designer material driven by the values
+below (seconds per change); say so when you use it on a "painter" object. To go back to the Painter material the user
+presses "Painter material" in the Material tab (a few minutes).
+
 Actions:
 - set_material  (free, seconds): params = only the material values to change; {"reset": true} goes back to defaults.
   Values are 0..1; colours are [r, g, b] in sRGB 0..1. Parameters:
 """ + '\n'.join(lines) + """
-- rerun  (free, about 2 minutes): params {"faceLimit": 500..5000, "sizeLog2": 10 (1024) or 11 (2048)} - remakes the
+- rerun  (free, about 2 minutes): params {"faceLimit": 500..50000, "sizeLog2": 10 (1024), 11 (2048) or 12 (4096, the default)} - remakes the
   low-poly from the HD model, bakes again, material again. Use for polygon budget or texture size changes.
 - regenerate  (PAID, credits of the model_source): a brand new HD model from the concept image, by the same generator. params {"highFaces": 20000..2000000,
   "texture_quality": "standard" | "detailed"(4K, costs more), "multiview": true (Tripo objects only: Tripo first
@@ -149,6 +156,8 @@ Rigging (bones so a part can open / turn / swing in Unity, animation clips): fre
 Blender with the scripts next to the instructions file named in the app state as "rigging_skill". When the user asks
 for it, READ that file first and follow it exactly; "blender" in the app state is the program to run. It is not an
 action: you run the commands yourself and the app shows the result when rig/rig_report.json is written.
+"notes_from_the_team" in the app state are the open notes people left on this prop (requests, things to fix,
+decisions). Keep them in mind; when the user asks what is left to do, answer from them.
 Paid actions and publish_prism are shown to the user as a confirmation card; mention that paid ones cost credits of the model_source. With "own files" there is no paid action.
 Prefer free actions. Give at most one rerun/regenerate/retexture per reply. If nothing should run, return an empty
 actions list."""
@@ -168,6 +177,8 @@ def state_block(j, material_now):
           if j.get('prism') else None,
           'prism_defaults': j.get('prism_defaults'),
           'rigging_skill': j.get('rig_help'), 'blender': j.get('blender_exe'),
+          'material_engine': (j.get('settings') or {}).get('material') or 'designer',
+          'notes_from_the_team': notes.open_for_claude(j.get('notes')) or None,
           'rig': {k: (j.get('rig') or {}).get(k) for k in ('bones', 'clips', 'fbx')} if j.get('rig') else None}
     return '[App state, not from the user: %s]' % json.dumps(st, ensure_ascii=False)
 
@@ -217,8 +228,8 @@ your message to one object's agent, exactly as if the user had written it in tha
 may run actions on its object. Free actions (material values, re-run with another face limit or texture size) run at
 once; paid ones (new model, new texture) and Prism publishing appear as a confirmation card in THAT object's chat, and
 only the user can approve them there. You cannot approve or start paid work, or create new objects yourself.
-Limits to keep in mind when you suggest things: the low-poly face limit is 500..5000 (never suggest more than 5000),
-the Unity texture size is 1024 or 2048, "retexture" exists only for Tripo objects.
+Limits to keep in mind when you suggest things: the low-poly face limit is 500..50000 (never suggest more than 50000),
+the Unity texture size is 1024, 2048 or 4096 (the default), "retexture" exists only for Tripo objects.
 Write each delegation as a clear, self-contained instruction in English for that agent (it does not see this
 conversation). Use the object's exact name. The same instruction for several objects = one delegation per object.
 Delegate only when the user wants something done or asked of an object; for a question you can answer from the state

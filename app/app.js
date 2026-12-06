@@ -108,9 +108,9 @@ function badge(e) {
 function rowHtml(e, showPath, inRecent) {
   const on = e.sel === sel ? 'on' : '', ms = e.jobs.some(j => msel.has(j.id)) ? 'msel' : '', pin = `<span class="pin ${pins.has(e.path) ? 'on' : ''}" data-pin="${esc(e.path)}" title="Pin">★</span>`
     + (inRecent ? `<span class="unrec" data-unrec="${esc(e.path)}" title="Remove from Recent">×</span>` : '');
-  if (lGrid) return `<div class="tile ${on} ${ms}" data-sel="${esc(e.sel)}" data-path="${esc(e.path)}" title="${esc(e.path)}">${e.img ? `<img src="${e.img}" alt="" loading="lazy">` : '<span class="ph"></span>'}${pin}${badge(e)}
+  if (lGrid) return `<div class="tile ${on} ${ms}" draggable="true" data-sel="${esc(e.sel)}" data-path="${esc(e.path)}" title="${esc(e.path)}">${e.img ? `<img src="${e.img}" alt="" loading="lazy">` : '<span class="ph"></span>'}${pin}${badge(e)}
     <div class="cap"><span>${esc(e.name)}</span>${e.dot ? `<i class="dot ${e.dot}"></i>` : ''}</div></div>`;
-  return `<div class="item ${on} ${ms}" data-sel="${esc(e.sel)}" data-path="${esc(e.path)}" title="${esc(e.path)}">${e.img ? `<img src="${e.img}" alt="" loading="lazy">` : '<span class="ph"></span>'}${pin}
+  return `<div class="item ${on} ${ms}" draggable="true" data-sel="${esc(e.sel)}" data-path="${esc(e.path)}" title="${esc(e.path)}">${e.img ? `<img src="${e.img}" alt="" loading="lazy">` : '<span class="ph"></span>'}${pin}
     <span class="t"><div class="n">${esc(e.name)}</div><div class="s">${esc(showPath ? e.path.split('/').slice(0, -1).join(' / ') || e.sub : e.sub)}</div></span>
     ${e.unity && e.unityOld ? `<span class="uni ${e.unityOld ? 'old' : ''}" title="Unity has ${esc(e.unity)}${e.unityOld ? ', Prism has ' + esc(e.latest) : ''}">U ${esc(e.unity)}</span>` : ''}${e.jobs[0] && (e.jobs[0].away || e.jobs[0].busy_on) ? `<span class="far${e.jobs[0].busy_on ? ' busy' : ''}" title="${e.jobs[0].busy_on ? 'In use on ' + esc(e.jobs[0].busy_on.who) : 'Working files on ' + esc(e.jobs[0].home)}"><svg class="i" viewBox="0 0 24 24"><rect width="20" height="14" x="2" y="3" rx="2"/><path d="M8 21h8"/><path d="M12 17v4"/></svg></span>` : ''}${e.final ? '<span class="fin" title="Final: approved">★</span>' : ''}${badge(e)}${e.dot ? `<i class="dot ${e.dot}"></i>` : ''}</div>`;
 }
@@ -135,12 +135,15 @@ function renderList() {
     if (rec.length) h += '<div class="lhead lrow">Recent<button class="link" data-unrec="*" title="Empty the Recent list">Clear</button></div>' + wrap(rec.map(e => rowHtml(e, true, true)).join(''));
     const node = () => ({folders: {}, items: []}), rootN = node(), at = parts => parts.reduce((n, x) => n.folders[x] || (n.folders[x] = node()), rootN);
     for (const e of all) at(e.path.split('/').slice(0, -1)).items.push(e);
+    const pf = new Set((PLIB.tree || {}).folders || []);       // Prism's folders, empty ones too: places to drop an asset
+    for (const f of pf) at(f.split('/'));
     const count = n => n.items.length + Object.values(n.folders).reduce((s, c) => s + count(c), 0);
-    const draw = (n, prefix) => Object.keys(n.folders).filter(k => count(n.folders[k])).sort((x, y) => x.localeCompare(y)).map(name => {
+    const draw = (n, prefix) => Object.keys(n.folders).filter(k => count(n.folders[k]) || pf.has(prefix ? prefix + '/' + k : k)).sort((x, y) => x.localeCompare(y)).map(name => {
         const path = prefix ? prefix + '/' + name : name, c = n.folders[name], closed = closedFolders.has(path);
         return `<button class="fold" data-fold="${esc(path)}"><i>${closed ? '▸' : '▾'}</i>${esc(name)}<small>${count(c)}</small></button>` + (closed ? '' : `<div class="kids">${draw(c, path)}</div>`);
       }).join('') + wrap(n.items.sort((x, y) => x.name.localeCompare(y.name)).map(e => rowHtml(e)).join(''));
-    if (pinned.length || rec.length) h += '<div class="lhead">' + esc((PLIB.tree || {}).project || 'Objects') + '</div>';
+    h += '<div class="lhead lrow" data-droproot="1" title="Drop an object here to move it to the top level">' + esc((PLIB.tree || {}).project || 'Objects')
+      + (PLIB.tree ? '<button class="link" data-newfolder="1" title="A new folder in the Prism project; drag objects onto it">+ Folder</button>' : '') + '</div>';
     h += draw(rootN, '') || (h ? '' : '<div class="empty" style="padding:20px 8px">No objects yet</div>');
   }
   if (keys.list !== h) { $('list').innerHTML = h; keys.list = h; }
@@ -153,7 +156,13 @@ const relist = () => { keys.list = null; renderList(); };
 $('lQ').addEventListener('input', relist);
 $('lGrid').onclick = () => { lGrid = !lGrid; localStorage.setItem('mp.grid', lGrid ? '1' : '0'); relist(); };
 $('lFilt').addEventListener('click', e => { const b = e.target.closest('[data-f]'); if (b) { lFilter = b.dataset.f; keys.filt = null; relist(); } });
-$('list').addEventListener('click', e => {
+$('list').addEventListener('click', async e => {
+  if (e.target.closest('[data-newfolder]')) {
+    const v = await uiPrompt('New folder\n\nA folder in the Prism project (letters, digits and _; use / for a folder inside another, e.g. Props/Nav). Then drag objects onto it.', 'Props/', 'Props/Nav', 'Create');
+    if (v === null) return;
+    try { await api('/api/prism/folder', {path: v}); toast(`<span>Folder <b>${esc(v.replace(/^\/+|\/+$/g, ''))}</b> made</span>`); await loadLibrary(false); relist(); } catch (err) { alert(err.message); }
+    return;
+  }
   const ur = e.target.closest('[data-unrec]');
   if (ur) { const k = ur.dataset.unrec; recent = k === '*' ? [] : recent.filter(x => x !== k); localStorage.setItem('mp.recent', JSON.stringify(recent)); relist(); return; }
   const pin = e.target.closest('[data-pin]');
@@ -169,6 +178,61 @@ $('list').addEventListener('click', e => {
   msel.clear();
   recent = [b.dataset.path].concat(recent.filter(k => k !== b.dataset.path)).slice(0, 8); localStorage.setItem('mp.recent', JSON.stringify(recent));
   select(b.dataset.sel);
+});
+// ---------------- moving an asset to another folder by dragging it in the library (app/moves.py does Prism + Unity + app)
+let dragPath = null;
+function toast(html, ms) {
+  let t = document.getElementById('toast');
+  if (!t) { t = document.createElement('div'); t.id = 'toast'; document.body.appendChild(t); }
+  t.innerHTML = html; t.className = 'on'; clearTimeout(t._h);
+  t._h = setTimeout(() => { t.className = ''; }, ms || 9000);
+  return t;
+}
+async function moveAsset(path, folder, undoOf) {
+  const name = path.split('/').pop();
+  toast(`<span>Moving <b>${esc(name)}</b>…</span>`, 60000);
+  try {
+    const r = await api('/api/move', {asset_path: path, folder});
+    const ren = k => k === path ? r.new : k.startsWith(path + '/') ? r.new + k.slice(path.length) : k;
+    [...pins].forEach(k => { if (ren(k) !== k) { pins.delete(k); pins.add(ren(k)); } }); localStorage.setItem('mp.pins', JSON.stringify([...pins]));
+    recent = recent.map(ren); localStorage.setItem('mp.recent', JSON.stringify(recent));
+    if (sel === 'asset:' + path) sel = 'asset:' + r.new;
+    const where = r.new.includes('/') ? r.new.split('/').slice(0, -1).join(' / ') : 'the top level';
+    const what = [r.prism ? 'Prism' : '', r.unity || r.records ? 'Unity' : '', (r.objects || []).length ? 'the app' : ''].filter(Boolean).join(', ');
+    const t = toast(`<span>${undoOf ? 'Moved back' : 'Moved'} <b>${esc(name)}</b> to <b>${esc(where)}</b>${what ? ' · ' + esc(what) : ''}</span>${undoOf ? '' : '<button class="link" data-undo>Undo</button>'}`);
+    const b = t.querySelector('[data-undo]');
+    if (b) b.onclick = () => moveAsset(r.new, path.includes('/') ? path.split('/').slice(0, -1).join('/') : '', true);
+    keys.list = null; await refresh(); loadLibrary(false);
+  } catch (err) { toast(`<span class="bad">${esc(err.message)}</span>`, 12000); }
+}
+$('list').addEventListener('dragstart', e => {
+  const row = e.target.closest('[data-path]');
+  if (!row) return;
+  dragPath = row.dataset.path;
+  e.dataTransfer.effectAllowed = 'move';
+  e.dataTransfer.setData('text/plain', dragPath);
+  row.classList.add('dragging');
+});
+$('list').addEventListener('dragend', e => {
+  dragPath = null;
+  document.querySelectorAll('#list .dragging, #list .dropon').forEach(x => x.classList.remove('dragging', 'dropon'));
+});
+const moveTarget = e => e.target.closest('#list [data-fold], #list [data-droproot]');
+$('list').addEventListener('dragover', e => {
+  const t = dragPath && moveTarget(e);
+  document.querySelectorAll('#list .dropon').forEach(x => { if (x !== t) x.classList.remove('dropon'); });
+  if (!t) return;
+  const folder = t.dataset.fold || '', cur = dragPath.includes('/') ? dragPath.split('/').slice(0, -1).join('/') : '';
+  if (folder === cur || (folder + '/').startsWith(dragPath + '/')) return;
+  e.preventDefault(); e.dataTransfer.dropEffect = 'move'; t.classList.add('dropon');
+});
+$('list').addEventListener('drop', e => {
+  const t = dragPath && moveTarget(e);
+  if (!t) return;
+  e.preventDefault();
+  const path = dragPath; dragPath = null;
+  document.querySelectorAll('#list .dragging, #list .dropon').forEach(x => x.classList.remove('dragging', 'dropon'));
+  moveAsset(path, t.dataset.fold || '');
 });
 $('mbar').addEventListener('click', async e => {
   const b = e.target.closest('[data-m]'); if (!b) return;
@@ -446,7 +510,7 @@ function resultCard(j, m) {
   // the finished object as the design's panel: three big numbers, then the renders
   const f = j.files || {}, st = (j.summary || {}).steps || {}, al = st.align || {}, maps = (st.results || {}).maps || {};
   const facts = [[al.tris != null ? al.tris.toLocaleString('en-US') : '', 'Triangles'],
-                 [(j.settings || {}).sizeLog2 ? (j.settings.sizeLog2 === 11 ? '2K' : '1K') : '', 'Texture size'],
+                 [(j.settings || {}).sizeLog2 ? ({10: '1K', 11: '2K', 12: '4K'}[j.settings.sizeLog2] || 2 ** j.settings.sizeLog2) : '', 'Texture size'],
                  [Object.keys(maps).length || '', 'Unity maps']].filter(x => x[0]);
   const shots = ['preview', 'front', 'maps'].filter(k => f[k]);
   return `<div class="card bake"><div class="h">${esc(m.text.replace(/[.]$/, ''))}<small>${ago(m.finished || j.finished)}</small></div>
@@ -478,7 +542,7 @@ function candDialog(j) {
     el.innerHTML = `<div class="dlgwin cdlg" role="dialog" aria-modal="true"><p class="dt">Low-poly candidates</p>
       <p class="dd2">Several versions of the low-poly to pick from. The one you pick is fitted onto the HD model and gets its colour and bakes.</p>
       <div class="copts">${opts.map(o => `<button type="button" class="copt" data-src="${o[0]}"${o[3] ? '' : ' disabled'}><i class="radio"></i><span><b>${esc(o[1])}</b><small>${esc(o[2])}</small></span></button>`).join('')}</div>
-      <label class="cf" id="cdFaces">Face counts (500 to 5000, up to six)<input class="di" value="1000, 2000, 3000, 5000" autocomplete="off" spellcheck="false"></label>
+      <label class="cf" id="cdFaces">Face counts (500 to 50000, up to six; Tripo: 20000 at most)<input class="di" value="1000, 2000, 3000, 5000" autocomplete="off" spellcheck="false"></label>
       <div class="cf" id="cdFiles" hidden>Model files (up to six)<div class="cfrow"><input class="di" placeholder="C:\\...\\model.glb; C:\\...\\other.fbx" autocomplete="off" spellcheck="false"><button type="button" class="hbtn" data-x="browse">Choose…</button></div></div>
       <p class="err" id="cdErr"></p>
       <div class="db"><button type="button" class="hbtn" data-x="no">Cancel</button><button type="button" class="cta" data-x="yes">Make candidates</button></div></div>`;
@@ -497,7 +561,7 @@ function candDialog(j) {
         return end({source: src, files});
       }
       const faces = q('#cdFaces input').value.split(/[ ,;]+/).filter(Boolean).map(Number);
-      if (!faces.length || faces.length > 6 || faces.some(f => !(f >= 500 && f <= 5000))) { q('#cdErr').textContent = 'Give one to six face counts between 500 and 5000.'; return; }
+      if (!faces.length || faces.length > 6 || faces.some(f => !(f >= 500 && f <= 50000))) { q('#cdErr').textContent = 'Give one to six face counts between 500 and 50000.'; return; }
       end({source: src, faces, paid: paid(), label: (opts.find(o => o[0] === src) || [])[1]});
     };
     const key = e => {
@@ -548,7 +612,7 @@ function intro(j) {
   const f = j.files || {}, s = j.settings || {};
   const what = j.mode === 'files' ? 'Start with my own models' : 'Make a prop from this image';
   return `<div class="m user">${f.input ? `<img class="concept" src="${fileUrl(j, f.input)}" data-zoom alt="">` : ''}
-    <div class="bub">${what}: <b>${esc(j.name)}</b>${s.faceLimit ? ` · ${s.faceLimit} faces ·${2 ** (s.sizeLog2 || 10)} px` : ''}</div></div>`;
+    <div class="bub">${what}: <b>${esc(j.name)}</b>${s.faceLimit ? ` · ${s.faceLimit} faces ·${2 ** (s.sizeLog2 || 12)} px` : ''}</div></div>`;
 }
 function renderMsgs(j) {
   const chat = j.chat || [];
@@ -1153,7 +1217,7 @@ function renderView() {
   const st = j ? stats(j) : [];
   const sh = st.map(x => `<span>${x}</span>`).join('');
   if (keys.vstats !== sh) { $('vstats').innerHTML = sh; $('vstats').hidden = !sh; keys.vstats = sh; }
-  renderGallery(j); renderMaterial(j); renderLog(j); renderPrismTab(j); renderEdit(j);
+  renderGallery(j); renderMaterial(j); renderLog(j); renderPrismTab(j); renderEdit(j); renderNotes(j);
   // master chat: the panel shows every object instead of one object's tabs
   const all = sel === 'master';
   if (keys.allMode !== all) {
@@ -1184,6 +1248,110 @@ function showTab(t) {
 $('vtabs').addEventListener('click', e => { const b = e.target.closest('[data-tab]'); if (b) showTab(b.dataset.tab); });
 showTab(vtab);
 
+// ---------------- notes: on a prop (right panel, "Notes" tab) and on the app itself (left panel, "App notes")
+let APP_NOTES = [], APP_NOTES_SHARED = false, noteFilter = 'open';
+const KIND = {note: 'Note', bug: 'Bug', idea: 'Idea'};
+function noteRows(list, scope) {
+  const when = t => new Date(t).toLocaleString('en-GB', {day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'});
+  return list.map(n => `<div class="nrow${n.done ? ' done' : ''}" data-note="${esc(n.id)}" data-scope="${scope}">
+      <button class="nchk" data-ndone="${n.done ? 0 : 1}" title="${n.done ? 'Open again' : 'Done'}">${n.done ? '✓' : ''}</button>
+      <div class="nbody">${scope === 'app' ? `<span class="nkind ${esc(n.kind)}">${KIND[n.kind] || 'Note'}</span>` : ''}<div class="ntext">${esc(n.text)}</div>
+        <div class="nmeta">${esc(String(n.by || '').split(' / ').pop())} · ${when(n.t)}${n.edited ? ' · edited' : ''}</div></div>
+      <span class="nacts"><button data-nedit title="Edit">✎</button><button data-ndel title="Remove">×</button></span></div>`).join('');
+}
+function noteComposer(scope, kinds) {
+  return `<div class="ncomp" data-scope="${scope}">${kinds ? `<div class="nkinds">${['bug', 'idea', 'note'].map((k, i) => `<button data-nkind="${k}" class="${i === 0 ? 'on' : ''}">${KIND[k]}</button>`).join('')}</div>` : ''}
+    <textarea placeholder="${scope === 'app' ? 'What should MenaProp do better? A bug, an idea…' : 'A note on this prop: something to fix, a decision, a request…'}" rows="3" maxlength="2000"></textarea>
+    <div class="nbar"><span class="nhint">Ctrl+Enter adds it</span><button class="btn pri" data-nadd>Add note</button></div></div>`;
+}
+function renderNotes(j) {
+  const open = j ? (j.notes || []).filter(n => !n.done).length : 0;
+  $('tabNotes').innerHTML = 'Notes' + (open ? ` <b class="ncount">${open}</b>` : '');
+  let h;
+  if (!j) h = `<div class="empty">${/^asset:/.test(sel || '') ? 'Notes are kept on the app\'s objects. This asset is only in Prism.' : 'Select an object'}</div>`;
+  else {
+    const list = (j.notes || []).slice().sort((a, b) => (a.done - b.done) || (b.t - a.t));
+    h = noteComposer('prop', false) + (list.length ? `<div class="nlist">${noteRows(list, 'prop')}</div>` : '<div class="empty" style="padding:18px 6px">No notes yet. The object\'s Claude sees the open ones.</div>');
+  }
+  const k = (j ? j.id : sel) + h;
+  if (keys.notes !== k) {                         // keep what is being typed when the list redraws
+    const ta = document.querySelector('#notespanel textarea'), draft = ta ? ta.value : '', focus = ta && document.activeElement === ta;
+    $('notespanel').innerHTML = h; keys.notes = k;
+    const nt = document.querySelector('#notespanel textarea');
+    if (nt && keys.notesFor === (j && j.id)) { nt.value = draft; if (focus) nt.focus(); }
+    keys.notesFor = j && j.id;
+  }
+}
+function renderAppNotes() {
+  const open = APP_NOTES.filter(n => !n.done).length;
+  $('appNotesSub').textContent = open ? `${open} open · ${APP_NOTES_SHARED ? 'shared with the team' : 'on this computer'}` : 'Bugs and ideas for MenaProp';
+  const box = document.getElementById('appNotesDlg');
+  if (!box) return;
+  const list = APP_NOTES.filter(n => noteFilter === 'all' || (noteFilter === 'open' ? !n.done : n.done)).slice().sort((a, b) => b.t - a.t);
+  const h = `<div class="nfil">${[['open', 'Open'], ['done', 'Done'], ['all', 'All']].map(([k, l]) => `<button data-nfil="${k}" class="${noteFilter === k ? 'on' : ''}">${l}<small>${k === 'all' ? APP_NOTES.length : APP_NOTES.filter(n => k === 'open' ? !n.done : n.done).length}</small></button>`).join('')}
+      <span class="sp"></span><button class="link" data-ncopy title="Copy the open notes as a list, e.g. to give them to Claude Code when working on the app">Copy open notes</button></div>
+    <div class="nlist">${list.length ? noteRows(list, 'app') : '<div class="empty" style="padding:18px 6px">Nothing here.</div>'}</div>`;
+  const body = box.querySelector('.nbodyall');
+  if (body.dataset.k !== h) { body.innerHTML = h; body.dataset.k = h; }
+}
+function openAppNotes() {
+  if (document.getElementById('appNotesDlg')) return;
+  const el = document.createElement('div');
+  el.className = 'dlg'; el.id = 'appNotesDlg';
+  el.innerHTML = `<div class="dlgwin ndlg" role="dialog" aria-modal="true"><div class="nhead"><p class="dt">App notes</p><span class="nshare">${APP_NOTES_SHARED ? 'Shared with the team on the project drive' : 'On this computer (turn on sharing in the bell menu to share them)'}</span><button class="rbtn" data-nclose title="Close">×</button></div>
+    ${noteComposer('app', true)}<div class="nbodyall"></div></div>`;
+  document.body.appendChild(el);
+  el.addEventListener('mousedown', e => { if (e.target === el) el.remove(); });
+  el.addEventListener('keydown', e => { if (e.key === 'Escape') el.remove(); });
+  renderAppNotes();
+  el.querySelector('textarea').focus();
+}
+async function noteAct(scope, body) {
+  const j = current();
+  if (scope === 'app') { const r = await api('/api/notes', body); APP_NOTES = r.notes; renderAppNotes(); return; }
+  if (!j) return;
+  const r = await api(`/api/jobs/${j.id}/notes`, body); j.notes = r.notes; renderNotes(j);
+}
+async function noteClick(e) {
+  const comp = e.target.closest('.ncomp');
+  const kb = e.target.closest('[data-nkind]');
+  if (kb) { comp.querySelectorAll('[data-nkind]').forEach(b => b.classList.toggle('on', b === kb)); return; }
+  if (e.target.closest('[data-nclose]')) { document.getElementById('appNotesDlg').remove(); return; }
+  const fb = e.target.closest('[data-nfil]'); if (fb) { noteFilter = fb.dataset.nfil; renderAppNotes(); return; }
+  if (e.target.closest('[data-ncopy]')) {
+    const txt = APP_NOTES.filter(n => !n.done).map(n => `- [${KIND[n.kind] || 'Note'}] ${n.text.replace(/\s*\n\s*/g, ' ')} (${String(n.by || '').split(' / ').pop()})`).join('\n');
+    try { await navigator.clipboard.writeText(txt || '(no open notes)'); toast('<span>Open notes copied</span>', 3000); } catch (err) { alert(txt); }
+    return;
+  }
+  try {
+    if (e.target.closest('[data-nadd]')) {
+      const ta = comp.querySelector('textarea'), kind = (comp.querySelector('[data-nkind].on') || {}).dataset;
+      const text = ta.value, scope = comp.dataset.scope;
+      if (!text.trim()) { ta.focus(); return; }
+      ta.value = '';                                   // cleared first: the list redraw keeps whatever is in the box
+      try { await noteAct(scope, {action: 'add', text, kind: kind ? kind.nkind : 'note'}); }
+      catch (err) { const t2 = document.querySelector(`.ncomp[data-scope="${scope}"] textarea`); if (t2 && !t2.value) t2.value = text; throw err; }
+      const t3 = document.querySelector(`.ncomp[data-scope="${scope}"] textarea`); if (t3) t3.focus(); return;
+    }
+    const row = e.target.closest('[data-note]'); if (!row) return;
+    const id = row.dataset.note, scope = row.dataset.scope;
+    if (e.target.closest('[data-ndone]')) return noteAct(scope, {action: 'done', id, done: e.target.closest('[data-ndone]').dataset.ndone === '1'});
+    if (e.target.closest('[data-ndel]')) { if (await uiConfirm('Remove this note?', 'Remove')) await noteAct(scope, {action: 'delete', id}); return; }
+    if (e.target.closest('[data-nedit]')) {
+      const cur = (scope === 'app' ? APP_NOTES : (current() || {}).notes || []).find(n => n.id === id);
+      const v = await uiPrompt('Edit the note', cur ? cur.text : '', '', 'Save');
+      if (v !== null && v.trim()) await noteAct(scope, {action: 'edit', id, text: v});
+    }
+  } catch (err) { alert(err.message); }
+}
+['notespanel'].forEach(id => $(id).addEventListener('click', noteClick));
+document.addEventListener('click', e => { if (e.target.closest('#appNotesDlg')) noteClick(e); });
+document.addEventListener('keydown', e => {
+  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && e.target.closest && e.target.closest('.ncomp textarea')) {
+    e.preventDefault(); e.target.closest('.ncomp').querySelector('[data-nadd]').click();
+  }
+});
+$('appNotesBtn').onclick = openAppNotes;
 function renderGallery(j) {
   let h = '<div class="empty">Select an object</div>';
   if (j) {
@@ -1273,12 +1441,24 @@ function renderMaterial(j, force) {
   const dirty = Object.keys(matChanges(j)).length;
   $('tabMat').classList.toggle('dirty', !!dirty);
   const painted = !!(j && j.edit && j.edit.paint);
-  const k = j ? j.id + '|' + JSON.stringify(j.material || {}) + '|' + !!has + '|' + j.status + '|' + painted : '';
+  const engine = j ? ((j.settings || {}).material || 'designer') : '';
+  const smart = j ? ((((j.summary || {}).steps || {}).material || {}).smart || '') : '';
+  const k = j ? j.id + '|' + JSON.stringify(j.material || {}) + '|' + !!has + '|' + j.status + '|' + painted + '|' + engine + '|' + smart : '';
   if (!force && keys.mat === k) return;
   if (!force && dirty) { updateMatBar(j); return; }  // never rebuild under the user's fingers
   keys.mat = k;
   if (!j) { pane.innerHTML = '<div class="empty">Select an object</div>'; return; }
   if (!has) { pane.innerHTML = `<div class="empty">${running(j) || j.status === 'queued' ? 'Running…' : 'This object has no material'}</div>`; return; }
+  const busy = running(j) || j.status === 'queued';
+  const seg = `<div class="mseg"><button data-engine="painter" class="${engine === 'painter' ? 'on' : ''}"${busy ? ' disabled' : ''}>Painter material</button><button data-engine="designer" class="${engine === 'designer' ? 'on' : ''}"${busy ? ' disabled' : ''}>Designer sliders</button></div>`;
+  if (engine === 'painter') {
+    pane.innerHTML = seg + `<div class="minfo"><b>Made in Substance Painter with Naci's method.</b> ${smart === 'builtin'
+      ? 'His smart material "MenaProp Oxidized Silver" is not on this computer, so its built-in oxidized silver layers were used. Put his .spsm file in the Prism project\'s 00_Pipeline/MenaProp/smart_materials/ folder (or add it to Painter\'s shelf) and run again to use it.'
+      : smart ? 'His smart material "MenaProp Oxidized Silver" was used, with this object\'s base colour.' : 'His smart material "MenaProp Oxidized Silver" is used when it is on this computer.'}
+      <br><br>To tune the look with sliders, switch to "Designer sliders": the material then comes from Substance Designer (seconds per change).</div>`;
+    matDraft = null;
+    return;
+  }
   const now = matNow(j);
   matDraft = {id: j.id, values: JSON.parse(JSON.stringify(now))};
   const row = ([key, label, hint]) => {
@@ -1288,7 +1468,7 @@ function renderMaterial(j, force) {
                           : `<input type="range" min="0" max="1" step="0.01" data-k="${key}" value="${v}">`;
     return `<div class="mrow" title="${esc(hint || '')}"><div class="lbl ${changed ? 'changed' : ''}">${esc(label)}</div>${input}<span class="val" data-v="${key}">${isColor ? '' : (+v).toFixed(2)}</span></div>`;
   };
-  pane.innerHTML = (painted ? '<div class="warnbox">Hand-painted maps in use: Apply replaces them. <button class="link" data-edit="painter:revert">Back to Designer</button></div>' : '')
+  pane.innerHTML = seg + (painted ? '<div class="warnbox">Hand-painted maps in use: Apply replaces them. <button class="link" data-edit="painter:revert">Back to Designer</button></div>' : '')
     + MAT_GROUPS.map(([title, rows]) => `<div class="mgroup"><h4>${esc(title)}</h4>${rows.filter(r => r[0] in MATP).map(row).join('')}</div>`).join('')
     + `<div class="mbar"><span class="txt" id="matTxt"></span><button class="btn" data-mat="undo">Undo</button><button class="btn" data-mat="reset">Defaults</button><button class="btn pri" data-mat="apply">Apply</button></div>`;
   updateMatBar(j);
@@ -1309,6 +1489,17 @@ $('matpanel').addEventListener('input', e => {
   updateMatBar(j);
 });
 $('matpanel').addEventListener('click', async e => {
+  const eb = e.target.closest('[data-engine]'), cj = current();
+  if (eb && cj && !eb.disabled && !eb.classList.contains('on')) {
+    if (eb.dataset.engine === 'painter') {
+      if (!await uiConfirm("Make the material in Painter again (Naci's method)?\n\nThe bake, the material and the maps are made again: a few minutes, no credits. The Designer slider values are kept for later.", 'Run it')) return;
+      try { await api(`/api/jobs/${cj.id}/material`, {engine: 'painter'}); keys.mat = null; refresh(); } catch (err) { alert(err.message); }
+    } else {
+      if (!await uiConfirm('Switch to the Designer sliders?\n\nThe material is made by Substance Designer from the slider values: seconds, no credits. You can go back to the Painter material any time.', 'Switch')) return;
+      try { await api(`/api/jobs/${cj.id}/material`, {reset: true}); keys.mat = null; refresh(); } catch (err) { alert(err.message); }
+    }
+    return;
+  }
   const b = e.target.closest('[data-mat]'), j = current(); if (!b || !j) return;
   if (b.dataset.mat === 'undo') { matDraft = null; renderMaterial(j, true); return; }
   const body = b.dataset.mat === 'reset' ? {reset: true} : {params: matChanges(j)};
@@ -1397,7 +1588,7 @@ async function refresh() {
   try {
     const st = await api('/api/state');
     $('ver').textContent = 'v' + st.version;
-    JOBS = st.jobs; loaded = true; MATP = st.material_params || {}; if (st.prices && JSON.stringify(st.prices) !== JSON.stringify(PRICES)) { PRICES = st.prices; setMode(mode); } renderSpend(st.costs_month || {}); renderCredits(st.credits); MASTER = st.master || MASTER; if (st.unity) UNITY = st.unity; if (PRISM !== (st.prism_available !== false)) { PRISM = st.prism_available !== false; keys = {}; } EXPORT_FOLDER = st.export_folder || ''; shareDraw(st.share || {}); if (st.claude) CLAUDE = st.claude; hfDirect(!!st.higgsfield_direct); chips(st);
+    JOBS = st.jobs; loaded = true; MATP = st.material_params || {}; if (st.prices && JSON.stringify(st.prices) !== JSON.stringify(PRICES)) { PRICES = st.prices; setMode(mode); } renderSpend(st.costs_month || {}); renderCredits(st.credits); APP_NOTES = st.app_notes || []; APP_NOTES_SHARED = !!st.app_notes_shared; renderAppNotes(); MASTER = st.master || MASTER; if (st.unity) UNITY = st.unity; if (PRISM !== (st.prism_available !== false)) { PRISM = st.prism_available !== false; keys = {}; } EXPORT_FOLDER = st.export_folder || ''; shareDraw(st.share || {}); if (st.claude) CLAUDE = st.claude; hfDirect(!!st.higgsfield_direct); chips(st);
     if (HUNYUAN !== !!st.hunyuan || HUNYUAN_MODEL !== st.hunyuan_model) { HUNYUAN = !!st.hunyuan; HUNYUAN_MODEL = st.hunyuan_model || ''; setMode(mode); }
     if (st.prism_lib && st.prism_lib.rev !== PLIB.rev) loadLibrary(false);
     if (sel !== 'new' && sel !== 'master' && !/^(asset|cmp):/.test(sel || '') && !current()) sel = JOBS.length ? 'master' : 'new';
