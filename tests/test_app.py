@@ -356,8 +356,10 @@ class NewJob(AppTest):
 
     def test_clean_image_needs_higgsfield(self):
         with mock.patch.object(server.higgsfield_mcp, 'connected', lambda: False):
+            # the redraw needs Higgsfield; the list still comes, with only the free BEN2 cut-out in it
+            self.assertEqual([m['id'] for m in server.clean_image({'action': 'price'})['models']], ['ben2'])
             with self.assertRaises(ValueError):
-                server.clean_image({'action': 'price'})
+                server.clean_image({'action': 'make', 'model': 'nano_banana_pro', 'image': PNG_URL})
 
     def test_bad_name(self):
         for n in ('', ' ', 'a b', 'x' * 61, 'ä', 'a/b', '..'):
@@ -584,6 +586,128 @@ class ApplyActions(AppTest):
         j = make_job()
         server.apply_actions(j, [{'type': 'set_material', 'params': [1, 2]}, {'type': 'rerun', 'params': {}}])
         self.assertTrue(self.notes(j))
+
+
+class VersionsAndParts(AppTest):
+    """Changes the object's Claude makes (a part with its own material, a changed low) and the version history."""
+    GLB = b'glTF' + b'\x02\x00\x00\x00' + b'\0' * 24
+
+    def done_job(self, tag='A', **kw):
+        j = make_job(**kw)
+        o, s = j['out_dir'], os.path.join(j['out_dir'], 'substance')
+        os.makedirs(s, exist_ok=True)
+        self.files(j, tag)
+        return j
+
+    def files(self, j, tag):
+        o, s = j['out_dir'], os.path.join(j['out_dir'], 'substance')
+        for p in [os.path.join(o, 'obj_low.fbx')] + [os.path.join(s, 'obj_%s.png' % k) for k in ('AlbedoTransparency', 'MetallicSmoothness', 'Normal')]:
+            with open(p, 'w', encoding='utf-8') as f:
+                f.write(tag + os.path.basename(p))
+
+    def test_a_part_from_the_chat(self):
+        j = self.done_job()
+        os.makedirs(os.path.join(j['out_dir'], 'work'))
+        with open(os.path.join(j['out_dir'], 'work', 'glass.glb'), 'wb') as f:
+            f.write(self.GLB)
+        server.apply_actions(j, [{'type': 'add_part', 'summary': 'Cam eklendi',
+                                  'params': {'name': 'glass', 'file': 'work/glass.glb', 'kind': 'glass'}}])
+        self.assertEqual([p['name'] for p in server.public(j)['parts']], ['glass'])
+        self.assertEqual(server.public(j)['parts'][0]['file'], 'parts/glass.glb')
+        vs = server.versions.load(j['out_dir'])
+        self.assertEqual([(v['label'], v['by']) for v in vs], [('How it was before the history began', 'app'), ('Cam eklendi', 'claude')])
+        self.assertEqual(j['versions_n'], 2)
+        server.apply_actions(j, [{'type': 'add_part', 'params': {'name': 'glass', 'file': '../../x.glb'}}])
+        self.assertIn('Could not apply (add_part)', self.notes(j)[-1])
+        server.apply_actions(j, [{'type': 'remove_part', 'params': {'name': 'glass', 'label': 'Cam kaldırıldı'}}])
+        self.assertEqual(server.public(j)['parts'], [])
+        self.assertEqual(server.versions.load(j['out_dir'])[-1]['label'], 'Cam kaldırıldı')
+
+    def test_a_changed_low_from_the_chat(self):
+        j = self.done_job()
+        os.makedirs(os.path.join(j['out_dir'], 'work'))
+        with open(os.path.join(j['out_dir'], 'work', 'obj_low_new.fbx'), 'w') as f:
+            f.write('new low')
+        server.apply_actions(j, [{'type': 'use_mesh', 'summary': 'Kulp kaldırıldı', 'params': {'file': 'work/obj_low_new.fbx'}}])
+        self.assertEqual((j['status'], j['resume'], j['edit_from_fbx']), ('queued', 'edit_mesh', True))
+        self.assertEqual((j['change_label'], j['change_by']), ('Kulp kaldırıldı', 'claude'))
+        with open(os.path.join(j['out_dir'], 'edit', 'obj_low_edit.fbx')) as f:
+            self.assertEqual(f.read(), 'new low')
+        self.assertEqual(len(server.versions.load(j['out_dir'])), 1)                  # how it was before is kept
+        k = self.done_job()
+        server.apply_actions(k, [{'type': 'use_mesh', 'params': {'file': 'obj_low.png'}}])
+        self.assertIn('Could not apply (use_mesh)', self.notes(k)[-1])
+
+    def test_bring_a_version_back(self):
+        j = self.done_job('A', material={'oxide_amount': 0.5}, settings={'material': 'designer', 'faceLimit': 5000, 'sizeLog2': 12})
+        server.version_snapshot(j, 'First result', 'app')
+        self.files(j, 'B')
+        j['material'] = {'oxide_amount': 0.9}
+        server.version_snapshot(j, 'Material changed', 'you')
+
+        def fake_glb(low, albedo, ms, normal, out):
+            with open(out, 'w') as f:
+                f.write('glb of ' + open(low).read())
+            return out
+        with mock.patch.object(server, 'preview_glb', fake_glb):
+            v = server.versions_act(j, {'action': 'view', 'n': 1})
+            self.assertEqual(v['glb'], 'versions/v001/preview.glb')
+            r = server.versions_act(j, {'action': 'restore', 'n': 1})
+        self.assertEqual(r['current'], 1)
+        with open(os.path.join(j['out_dir'], 'obj_low.fbx')) as f:
+            self.assertEqual(f.read(), 'Aobj_low.fbx')
+        with open(os.path.join(j['out_dir'], 'obj_preview.glb')) as f:
+            self.assertEqual(f.read(), 'glb of Aobj_low.fbx')
+        self.assertEqual(j['material'], {'oxide_amount': 0.5})
+        self.assertIn('Back to version v001', self.notes(j)[-1])
+        self.assertEqual(len(server.versions.load(j['out_dir'])), 2)                   # the newer one is still there
+        with self.assertRaises(ValueError):
+            server.versions_act(self.done_job(status='pipeline'), {'action': 'restore', 'n': 1})
+
+    def test_the_first_change_keeps_how_it_was(self):
+        j = self.done_job()
+        server.schedule(j, 'material', from_chat=False)
+        self.assertEqual([v['label'] for v in server.versions.load(j['out_dir'])], ['How it was before the history began'])
+
+
+class Ben2Clean(AppTest):
+    """The free BEN2 cut-out in the clean bar: first in the list, also without Higgsfield; asks for the model when it is
+    missing; no paid job is recorded for an object made from it."""
+
+    def test_the_cut_out_is_first_and_needs_no_higgsfield(self):
+        with mock.patch.object(server.higgsfield_mcp, 'connected', lambda: False), \
+                mock.patch.object(server.ben2, 'find', lambda *a: ''):
+            r = server.clean_image({'action': 'price'})
+            self.assertEqual((r['default'], [m['id'] for m in r['models']]), ('ben2', ['ben2']))
+            self.assertEqual((r['models'][0]['credits'], r['models'][0]['ready']), (0, False))
+            with self.assertRaises(ValueError):
+                server.clean_image({'action': 'make', 'model': 'nano_banana_pro', 'image': PNG_URL})   # the redraw needs Higgsfield
+            with self.assertRaises(ValueError) as e:
+                server.clean_image({'action': 'make', 'model': 'ben2', 'image': PNG_URL})
+            self.assertIn('not on this computer', str(e.exception))
+
+    def test_a_cut_out_comes_back_as_a_free_clean_image(self):
+        with mock.patch.object(server.ben2, 'find', lambda *a: 'model.onnx'), \
+                mock.patch.object(server.ben2, 'cut', lambda data, m: (PNG, {'seconds': 1.0})):
+            r = server.clean_image({'action': 'make', 'model': 'ben2', 'image': PNG_URL})
+            self.assertEqual((r['model'], r['credits'], r['job']), ('ben2', 0, None))
+            self.assertTrue(r['image'].startswith('data:image/png;base64,'))
+            for bad in ('data:image/gif;base64,AAAA', ''):
+                with self.assertRaises(ValueError):
+                    server.clean_image({'action': 'make', 'model': 'ben2', 'image': bad})
+        j = server.new_job({'name': 'cut1', 'image': PNG_URL, 'clean': {'model': 'ben2', 'label': 'BEN2 cut-out', 'credits': 0, 'job': None}})
+        self.assertEqual(j['clean_image']['model'], 'ben2')
+        self.assertEqual(j.get('costs') or [], [])                                     # nothing paid for it
+        k = server.new_job({'name': 'cut2', 'image': PNG_URL, 'clean': {'model': 'nano_banana_pro', 'label': 'Nano Banana Pro', 'credits': 2, 'job': 'j1'}})
+        self.assertEqual([c['kind'] for c in k['costs']], ['higgsfield_image'])         # a redraw still counts
+
+    def test_the_model_download_is_started_only_when_missing(self):
+        with mock.patch.object(server.ben2, 'find', lambda *a: ''), mock.patch.object(server.ben2, 'start_download') as dl:
+            server.clean_image({'action': 'ben2_download'})
+        dl.assert_called_once()
+        with mock.patch.object(server.ben2, 'find', lambda *a: 'x.onnx'), mock.patch.object(server.ben2, 'start_download') as dl:
+            self.assertTrue(server.clean_image({'action': 'ben2_download'})['ready'])
+        dl.assert_not_called()
 
 
 class TextureImage(AppTest):
@@ -1848,7 +1972,7 @@ class EditByHand(Http):
     def test_state_in_public(self):
         j = self.finished()
         self.assertEqual(server.public(j)['edit'], {'mesh': False, 'paint': False, 'blender': {'file': False, 'new': False},
-                                                    'painter': {'file': False, 'new': False}})
+                                                    'painter': {'file': False, 'new': False}, 'zbrush': {'file': False, 'new': False}})
         p = server.edit_paths(j)
         self.assertEqual(p['blend'], os.path.join(j['out_dir'], 'edit', 'obj_low_edit.blend'))
         t = time.time() - 100

@@ -26,7 +26,8 @@
 # left where it is unless it is clearly off (low->high median above EDIT_ALIGN_PCT, e.g. moved as a whole): then it is
 # fitted like a separate low, with "as is" as one of the candidates. --no-align keeps it in place in every case.
 #
-# OUTSIDE LOW (2026-12-06): <high> <candidates/c<n>.glb|fbx> <out_dir> <name> --outside-low [--tex N]
+# OUTSIDE LOW (2026-12-06): <high> <candidates/c<n>.glb|fbx|obj> <out_dir> <name> --outside-low [--tex N]
+# (.obj: a ZBrush ZRemesher candidate, quads, no UVs: unwrapped here)
 # A low-poly that was not made from this high: a Tripo candidate (Smart Mesh, Tripo's retopology) or a file the user
 # downloaded from the Tripo website. It is always fitted onto the high (it comes in its own space), keeps its UVs when
 # it has them (otherwise it is unwrapped here), and gets the high's colour baked onto it like an edited low.
@@ -66,6 +67,8 @@ def import_model(path, label):
             bpy.ops.wm.fbx_import(filepath=path)       # Blender 4.5+ built-in importer
         except Exception:                               # noqa: BLE001
             bpy.ops.import_scene.fbx(filepath=path)
+    elif path.lower().endswith(".obj"):                # a ZBrush ZRemesher candidate (zbrush/)
+        bpy.ops.wm.obj_import(filepath=path)
     else:
         bpy.ops.import_scene.gltf(filepath=path)
     meshes = [o for o in bpy.data.objects if o not in before and o.type == "MESH"]

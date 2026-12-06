@@ -360,6 +360,38 @@ def painter_job(job_path, timeout_min, visible=False):
     return subprocess.run(cmd, creationflags=NOWIN).returncode
 
 
+ZBRUSH_OPEN = 'ZBrush is open: save your work there and close ZBrush, then try again.'
+
+
+def zbrush_open():
+    """Is a ZBrush running? A ZBrush job refuses to start then: a second ZBrush.exe could hand its script to the one
+    the user opened, and that one is never touched."""
+    p = subprocess.run(['tasklist', '/FO', 'CSV', '/NH'], capture_output=True, text=True, errors='replace',
+                       creationflags=NOWIN)
+    return '"zbrush.exe"' in (p.stdout or '').lower()
+
+
+def zbrush_job(script, job_path, timeout_min, visible=False):
+    """One ZBrush script job out of sight (2026-12-06): substance/run_hidden.py --zbrush, the same hidden desktop and
+    Job Object as Painter. The script reads job.json, writes done.json next to it and ends ZBrush. Returns the exit
+    code (0 = the job wrote ok)."""
+    exe = config().get('zbrush')
+    if not exe or not os.path.isfile(exe):
+        raise RuntimeError('ZBrush 2024 or newer was not found on this computer (install it, then "Check again" in the setup).')
+    if zbrush_open():
+        raise RuntimeError(ZBRUSH_OPEN)
+    args = ['--zbrush', os.path.abspath(script), '--job', os.path.abspath(job_path), '--timeout-min', str(timeout_min),
+            '--grace-s', '30'] + (['--visible'] if visible else [])
+    runner = os.environ.get('PROP_RUNNER')
+    if getattr(sys, 'frozen', False):          # inside MenaProp.exe, which carries run_hidden
+        cmd = [sys.executable, '--run-hidden'] + args
+    elif runner and os.path.isfile(runner):
+        cmd = [runner, '--run-hidden'] + args
+    else:
+        cmd = [sys.executable, os.path.join(HERE, 'substance', 'run_hidden.py')] + args
+    return subprocess.run(cmd, creationflags=NOWIN, capture_output=True, text=True, errors='replace').returncode
+
+
 def run_painter(job, job_dir, timeout_min, visible=False):
     """One hidden Painter job in its own folder; returns (exit code, done.json)."""
     if painter_open():

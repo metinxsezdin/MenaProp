@@ -12,9 +12,11 @@ import threading
 import time
 
 import notes
+import parts
 import tripo_agent
+import versions
 
-ACTIONS = ('set_material', 'rerun', 'regenerate', 'retexture', 'publish_prism')
+ACTIONS = ('set_material', 'rerun', 'regenerate', 'retexture', 'publish_prism', 'add_part', 'remove_part', 'use_mesh')
 PAID = ('regenerate', 'retexture')
 
 SCHEMA = {
@@ -153,6 +155,26 @@ Actions:
   Prism tools. params {"comment": short English/Turkish version note, optional "asset_path" (e.g. "Props/compass1"),
   "product" (e.g. "compass1_model")}; without them the last used / default ones are taken (state: prism_defaults).
   Use only when the user asks to send/publish it to Prism (or Unity through Prism). It needs a finished result.
+CHANGING THE MODEL ITSELF (free, done by YOU in Blender: "blender" in the app state; run it in the background with a
+Python script you write into work/, which you create in this folder). Any change the user asks for that the actions
+above cannot make goes one of these two ways, and the app then shows it in the 3D view and keeps it as a version:
+- add_part  (instant): a separate piece with its OWN material that is NOT baked: glass, a lamp light, a plain-coloured
+  piece, anything the generated model does not have. Import <name>_low.fbx (File > Import FBX, default settings) so you
+  see where the piece goes, model only the new piece in that same scene (same origin, scale and axes), give it its
+  material (glass: Principled BSDF, Transmission Weight 1, Roughness about 0.05, IOR 1.45, a light Base Color; light:
+  Emission), and export ONLY the piece as glTF Binary (.glb, default +Y up) to work/<part>.glb. Look at a render of it
+  before you add it. params {"name": "glass" (letters, digits, _), "file": "work/glass.glb", "kind": "glass" |
+  "emissive" | "colour" | "own", "label": one short line in the user's language saying what changed}. The same name
+  again replaces the part. Unity and Prism get it as its own mesh with its own material slot.
+- remove_part  (instant): params {"name": ..., "label": ...}. The parts there are listed in "parts" in the app state.
+- use_mesh  (a few minutes: colour bake, Painter bake, material and maps again): YOUR change of the low-poly itself
+  (reshape, remove or close something, fix a hole, change the polygon flow). Change a copy of <name>_low.fbx in Blender,
+  keep its UVs (unwrap only the changed area) and its scale and orientation, export the whole low as FBX to
+  work/<name>_low_new.fbx. params {"file": "work/<name>_low_new.fbx", "label": ...}. The texture is baked again from
+  the HD model, so never use it for NEW geometry the HD model does not have (it would get a wrong texture): that is a part.
+Every finished change (these, set_material, rerun, ...) becomes a version in the History tab, where the user can view
+any of them in 3D and bring one back; so say what changed in "label", and never overwrite the object's own result
+files: the app takes your files only through these actions.
 Rigging (bones so a part can open / turn / swing in Unity, animation clips): free, no generator, done by YOU in
 Blender with the scripts next to the instructions file named in the app state as "rigging_skill". When the user asks
 for it, READ that file first and follow it exactly; "blender" in the app state is the program to run. It is not an
@@ -182,7 +204,9 @@ def state_block(j, material_now):
           'material_plan': {k: (j.get('material_plan') or {}).get(k) for k in ('engine', 'look', 'reason', 'smart_material', 'layers')}
           if j.get('material_plan') else None,
           'notes_from_the_team': notes.open_for_claude(j.get('notes')) or None,
-          'rig': {k: (j.get('rig') or {}).get(k) for k in ('bones', 'clips', 'fbx')} if j.get('rig') else None}
+          'rig': {k: (j.get('rig') or {}).get(k) for k in ('bones', 'clips', 'fbx')} if j.get('rig') else None,
+          'parts': [{k: x.get(k) for k in ('name', 'kind', 'label')} for x in parts.load(parts.pdir(j['out_dir']))] if j.get('out_dir') else None,
+          'versions_latest': [{'n': v['n'], 'label': v.get('label'), 'by': v.get('by')} for v in versions.load(j['out_dir'])[-5:]] if j.get('out_dir') else None}
     return '[App state, not from the user: %s]' % json.dumps(st, ensure_ascii=False)
 
 

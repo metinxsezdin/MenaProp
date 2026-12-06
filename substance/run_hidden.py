@@ -1,5 +1,7 @@
 # Run one Substance Painter job out of sight, and make sure Painter is closed afterwards.
 #   python run_hidden.py --job <job.json> [--timeout-min 15] [--visible]
+#   python run_hidden.py --zbrush <script.py> --job <job.json> ...   the same for ZBrush (2026-12-06): ZBrush.exe -script
+#     <script.py> <job.json>; the script writes done.json next to job.json and ends ZBrush with sys.exit (zbrush/).
 # Called by run_prop.painter_job. Python standard library only (ctypes). The idea of a separate Windows desktop and of
 # PrintWindow screenshots comes from the hidden_painter tool in the dcc-mcp Painter adapter (MIT); this is our own code.
 #
@@ -131,6 +133,18 @@ def painter_exe():
     return os.path.normpath(exe)
 
 
+def zbrush_exe():
+    p = os.path.join(os.environ.get('LOCALAPPDATA', ''), 'PropPipeline', 'config.json')
+    try:
+        with open(p, encoding='utf-8-sig') as f:
+            exe = json.load(f).get('zbrush', '')
+    except (OSError, ValueError):
+        exe = ''
+    if not exe or not os.path.isfile(exe):
+        sys.exit('run_hidden: ZBrush not found in %s (open the MenaProp setup and check again)' % p)
+    return os.path.normpath(exe)
+
+
 def make_job_object():
     job = k32.CreateJobObjectW(None, None)
     if not job:
@@ -223,7 +237,9 @@ def main():
     ap.add_argument('--timeout-min', type=float, default=15)
     ap.add_argument('--grace-s', type=float, default=60)
     ap.add_argument('--visible', action='store_true', help='show Painter on the normal desktop (debugging)')
+    ap.add_argument('--zbrush', metavar='SCRIPT', help='run ZBrush with this script instead of Painter')
     a = ap.parse_args()
+    app = 'ZBrush' if a.zbrush else 'Painter'
 
     job_path = os.path.abspath(a.job)
     out_dir = os.path.dirname(job_path)
@@ -232,7 +248,7 @@ def main():
     root = os.environ.get('PROP_ROOT')
     tools = os.path.join(root, 'substance') if root and os.path.isfile(os.path.join(root, 'substance', 'prop_fakebake.py')) \
         else os.path.dirname(os.path.abspath(__file__))
-    exe = painter_exe()
+    exe = zbrush_exe() if a.zbrush else painter_exe()
     started = time.time()
 
     desk = None
@@ -249,8 +265,12 @@ def main():
         si.cb = ctypes.sizeof(si)
         if desktop_name:
             si.lpDesktop = 'WinSta0\\' + desktop_name
-        cmd = ctypes.create_unicode_buffer('"%s" --disable-modal-popup --disable-version-checking' % exe)
-        env = env_block({'PROP_JOB': job_path, 'PROP_TOOLS': tools})
+        if a.zbrush:
+            cmd = ctypes.create_unicode_buffer('"%s" -script "%s" "%s"' % (exe, os.path.abspath(a.zbrush), job_path))
+            env = env_block({})
+        else:
+            cmd = ctypes.create_unicode_buffer('"%s" --disable-modal-popup --disable-version-checking' % exe)
+            env = env_block({'PROP_JOB': job_path, 'PROP_TOOLS': tools})
         # cwd = Painter's own folder (from the package folder Painter would load the repo copy of the hook instead)
         if not k32.CreateProcessW(None, cmd, None, None, False, CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT,
                                   env, os.path.dirname(exe), ctypes.byref(si), ctypes.byref(pi)):
@@ -260,7 +280,7 @@ def main():
             k32.TerminateProcess(pi.hProcess, 1)                           # never leave an unguarded Painter behind
             raise OSError(err, 'AssignProcessToJobObject failed')
         k32.ResumeThread(pi.hThread)
-        log('Painter started %s (pid %d), job %s' % ('on a hidden desktop' if desktop_name else 'visibly', pi.dwProcessId, job_path))
+        log('%s started %s (pid %d), job %s' % (app, 'on a hidden desktop' if desktop_name else 'visibly', pi.dwProcessId, job_path))
 
         outcome = 'timeout'
         deadline = started + a.timeout_min * 60
@@ -273,20 +293,20 @@ def main():
                 break
 
         if outcome == 'done':
-            log('job finished, waiting up to %d s for Painter to close itself' % a.grace_s)
+            log('job finished, waiting up to %d s for %s to close itself' % (a.grace_s, app))
             if k32.WaitForSingleObject(pi.hProcess, int(a.grace_s * 1000)) == WAIT_TIMEOUT:
-                log('Painter did not close in time: closing it')
+                log('%s did not close in time: closing it' % app)
         elif outcome == 'exited':
-            log('Painter closed by itself')
+            log('%s closed by itself' % app)
             if not (os.path.isfile(done) and os.path.getmtime(done) >= started):
                 with open(done, 'w', encoding='utf-8') as f:
-                    json.dump({'ok': False, 'error': 'Painter exited before the job finished (crash or refused job)'}, f, indent=1)
+                    json.dump({'ok': False, 'error': '%s exited before the job finished (crash or refused job)' % app}, f, indent=1)
         else:
             shot = os.path.join(out_dir, time.strftime('hung_%H%M%S.png'))
             r = screenshot(pi.dwProcessId, shot, desktop_name)
             log('TIMEOUT after %s min: screenshot %s %s' % (('%g' % a.timeout_min), shot, r.get('ok') or r.get('err')))
             with open(done, 'w', encoding='utf-8') as f:
-                json.dump({'ok': False, 'error': 'timeout after %g min; Painter was closed' % a.timeout_min,
+                json.dump({'ok': False, 'error': 'timeout after %g min; %s was closed' % (a.timeout_min, app),
                            'screenshot': shot if r.get('ok') else ''}, f, indent=1)
     finally:
         # The guarantee: whatever happened above, nothing started for this job keeps running.
@@ -302,7 +322,7 @@ def main():
         k32.CloseHandle(job)
         if desk:
             u32.CloseDesktop(desk)
-        log('cleanup: %s' % ('all Painter processes closed' if left == 0 else 'WARNING %d process(es) still listed' % left))
+        log('cleanup: %s' % ('all %s processes closed' % app if left == 0 else 'WARNING %d process(es) still listed' % left))
     try:
         with open(done, encoding='utf-8') as f:
             d = json.load(f)

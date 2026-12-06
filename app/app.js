@@ -12,6 +12,7 @@ async function api(path, body) {
   return d;
 }
 let MASTER = {chat: [], busy: false, thinking: null};
+let VIEWV = null, HIST = {key: null, data: null, for: null};     // History tab: an old version in the 3D view, the list
 let JOBS = [], sel = localStorage.getItem('mp.sel') || null, keys = {}, drafts = {}, stick = true, loaded = false;
 const running = j => j.status === 'tripo' || j.status === 'pipeline';
 const current = () => JOBS.find(j => j.id === sel);
@@ -574,7 +575,7 @@ function candCard(j, m) {
   // low-poly candidates of one batch: pictures to pick from (free; the pick runs the pipeline again at that face count)
   const cs = (j.candidates || []).filter(c => (c.batch || 1) === (m.batch || 1));
   const busy = running(j) || j.status === 'queued' || j.cand_busy || j.away;
-  const from = {file: 'from your files · free', p1: 'Tripo Smart Mesh P1 · paid', p2: 'Tripo Smart Mesh P2 · paid', retopo: "Tripo's low-poly of the HD · paid"}[m.source] || "from this object's HD model · free";
+  const from = {file: 'from your files · free', zbrush: 'ZBrush ZRemesher, quads · free', p1: 'Tripo Smart Mesh P1 · paid', p2: 'Tripo Smart Mesh P2 · paid', retopo: "Tripo's low-poly of the HD · paid"}[m.source] || "from this object's HD model · free";
   return `<div class="card cands"><div class="h">Low-poly candidates<small>${from}</small></div>
     <div class="cgrid">${cs.map(c => `<figure class="${j.picked === c.n ? 'on' : ''}"><img src="${fileUrl(j, c.pic)}" data-zoom alt="" loading="lazy">
       <figcaption><b>#${c.n} · ${c.tris.toLocaleString('en-US')} tris</b>${c.origin ? `<small>${esc(c.origin)}</small>` : c.file && c.faces ? `<small>${c.faces.toLocaleString('en-US')} asked</small>` : ''}<button class="btn${j.picked === c.n ? '' : ' pri'}" data-pick="${c.n}"${busy || j.picked === c.n ? ' disabled' : ''}>${j.picked === c.n ? 'In use' : 'Use this one'}</button></figcaption></figure>`).join('')}</div></div>`;
@@ -585,6 +586,7 @@ function candDialog(j) {
     const ids = j.tripo || {}, hasImg = !!j.image, onTripo = !!(ids.high_model_id || ids.hd_model_id);
     const opts = [
       ['blender', "From this object's HD model", 'Made in Blender at each face count · free', true],
+      ['zbrush', 'ZBrush ZRemesher (quads)', ZBRUSH ? "Clean quad topology from this object's HD model: ZBrush runs out of sight (DynaMesh, then ZRemesher), about a minute per candidate · free" : 'ZBrush 2024 or newer was not found on this computer (install it, then Check again in the setup)', ZBRUSH],
       ['file', 'My own model files', '.glb / .fbx, for example downloaded from the Tripo website · free', true],
       ['p1', 'Tripo Smart Mesh P1', `A new model from the concept image, triangles. Its shape differs from the HD, so baked detail can smear · ${crd(PRICES.p1)} each`, hasImg],
       ['p2', 'Tripo Smart Mesh P2', `A new model from the concept image, quads. Its shape differs from the HD too · ${crd(PRICES.p2)} each (Tripo's website makes four for one price)`, hasImg],
@@ -791,7 +793,7 @@ $('shareSw').onchange = async () => {
   try { shareDraw(await api('/api/share', {on})); } catch (err) { $('shareSw').checked = !on; alert(err.message); }
 };
 // Export: the Unity FBX and its three maps into a folder the user picks (the way out for people without Prism)
-let PRISM = true, EXPORT_FOLDER = '';
+let PRISM = true, EXPORT_FOLDER = '', ZBRUSH = false;
 async function exportTo(j) {
   let folder;
   try { const a = window.pywebview && window.pywebview.api; if (a && a.pick_folder) folder = await a.pick_folder(); } catch (e) { /* typing the path still works */ }
@@ -1128,8 +1130,9 @@ function resetNew() {
   $('drop').querySelectorAll('img').forEach(x => x.remove()); $('file').value = '';
   $('dropBig').textContent = 'Drop your concept image here'; $('dropHint').textContent = 'One object per image · PNG, JPG or WebP · up to 20 MB';
 }
-// ---------------- clean prop image: a concept with a scene behind it, redrawn alone on white (Higgsfield, asked each time)
-let CLEAN = {models: null, model: 'nano_banana_pro', busy: false, meta: null, concept: null, original: null};
+// ---------------- clean prop image: a concept with a scene behind it, made clean before Tripo (asked each time):
+// cut out on this computer by BEN2 (free, the pixels are kept; the default), or redrawn alone on white by a Higgsfield model
+let CLEAN = {models: null, model: 'ben2', busy: false, meta: null, concept: null, original: null};
 function bgCheck(src) {            // is the image's border one even colour (a clean background)? true / false
   return new Promise(done => {
     const im = new Image();
@@ -1152,7 +1155,7 @@ function bgCheck(src) {            // is the image's border one even colour (a c
 function cleanReset() { CLEAN.meta = null; CLEAN.concept = null; CLEAN.original = null; $('cleanBar').hidden = true; $('cleanBar').innerHTML = ''; }
 async function cleanOffer(src) {
   cleanReset();
-  if (batch.length > 1 || !HF_DIRECT) return;
+  if (batch.length > 1) return;                    // BEN2 needs no Higgsfield: the bar comes without it too
   if (await bgCheck(src)) return;
   CLEAN.original = src;
   cleanDraw('offer');
@@ -1160,24 +1163,51 @@ async function cleanOffer(src) {
 }
 function cleanDraw(state, extra) {
   const bar = $('cleanBar'); bar.hidden = false;
-  const ms = CLEAN.models || [{id: 'nano_banana_pro', label: 'Nano Banana Pro'}];
+  const ms = CLEAN.models || [{id: 'ben2', label: 'Cut out (BEN2)', credits: 0, free: true}];
   const cur = ms.find(m => m.id === CLEAN.model) || ms[0];
+  const opt = m => m.free ? `${esc(m.label)} · free, keeps the image${m.ready === false ? ' (first time: a one-time download)' : ''}` : `Redraw: ${esc(m.label)}${m.credits != null ? ' · ≈ ' + m.credits + ' credits' : ''}`;
   if (state === 'offer') bar.innerHTML = `<div class="ct"><b>This image has a background.</b> A clean prop image on white usually gives Tripo a better model.</div>
-    <div class="cr"><select id="cleanModel" data-native>${ms.map(m => `<option value="${m.id}"${m.id === CLEAN.model ? ' selected' : ''}>${esc(m.label)}${m.credits != null ? ' · ≈ ' + m.credits + ' credits' : ''}</option>`).join('')}</select>
-    <button class="btn pri" id="cleanGo">Make a clean image</button><button class="link" id="cleanNo">Keep this one</button></div>`;
-  if (state === 'busy') bar.innerHTML = `<div class="ct"><span class="spin"></span> ${esc(cur.label)} is making the clean image… (about a minute)</div>`;
-  if (state === 'pick') bar.innerHTML = `<div class="ct"><b>Which image should Tripo use?</b> ${esc(extra.label)}${extra.credits != null ? ' · ≈ ' + extra.credits + ' Higgsfield credits' : ''}</div>
+    <div class="cr"><select id="cleanModel" data-native>${ms.map(m => `<option value="${m.id}"${m.id === CLEAN.model ? ' selected' : ''}>${opt(m)}</option>`).join('')}</select>
+    <button class="btn pri" id="cleanGo">${cur.free ? 'Cut it out' : 'Make a clean image'}</button><button class="link" id="cleanNo">Keep this one</button></div>`;
+  if (state === 'busy') bar.innerHTML = `<div class="ct"><span class="spin"></span> ${cur.free ? 'BEN2 is cutting the prop out… (seconds on the graphics card, about 20 s without one)' : esc(cur.label) + ' is making the clean image… (about a minute)'}</div>`;
+  if (state === 'download') bar.innerHTML = `<div class="ct"><span class="spin"></span> Downloading the BEN2 model, once: ${extra}</div>`;
+  if (state === 'pick') bar.innerHTML = `<div class="ct"><b>Which image should Tripo use?</b> ${esc(extra.label)}${extra.model === 'ben2' ? ` · free · ${(+extra.seconds || 0).toFixed(1)} s on the ${extra.device === 'GPU' ? 'graphics card' : 'processor'}` : extra.credits != null ? ' · ≈ ' + extra.credits + ' Higgsfield credits' : ''}</div>
     <div class="cpick"><figure data-cpick="orig"><img src="${CLEAN.original}" alt=""><figcaption>Original</figcaption></figure><figure data-cpick="clean" class="on"><img src="${extra.image}" alt=""><figcaption>Clean</figcaption></figure></div>
     <div class="cr"><button class="btn pri" id="cleanUse">Use the clean image</button><button class="link" id="cleanKeep">Keep the original</button></div>`;
   if (state === 'error') bar.innerHTML = `<div class="ct bad">${esc(extra)}</div><div class="cr"><button class="btn" id="cleanRetry">Try again</button><button class="link" id="cleanNo">Keep this one</button></div>`;
 }
+// BEN2's model file (212.6 MB): on this computer or the project drive already, or downloaded once after a yes
+async function ben2Ready() {
+  let st = await api('/api/clean', {action: 'ben2_status'});
+  if (st.ready) return true;
+  if (st.state !== 'downloading' && !await uiConfirm(`Download the BEN2 cut-out model once?\n\nBEN2_Base.onnx, ${st.size_mb} MB, from Hugging Face (PramaLLC/BEN2, MIT licence). It is kept on this computer; every cut-out after that is free and runs here.`, 'Download')) return false;
+  CLEAN.busy = true;
+  try {
+    if (st.state !== 'downloading') st = await api('/api/clean', {action: 'ben2_download'});
+    while (!st.ready && st.state === 'downloading') {
+      cleanDraw('download', `${Math.round(st.got / 1048576)} of ${st.size_mb} MB`);
+      await new Promise(r => setTimeout(r, 1000));
+      st = await api('/api/clean', {action: 'ben2_status'});
+    }
+    if (!st.ready) { cleanDraw('error', 'The BEN2 model could not be downloaded: ' + (st.error || 'unknown error')); return false; }
+    (CLEAN.models || []).forEach(x => { if (x.free) x.ready = true; });
+    return true;
+  } finally { CLEAN.busy = false; }
+}
+$('cleanBar').addEventListener('change', e => {
+  if (e.target.id !== 'cleanModel') return;
+  CLEAN.model = e.target.value;
+  const m = (CLEAN.models || []).find(x => x.id === CLEAN.model) || {}, b = $('cleanGo');
+  if (b) b.textContent = m.free ? 'Cut it out' : 'Make a clean image';
+});
 $('cleanBar').addEventListener('click', async e => {
   const t = e.target.closest('button, figure'); if (!t || CLEAN.busy) return;
   if (t.id === 'cleanNo') { cleanReset(); return; }
   if (t.id === 'cleanGo' || t.id === 'cleanRetry') {
     const sel = $('cleanModel'); if (sel) CLEAN.model = sel.value;
     const m = (CLEAN.models || []).find(x => x.id === CLEAN.model) || {label: CLEAN.model};
-    if (!await uiConfirm(`Make a clean prop image with ${m.label}?\n\n${m.credits != null ? '≈ ' + m.credits + ' Higgsfield credits. ' : ''}The object is redrawn alone on a white background with the same shapes and colours; you then pick the original or the clean one.`, 'Make it')) return;
+    if (m.free && !await ben2Ready()) return;
+    if (!m.free && !await uiConfirm(`Make a clean prop image with ${m.label}?\n\n${m.credits != null ? '≈ ' + m.credits + ' Higgsfield credits. ' : ''}The object is redrawn alone on a white background with the same shapes and colours; you then pick the original or the clean one.`, 'Make it')) return;
     CLEAN.busy = true; cleanDraw('busy');
     try {
       const body = hfId ? {action: 'make', model: CLEAN.model, higgsfield_id: hfId} : {action: 'make', model: CLEAN.model, image};
@@ -1197,7 +1227,7 @@ $('cleanBar').addEventListener('click', async e => {
     const d = $('drop'); d.querySelectorAll('img').forEach(x => x.remove());
     const im = new Image(); im.src = image; im.alt = ''; d.prepend(im);
     $('dropHint').textContent = 'Clean image (' + r.label + ') · click or drop a new image to change it';
-    $('cleanBar').innerHTML = `<div class="ct ok">Using the clean image made by ${esc(r.label)}. The original is kept next to it.</div>`;
+    $('cleanBar').innerHTML = `<div class="ct ok">Using the ${r.model === 'ben2' ? 'BEN2 cut-out' : 'clean image made by ' + esc(r.label)}. The original is kept next to it.</div>`;
     validate();
   }
 });
@@ -1445,16 +1475,18 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('hfp').
 function renderView() {
   const j = current();
   const glb = j && j.files && j.files.glb ? fileUrl(j, j.files.glb) : null;
+  if (VIEWV && (!j || VIEWV.id !== j.id)) viewOld(null);              // another object: back to the latest
   if (window.viewer) {
     const msg = !j ? 'Select an object' : running(j) || j.status === 'queued' ? 'Running…' : 'This object has no 3D model';
-    const vk = glb || msg;
-    if (keys.view !== vk) { keys.view = vk; glb ? window.viewer.show(glb) : window.viewer.clear(msg); }
+    const partUrls = glb ? (j.parts || []).map(p => fileUrl(j, p.file)) : [];
+    const vk = VIEWV ? 'old:' + VIEWV.id + ':' + VIEWV.n : (glb ? glb + '|' + partUrls.join('|') : msg);
+    if (keys.view !== vk) { keys.view = vk; VIEWV ? window.viewer.show(VIEWV.glb, VIEWV.parts) : glb ? window.viewer.show(glb, partUrls) : window.viewer.clear(msg); }
     window.viewer.info();                                  // the full viewer's chip, inspector and stats follow the object
   }
   const st = j ? stats(j) : [];
   const sh = st.map(x => `<span>${x}</span>`).join('');
   if (keys.vstats !== sh) { $('vstats').innerHTML = sh; $('vstats').hidden = !sh; keys.vstats = sh; }
-  renderGallery(j); renderMaterial(j); renderLog(j); renderPrismTab(j); renderEdit(j); renderNotes(j);
+  renderGallery(j); renderMaterial(j); renderLog(j); renderPrismTab(j); renderEdit(j); renderNotes(j); renderHistory(j);
   // master chat: the panel shows every object instead of one object's tabs
   const all = sel === 'master';
   if (keys.allMode !== all) {
@@ -1480,6 +1512,7 @@ function showTab(t) {
   document.querySelectorAll('#vtabs [data-tab]').forEach(b => b.classList.toggle('on', b.dataset.tab === t));
   document.querySelectorAll('#view [data-pane]').forEach(p => p.hidden = p.dataset.pane !== t);
   if (t === 'log') { const pane = $('logpanel').parentElement; pane.scrollTop = pane.scrollHeight; }
+  if (t === 'history' && typeof current === 'function' && current()) { keys.hist = null; renderHistory(current()); }
   window.dispatchEvent(new Event('resize'));
 }
 $('vtabs').addEventListener('click', e => { const b = e.target.closest('[data-tab]'); if (b) showTab(b.dataset.tab); });
@@ -1589,6 +1622,74 @@ document.addEventListener('keydown', e => {
   }
 });
 $('appNotesBtn').onclick = openAppNotes;
+// ---------------- History: every finished change is a version (app/versions.py); view one in 3D, bring one back
+const BY = {you: 'You', claude: 'Claude', app: 'App'};
+function viewOld(v) {                    // v: {id, n, label, glb, parts} or null for the latest
+  VIEWV = v; keys.view = null; keys.hist = null;
+  for (const id of ['vOld', 'fvOld']) {
+    const bar = $(id); bar.hidden = !v;
+    if (v) bar.querySelector('span').textContent = `Viewing v${String(v.n).padStart(3, '0')} · ${v.label}`;
+  }
+  renderView();
+}
+async function histLoad(j, force) {
+  const k = j.id + '|' + (j.versions_n || 0) + '|' + (j.finished || 0);
+  if (!force && HIST.key === k) return;
+  HIST.key = k;
+  try { HIST.data = await api(`/api/jobs/${j.id}/versions`, {action: 'list'}); HIST.for = j.id; }
+  catch (e) { HIST.data = {error: e.message}; HIST.for = j.id; }
+  keys.hist = null; renderHistory(current());
+}
+function renderHistory(j) {
+  const pane = $('histpanel');
+  if (!j) { pane.innerHTML = '<div class="empty">Select an object</div>'; return; }
+  if (vtab === 'history') histLoad(j);
+  const d = HIST.for === j.id ? HIST.data : null, busy = running(j) || j.status === 'queued';
+  const parts = j.parts || [];
+  const k = j.id + JSON.stringify(d) + JSON.stringify(parts) + (VIEWV ? VIEWV.n : '') + busy;
+  if (keys.hist === k) return;
+  keys.hist = k;
+  const ph = parts.length ? `<div class="hsec">Separate parts <small>own material, not baked; in the 3D view, Unity and Prism</small></div>
+    <div class="hparts">${parts.map(p => `<div class="hpart"><b>${esc(p.name)}</b><small>${esc(p.kind || '')}${p.label && p.label !== p.name ? ' · ' + esc(p.label) : ''} · ${esc(BY[p.by] || p.by || '')}</small><button class="link" data-premove="${esc(p.name)}"${busy ? ' disabled' : ''}>Remove</button></div>`).join('')}</div>` : '';
+  let body;
+  if (!d) body = '<div class="empty">Reading the history…</div>';
+  else if (d.error) body = `<div class="empty">${esc(d.error)}</div>`;
+  else if (!d.versions.length) body = `<div class="empty">No versions yet. From the next change on (a material, a re-run, your edit, a change the object's Claude makes) every result is kept here.</div>`;
+  else body = `<div class="hlist">${d.versions.map(v => `<div class="hver${v.current ? ' cur' : ''}${VIEWV && VIEWV.n === v.n ? ' viewing' : ''}">
+      ${v.thumb ? `<img src="${fileUrl(j, v.thumb)}" alt="" loading="lazy" data-zoom>` : '<span class="ph"></span>'}
+      <div class="hmeta"><div><b>v${String(v.n).padStart(3, '0')}</b>${v.current ? ' <span class="htag">In use</span>' : ''}${v.pinned ? ' <span class="htag pin">Kept</span>' : ''}</div>
+        <div class="hlabel">${esc(v.label)}</div><small>${esc(BY[v.by] || v.by || '')} · ${ago(v.t)} · ${(v.size / 1048576).toFixed(0)} MB</small></div>
+      <div class="hacts"><button class="btn" data-hview="${v.n}" title="Show it in the 3D view (made on the first look, a few seconds)">View</button>${v.current ? '' : `<button class="btn" data-hrestore="${v.n}"${busy ? ' disabled' : ''} title="Make it the object's result again (the current one stays in the history)">Bring back</button>`}
+        <button class="link" data-hpin="${v.n}" data-on="${v.pinned ? 0 : 1}" title="${v.pinned ? 'Let it go when it gets old' : 'Never remove it'}">${v.pinned ? 'Unpin' : 'Pin'}</button></div></div>`).join('')}</div>
+    <div class="hfoot">The newest ${d.keep} versions and the pinned ones are kept (about 60 MB each at 4K).</div>`;
+  pane.innerHTML = ph + body;
+}
+$('histpanel').addEventListener('click', async e => {
+  const j = current(); if (!j) return;
+  const b = e.target.closest('button'); if (!b || b.disabled) return;
+  try {
+    if (b.dataset.hview) {
+      const n = +b.dataset.hview;
+      if (VIEWV && VIEWV.n === n) { viewOld(null); return; }
+      b.disabled = true; b.textContent = 'Making…';
+      const r = await api(`/api/jobs/${j.id}/versions`, {action: 'view', n});
+      const v = HIST.data.versions.find(x => x.n === n) || {label: ''};
+      viewOld({id: j.id, n, label: v.label, glb: fileUrl(j, r.glb), parts: r.parts.map(p => fileUrl(j, p))});
+    } else if (b.dataset.hrestore) {
+      const n = +b.dataset.hrestore;
+      if (!await uiConfirm(`Bring back v${String(n).padStart(3, '0')}?\n\nIts low-poly, maps, parts and material values become the object's result again (free, a few seconds). What it is now stays in the history.`, 'Bring back')) return;
+      b.disabled = true; b.textContent = 'Bringing back…';
+      HIST.data = await api(`/api/jobs/${j.id}/versions`, {action: 'restore', n}); HIST.for = j.id;
+      viewOld(null); stick = true; await refresh();
+    } else if (b.dataset.hpin) {
+      HIST.data = await api(`/api/jobs/${j.id}/versions`, {action: 'pin', n: +b.dataset.hpin, on: b.dataset.on === '1'}); HIST.for = j.id; keys.hist = null; renderHistory(j);
+    } else if (b.dataset.premove) {
+      if (!await uiConfirm(`Remove the part "${b.dataset.premove}"?\n\nIt leaves the 3D view, Unity and Prism; it stays in the earlier versions.`, 'Remove')) return;
+      await api(`/api/jobs/${j.id}/parts`, {action: 'remove_part', name: b.dataset.premove}); stick = true; await refresh();
+    }
+  } catch (err) { alert(err.message); keys.hist = null; renderHistory(j); }
+});
+['vOld', 'fvOld'].forEach(id => $(id).addEventListener('click', e => { if (e.target.closest('[data-vlatest]')) viewOld(null); }));
 function renderGallery(j) {
   let h = '<div class="empty">Select an object</div>';
   if (j) {
@@ -1633,7 +1734,7 @@ function renderEdit(j) {
   if (on) {
     const tool = (t, label) => `<button data-edit="${t}:open">${label}</button>` + (ed[t] && ed[t].new ? `<button class="pri" data-edit="${t}:apply" title="Take the saved ${label.slice(8)} file back and run the rest again (free)">Use edit</button>` : '');
     const st = (show, text, t, tip) => show ? `<span class="st">${text} <button class="link" data-edit="${t}:revert" title="${tip}">reset</button></span>` : '';
-    h = `<span class="lbl">Edit by hand</span>${tool('blender', 'Open in Blender')}${tool('painter', 'Open in Painter')}`
+    h = `<span class="lbl">Edit by hand</span>${tool('blender', 'Open in Blender')}${ZBRUSH ? tool('zbrush', 'Open in ZBrush') : ''}${tool('painter', 'Open in Painter')}`
       + st(ed.mesh, 'Your mesh', 'blender', 'Back to the automatic low (free re-run)') + st(ed.paint, 'Hand-painted', 'painter', 'Back to the Designer material');
   }
   if (keys.edit !== h) { $('vedit').innerHTML = h; $('vedit').hidden = !h; keys.edit = h; }
@@ -1813,7 +1914,7 @@ window.mpViewInfo = () => {
   const pv = prismVersion(j), img = k => f[k] ? fileUrl(j, f[k]) : '';
   return {id: j.id, name: j.name, path: ap.slice(0, -1).join(' / ') || 'Props',
     thumb: img('input') || img('preview'), backdrop: img('preview') || img('input'),
-    engine: eng, engineLabel: f.maps || f.glb ? ENGINE_LABEL[eng] + (pv ? ' · ' + pv : '') : '',
+    engine: eng, engineLabel: f.maps || f.glb ? ENGINE_LABEL[eng] + (j.versions_n ? ' · v' + String(j.versions_n).padStart(3, '0') : '') + (pv ? ' · Prism ' + pv : '') : '',
     look: eng === 'auto' ? (p.engine === 'layers' ? 'its own Painter layers' : p.engine === 'smart' ? p.smart_material || '' : p.engine === 'designer' ? 'Designer' : '') : '',
     busy: running(j) || j.status === 'queued', stats: stats(j), mat: eng === 'designer' ? matNow(j) : null,
     canPrism: !!(PRISM && j.status === 'done' && f.glb)};
@@ -1902,7 +2003,7 @@ async function refresh() {
   try {
     const st = await api('/api/state');
     $('ver').textContent = 'v' + st.version;
-    JOBS = st.jobs; loaded = true; MATP = st.material_params || {}; if (st.prices && JSON.stringify(st.prices) !== JSON.stringify(PRICES)) { PRICES = st.prices; setMode(mode); } renderSpend(st.costs_month || {}); renderCredits(st.credits); APP_NOTES = st.app_notes || []; archSet(st.archived); APP_NOTES_SHARED = !!st.app_notes_shared; renderAppNotes(); MASTER = st.master || MASTER; if (st.unity) UNITY = st.unity; if (PRISM !== (st.prism_available !== false)) { PRISM = st.prism_available !== false; keys = {}; } EXPORT_FOLDER = st.export_folder || ''; shareDraw(st.share || {}); if (st.claude) CLAUDE = st.claude; hfDirect(!!st.higgsfield_direct); chips(st);
+    JOBS = st.jobs; loaded = true; MATP = st.material_params || {}; if (st.prices && JSON.stringify(st.prices) !== JSON.stringify(PRICES)) { PRICES = st.prices; setMode(mode); } renderSpend(st.costs_month || {}); renderCredits(st.credits); APP_NOTES = st.app_notes || []; archSet(st.archived); APP_NOTES_SHARED = !!st.app_notes_shared; renderAppNotes(); MASTER = st.master || MASTER; if (st.unity) UNITY = st.unity; if (PRISM !== (st.prism_available !== false)) { PRISM = st.prism_available !== false; keys = {}; } EXPORT_FOLDER = st.export_folder || ''; ZBRUSH = !!st.zbrush; shareDraw(st.share || {}); if (st.claude) CLAUDE = st.claude; hfDirect(!!st.higgsfield_direct); chips(st);
     if (HUNYUAN !== !!st.hunyuan || HUNYUAN_MODEL !== st.hunyuan_model) { HUNYUAN = !!st.hunyuan; HUNYUAN_MODEL = st.hunyuan_model || ''; setMode(mode); }
     if (st.prism_lib && st.prism_lib.rev !== PLIB.rev) loadLibrary(false);
     if (sel !== 'new' && sel !== 'master' && !/^(asset|cmp):/.test(sel || '') && !current()) sel = JOBS.length ? 'master' : 'new';

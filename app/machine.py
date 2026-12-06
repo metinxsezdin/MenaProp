@@ -27,7 +27,9 @@ LINKS = {'blender': 'https://www.blender.org/download/',
          'claude': 'https://claude.com/product/claude-code',
          'git': 'https://git-scm.com/download/win',
          'prism': 'https://prism-pipeline.com/downloads/',
-         'hunyuan': 'https://www.tencentcloud.com/products/tokenhub'}
+         'hunyuan': 'https://www.tencentcloud.com/products/tokenhub',
+         'zbrush': 'https://www.maxon.net/en/zbrush'}
+ZBRUSH_MIN = (2024,)          # the first ZBrush with Python (zbrush.commands), which the app's ZBrush scripts need
 
 
 # ------------------------------------------------------------------ finding programs
@@ -89,7 +91,7 @@ def manual(key):
 
 
 def locate(key, path):
-    """Remember where the user says a program is. key: blender / painter / designer. Raises ValueError when the file
+    """Remember where the user says a program is. key: blender / painter / designer / zbrush. Raises ValueError when the file
     is not that program."""
     path = os.path.normpath(str(path or '').strip().strip('"'))
     name = os.path.basename(path).lower()
@@ -103,7 +105,9 @@ def locate(key, path):
         raise ValueError('Pick blender.exe.')
     elif key == 'painter' and 'painter' not in name:
         raise ValueError('Pick Adobe Substance 3D Painter.exe.')
-    elif key not in ('blender', 'painter', 'designer'):
+    elif key == 'zbrush' and name != 'zbrush.exe':
+        raise ValueError('Pick ZBrush.exe.')
+    elif key not in ('blender', 'painter', 'designer', 'zbrush'):
         raise ValueError('unknown program')
     cfg = read_config()
     cfg['manual'] = dict(cfg.get('manual') or {}, **{key: path.replace('\\', '/')})
@@ -145,6 +149,19 @@ def find_sbsrender():
     for s in STEAM:
         dirs += glob.glob(os.path.join(s, '*Substance 3D Designer*'))
     return _newest(os.path.join(d, 'sbsrender.exe') for d in dirs)
+
+
+def find_zbrush():
+    """ZBrush 2024 or newer (Maxon's installer: Program Files/Maxon ZBrush <year>/ZBrush.exe)."""
+    env = os.environ.get('PROP_ZBRUSH')
+    if env and os.path.isfile(env):
+        return env
+    if manual('zbrush'):
+        return manual('zbrush')
+    dirs = _installed('ZBrush') + glob.glob(os.path.join(PF, 'Maxon ZBrush*')) + glob.glob(os.path.join(PF, 'Pixologic', 'ZBrush*'))
+    exe = _newest(os.path.join(d, 'ZBrush.exe') for d in dirs)
+    v = file_version(exe) if exe else ()
+    return exe if exe and (not v or v[:1] >= ZBRUSH_MIN) else ''
 
 
 def find_prism():
@@ -206,7 +223,8 @@ def write_config(root):
     startup = os.path.join(documents(), 'Adobe', 'Adobe Substance 3D Painter', 'python', 'startup')
     cfg = {'inbox': fwd(inbox), 'runs': fwd(runs), 'painter': fwd(painter),
            'painter_version': '.'.join(str(n) for n in file_version(painter)[:3]) if painter else '',
-           'blender': fwd(find_blender()), 'sbsrender': fwd(find_sbsrender()), 'startup': fwd(startup),
+           'blender': fwd(find_blender()), 'sbsrender': fwd(find_sbsrender()), 'zbrush': fwd(find_zbrush()),
+           'startup': fwd(startup),
            'package': fwd(root), 'machine': os.environ.get('COMPUTERNAME', ''),
            'written': time.strftime('%Y-%m-%d %H:%M')}
     for k in ('artifact_slug', 'artifact_url', 'doc_url', 'repo_url', 'manual'):       # kept: set by hand / by Locate
@@ -328,7 +346,7 @@ def _act(aid, label, primary=False):
 def checklist(root, hunyuan_ready, unity, higgsfield, skipped):
     """The first-run rows. state: ready / missing / checking; optional rows: ready / off (not set up) / later."""
     cfg = read_config()
-    if not cfg.get('runs') or 'sbsrender' not in cfg:      # first start, or a config written before Designer was looked up
+    if not cfg.get('runs') or 'sbsrender' not in cfg or 'zbrush' not in cfg:   # first start, or an older config
         cfg = write_config(root)
     refresh_slow()
     ok = lambda p: bool(p and os.path.isfile(p))          # noqa: E731
@@ -400,5 +418,10 @@ def checklist(root, hunyuan_ready, unity, higgsfield, skipped):
                     'Connected' if higgsfield else 'Pick concept images from your Higgsfield projects.',
                     [] if higgsfield else [_act('higgsfield', 'Connect', True), _act('later:higgsfield', 'Later')],
                     'Concept images'))
+    z = cfg.get('zbrush')
+    opt.append(_row('zbrush', 'ZBrush', 'ready' if ok(z) else ('later' if 'zbrush' in skipped else 'off'),
+                    '.'.join(str(n) for n in file_version(z)[:3]) or 'Found' if ok(z) else 'Quad low-poly candidates (ZRemesher). 2024 or newer.',
+                    [] if ok(z) else [_act('locate:zbrush', 'Locate…', True), _act('link:zbrush', 'Get ZBrush'), _act('later:zbrush', 'Later')],
+                    'Quad low-poly'))
     return {'required': req, 'optional': opt, 'ready': all(r['state'] == 'ready' for r in req),
             'checking': any(r['state'] == 'checking' for r in req)}

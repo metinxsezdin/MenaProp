@@ -50,6 +50,8 @@ def load(src):
             bpy.ops.wm.fbx_import(filepath=src)
         except Exception:  # noqa: BLE001  older Blender
             bpy.ops.import_scene.fbx(filepath=src)
+    elif src.lower().endswith(".obj"):                 # a ZBrush ZRemesher candidate (zbrush/)
+        bpy.ops.wm.obj_import(filepath=src)
     else:
         bpy.ops.import_scene.gltf(filepath=src)
     new = [o for o in bpy.data.objects if o not in before]

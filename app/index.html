@@ -109,10 +109,11 @@
           <button id="vReset" title="Centre the camera">Centre</button>
         </div>
         <div class="vmsg" id="vMsg">Select an object</div>
+        <div class="vold" id="vOld" hidden><span></span><button type="button" data-vlatest>Back to the latest</button></div>
       </div>
     <div class="vcard">
     <nav class="vtabs" id="vtabs">
-      <button data-tab="mat" id="tabMat">Material</button><button data-tab="img">Images</button><button data-tab="prism">Prism</button><button data-tab="3d">Details</button><button data-tab="notes" id="tabNotes">Notes</button><button data-tab="log">Log</button>
+      <button data-tab="mat" id="tabMat">Material</button><button data-tab="img">Images</button><button data-tab="prism">Prism</button><button data-tab="3d">Details</button><button data-tab="notes" id="tabNotes">Notes</button><button data-tab="history">History</button><button data-tab="log">Log</button>
     </nav>
     <div class="vpane scroll" data-pane="3d">
       <div class="vstats" id="vstats"></div>
@@ -123,6 +124,7 @@
     <div class="vpane scroll" data-pane="prism" hidden><div id="prismpanel"></div></div>
     <div class="vpane scroll" data-pane="log" hidden><div id="logpanel"></div></div>
     <div class="vpane scroll" data-pane="notes" hidden><div id="notespanel"></div></div>
+    <div class="vpane scroll" data-pane="history" hidden><div id="histpanel"></div></div>
     <div class="vpane scroll" data-pane="all" hidden><div id="allpanel"></div></div>
     <button class="vopen" id="vFull" title="The model and its panel over the whole window">Open full viewer</button>
     </div>
@@ -135,6 +137,7 @@
   <div class="fvbg" id="fvBg"></div><div class="fvvig"></div>
   <div class="fvstage" id="fvStage"></div>
   <div class="fvmsg" id="fvMsg" hidden></div>
+  <div class="vold fvold" id="fvOld" hidden><span></span><button type="button" data-vlatest>Back to the latest</button></div>
   <div class="fvlabels" id="fvLabels"></div>
   <div class="fvtl">
     <button class="glass round" id="fvBack" title="Back (Esc)"><svg class="i" viewBox="0 0 24 24"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg></button>

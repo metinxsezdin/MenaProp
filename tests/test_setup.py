@@ -47,10 +47,23 @@ class SetupTests(unittest.TestCase):
     def test_checklist_rows(self):
         d = server.setup_state()
         self.assertEqual([r['id'] for r in d['required']], ['blender', 'painter', 'designer', 'magick', 'claude', 'generator'])
-        self.assertEqual([r['id'] for r in d['optional']], ['prism', 'unity', 'higgsfield'])
+        self.assertEqual([r['id'] for r in d['optional']], ['prism', 'unity', 'higgsfield', 'zbrush'])
         self.assertEqual({r['id']: r['state'] for r in d['required']}['claude'], 'ready')
         self.assertFalse(d['ready'])                      # the test config has no Blender / Painter
         self.assertTrue(all(r['state'] in ('ready', 'off', 'later') for r in d['optional']))
+
+    def test_zbrush_row_locate_and_later(self):
+        rows = {r['id']: r for r in server.setup_state()['optional']}
+        self.assertEqual(rows['zbrush']['state'], 'off')                       # optional: never blocks the setup
+        self.assertIn('locate:zbrush', [a['id'] for a in rows['zbrush']['actions']])
+        self.assertEqual({r['id']: r['state'] for r in server.setup_act({'id': 'later:zbrush'}, 0)['optional']}['zbrush'], 'later')
+        d = tempfile.mkdtemp(prefix='menaprop_zb_')
+        exe = os.path.join(d, 'ZBrush.exe')
+        open(exe, 'w').close()
+        machine.locate('zbrush', exe)
+        self.assertEqual(machine.manual('zbrush').lower(), exe.replace('\\', '/').lower())
+        with mock.patch.dict(os.environ, {'PROP_ZBRUSH': exe}):
+            self.assertEqual(machine.find_zbrush(), exe)
 
     def test_missing_claude_blocks_the_generator_row(self):
         machine.SLOW.update(claude='missing', tripo='no-claude')

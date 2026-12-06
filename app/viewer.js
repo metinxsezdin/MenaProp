@@ -573,20 +573,25 @@ renderer.setAnimationLoop(now => {
 });
 
 window.viewer = {
-  show(url) {
+  // url: the object's preview GLB; partUrls: its separate parts (glass, ...; app/parts.py), each a GLB with its own
+  // material, placed in the same space as the low. A part that fails to load is left out, the object still shows.
+  show(url, partUrls = []) {
     const id = ++loadId;
     msg.textContent = 'Loading…'; msg.style.display = 'flex';
     note = 'Loading…'; $('fvMsg').textContent = note; $('fvMsg').hidden = false;
-    new GLTFLoader().load(url, gltf => {
+    const load = u => new Promise((res, rej) => new GLTFLoader().load(u, res, undefined, rej));
+    Promise.all([load(url)].concat(partUrls.map(u => load(u).catch(() => null)))).then(([gltf, ...extra]) => {
       if (id !== loadId) return;
       drop(); THUMBS.clear();
-      model = gltf.scene; scene.add(model);
+      model = gltf.scene;
+      extra.filter(Boolean).forEach(p => { p.scene.traverse(o => { o.userData.part = true; }); model.add(p.scene); });
+      scene.add(model);
       box = new THREE.Box3().setFromObject(model);
       model.traverse(o => { if (o.isMesh) original.set(o, o.material); });
       collect(); helpers(); resize(); frame(model); applyMode(); visuals();
       msg.style.display = 'none'; $('fvMsg').hidden = true; lastFrame = -1;
       statsDraw(); renderPane();
-    }, undefined, err => {
+    }).catch(err => {
       if (id !== loadId) return;
       msg.textContent = note = 'Could not load the model: ' + (err && err.message || err);
       $('fvMsg').textContent = note;

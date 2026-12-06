@@ -12,8 +12,15 @@ $envDir = Join-Path $env:LOCALAPPDATA 'PropPipeline\buildenv'
 $py = Join-Path $envDir 'Scripts\python.exe'
 if (-not (Test-Path $py)) {
     python -m venv $envDir
-    & $py -m pip install --disable-pip-version-check -q pyinstaller pywebview
 }
+# every build (nothing happens when they are there): PyInstaller + pywebview, and onnxruntime + numpy + Pillow for
+# the BEN2 cut-out (app/ben2.py), which runs on this computer. onnxruntime-directml (the GPU through DirectML, falls
+# back to the CPU; 1.24.4 is its newest release) and the plain onnxruntime are the same module: never both.
+if ((& $py -m pip list --disable-pip-version-check --format=freeze) -match '^onnxruntime==') {
+    & $py -m pip uninstall -y -q onnxruntime
+}
+& $py -m pip install --disable-pip-version-check -q pyinstaller pywebview onnxruntime-directml==1.24.4 numpy==2.4.6 pillow==12.2.0
+if ($LASTEXITCODE -ne 0) { throw "pip install failed ($LASTEXITCODE)" }
 $work = Join-Path $env:LOCALAPPDATA 'PropPipeline\build'
 & $py -m PyInstaller --noconfirm --clean --windowed --name MenaProp `
     --distpath $DistPath --workpath $work --specpath $work `
@@ -34,7 +41,7 @@ $work = Join-Path $env:LOCALAPPDATA 'PropPipeline\build'
     --add-data "$(Join-Path $PSScriptRoot 'fonts');app/fonts" `
     --add-data "$(Join-Path $PSScriptRoot 'vendor');app\vendor" `
     --paths $PSScriptRoot --paths $root --paths (Join-Path $root 'substance') `
-    --hidden-import server --hidden-import tripo_agent --hidden-import chat --hidden-import hunyuan3d --hidden-import higgsfield_mcp --hidden-import unity_agent --hidden-import machine --hidden-import installed --hidden-import winctl --hidden-import shared --hidden-import run_prop --hidden-import run_hidden `
+    --hidden-import server --hidden-import tripo_agent --hidden-import chat --hidden-import hunyuan3d --hidden-import higgsfield_mcp --hidden-import unity_agent --hidden-import machine --hidden-import installed --hidden-import winctl --hidden-import shared --hidden-import run_prop --hidden-import run_hidden --hidden-import ben2 --hidden-import onnxruntime --hidden-import numpy --hidden-import PIL `
     (Join-Path $PSScriptRoot 'main.py')
 if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed ($LASTEXITCODE)" }
 $exe = Join-Path $DistPath 'MenaProp\MenaProp.exe'

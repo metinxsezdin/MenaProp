@@ -32,6 +32,7 @@ Built-in rules: the low-poly face limit is 500 to 50000 (5000 by default); the r
 | Git for Windows | Claude Code on Windows uses its Bash | |
 | Prism 2.1.4.3 | the library and publishing | found in `C:\Program Files\Prism Pipeline\v*` (the old `C:\Program Files\Prism2` is only a fallback) |
 | Unity with the Prism package (optional) | import and "Unity has vNNNN" status | `com.prism.unity` 0.3.0 (repo `prism_unity_plugin`, branch `prism-2.1.4.3`) |
+| ZBrush 2024 or newer (optional) | quad low-poly candidates (ZRemesher), "Open in ZBrush" | found in `C:\Program Files\Maxon ZBrush <year>\`; elsewhere: Locate… on the setup screen or `PROP_ZBRUSH`. Its Python (`zbrush.commands`) came with 2024 |
 
 Python is **not** needed by the installed app. It is needed only to run from source or to build.
 
@@ -78,6 +79,8 @@ before more work is spent, and mark what is approved.
   clay + wireframe picture of both sides; **Use this one** runs the free part of the pipeline again with it.
   - *From this object's HD model*: up to six face counts (500 to 50000; Tripo's own candidates 20000 at most), made with the pipeline's own geometry code
     (`tripo/candidates.py`). Free; a minute or two. A pick sets the object's face limit.
+  - *ZBrush ZRemesher (quads)*: up to six face counts, clean quad topology made from the HD model by ZBrush out of
+    sight (see "ZBrush" below). Free; about a minute per candidate. A pick makes that mesh the low-poly like a file.
   - *My own model files*: up to six `.glb` / `.fbx` files, for example what you generated and downloaded on the Tripo
     website. Free. A pick makes that file the low-poly: it is fitted onto the HD model, unwrapped if it has no UVs,
     and gets the HD's colour and bakes (`prepare_pair.py --outside-low`).
@@ -119,6 +122,33 @@ before more work is spent, and mark what is approved.
 - Not in the app: texturing a picked Smart Mesh on Tripo itself, nc's normal recipe and smart material (those are in
   his Painter scripts, which changed the same files as this branch).
 
+## ZBrush
+
+Optional (2026-12-06): ZBrush 2024 or newer, found by the setup check (config key `zbrush`; older configs look it up
+once by themselves). ZBrush is run with its own command line, `ZBrush.exe -script <script.py> <job.json>`, and the
+scripts in `zbrush/` use its Python (`zbrush.commands`). A ZBrush you opened yourself is never used: while one is
+running, both ZBrush actions say "close ZBrush" and do nothing.
+
+- **ZBrush ZRemesher candidates** (Low-poly candidates…): the HD goes to ZBrush as one OBJ (`zbrush/hd_to_obj.py`),
+  and ZBrush runs on a hidden desktop like Painter (`substance/run_hidden.py --zbrush`, the same Job Object that
+  closes it whatever happens, timeout with a screenshot). `zbrush/zb_remesh.py` first fuses the model with DynaMesh
+  (resolution 256, 512 above 20000 faces): a Tripo HD is hundreds of separate pieces and ZRemesher gives every piece a
+  minimum, so without it 5000 asked gave 39,556. Then ZRemesher per face count, with up to two corrected passes while
+  it misses by more than 20 %. The result is one piece, quads, in the HD's place; it has no UVs, so the pipeline
+  unwraps it. Measured on paidtest (995k-face HD): 2000 / 5000 asked -> 1,887 / 5,301 quads in 112 s; picked, fitted
+  (95 % of points within 0.26 % of the model size), baked, 15 Painter checks passed.
+- **Open in ZBrush** (Details tab, Edit by hand): the object's low (with its UVs) opens in a visible ZBrush, on the
+  canvas in Edit mode (press F to frame it), with a **ZScript > MenaProp Save** button that writes
+  `edit/<name>_low_zb.obj`. **Use edit** takes it back: with its UVs it is an edited low (colour baked from the HD),
+  without UVs (after a ZRemesher or DynaMesh in ZBrush) it is fitted and unwrapped like a candidate. Reset goes back to
+  the automatic low, as for Blender.
+- Not yet: the patch bay has no ZBrush socket (the setup list has the row); the "charts" unwrapper handles triangles
+  only, so a quad low without UVs is unwrapped with Smart UV Project (more islands); sculpting the HD itself in
+  ZBrush (its colour texture would have to travel with it).
+- Tried on 2026-12-06: candidates and their pick in a test app, "Use edit" with a low saved by ZBrush (UVs kept,
+  version "Mesh edited in ZBrush"), the edit script itself in a hidden ZBrush (the low on the canvas in Edit mode,
+  exported with all its UVs). Not tried: the visible "Open in ZBrush" click on a user's screen.
+
 ## Clean prop image (before Tripo)
 
 When the concept image has a scene behind it (its border is not one even colour), the New object page offers
@@ -130,6 +160,26 @@ The clean image goes to Tripo; the original stays as `input/<name>_concept.*`, a
 object's paid jobs. Uses the app's Higgsfield connection, which may make only this (`higgsfield_mcp.WRITE`).
 Tried on 2026-12-06 with the lotus ship (sea, sky, reflections and sparks gone, about 35 seconds). Results vary
 between runs (one put a light grey background and completed the hull under the water line), which is why you pick.
+
+**Cut out (BEN2, free)** comes first in that list and is the default; it is there also without Higgsfield. BEN2
+(Background Erase Network 2, Prama LLC, MIT licence; `app/ben2.py`) finds the prop on this computer and cuts it out:
+the pixels of the prop stay as they are (nothing is redrawn), it is cropped, centred on a square white canvas with a
+small margin (at most 2048 px) and shown next to the original to pick, like the redraw. Free, no Higgsfield credits,
+nothing recorded as paid. It runs on the graphics card through DirectML (the app bundles `onnxruntime-directml`
+1.24.4): about 0.5 s per image on an RTX 3080 Ti after a 3-4 s model load on the first cut, the same mask as on the
+processor. A computer whose graphics card DirectML cannot use does it on the processor instead (about 20 s on a Ryzen 5
+5600). The bar says which was used and how long it took. An image where it finds no prop (less than 0.2 % of it) is
+refused with a message, never cut at random.
+- The model file `BEN2_Base.onnx` (212.6 MB, Hugging Face `PramaLLC/BEN2`) is looked for in the Prism project's
+  `00_Pipeline/MenaProp/models/` (put one copy there for the team), then in `%LOCALAPPDATA%\PropPipeline\models\`.
+  When it is in neither, the first "Cut it out" asks before downloading it there once (progress in the bar; its
+  sha256 is checked, a half or wrong file is never used).
+- It runs with onnxruntime(-directml) + numpy + Pillow (no PyTorch), bundled in MenaProp.exe (`app/build_exe.ps1`
+  installs them in the build env; the plain `onnxruntime` is removed there, the two cannot be installed together). `MenaProp.exe --ben2 <image>
+  <out.png>` makes one cut-out from the command line (a check; it writes `<out.png>.json` with the time and the box).
+- Tried on 2026-12-06: real concepts (lotus ship, compass, lantern), the lotus pasted on a cluttered texture sheet (cut
+  out cleanly), noise and a flat colour (refused), the packaged exe's `--ben2`, and the New object page in a test app
+  (cut-out, "Use the clean image", the download question).
 
 ## Material: Claude decides, Painter (nc's method) or Designer sliders
 
@@ -198,6 +248,33 @@ was moved and offers **Undo**. One move takes everything along, all or nothing (
   a Prism project with a different folder layout.
 - Tried on 2026-12-06 on copies of the test Prism project and of the Unity project's compass1 files (move, Prism read
   back with all versions, undo). Not tried: with the Unity editor open on the real project, on the shared drive.
+
+## Changes by the object's Claude, separate parts and the version history
+
+**Any change you ask the object's Claude for** (in the object's chat) is made by that Claude itself, in Blender, and
+comes back into the app in one of two ways (`app/chat.py`, `app/server.py` `parts_act`):
+- **A separate part** (`add_part` / `remove_part`, instant): a piece with its own material that is not baked: glass in
+  a lantern, a light, a plain-coloured piece, anything the generated model does not have. Claude models it in the same
+  space as the low (`<name>_low.fbx` imported), gives it its material (glass: Principled BSDF with Transmission) and
+  exports only that piece as GLB; the app keeps it in `<run>/parts/<part>.glb` (+ `parts.json`, `app/parts.py`).
+  - the 3D view shows it with the object (glass as real transparent glass);
+  - the Unity FBX (Prism and "Export to a folder") takes it as its own mesh `<name>_<part>` with its own material slot
+    `<name>_<part>_mat` (no maps; in Unity give a glass part a URP Lit material with Surface Type Transparent). It is
+    not in the LODs or the collider.
+- **A changed low-poly** (`use_mesh`, a few minutes): Claude changes a copy of the low (reshape, remove, close, fix) and
+  the app runs it through the "Use edit" loop: colour bake, Painter bake, material and maps again, free. Not for new
+  geometry the HD model does not have (it would get a wrong texture): that is a part.
+- The History tab lists the parts with a Remove button.
+
+**Version history** (History tab, `app/versions.py`): every change that finishes (a run, a material change, your edit
+in Blender / Painter, a change the object's Claude made, a part) leaves a copy of the result in `<run>/versions/vNNN/`:
+the low, the three Unity maps, the bake inputs (AO, curvature, base colour), the renders, `pair.json`, `summary.json`,
+the parts, and the material values / engine / plan of that time. Before the first change of an older object, how it was
+is kept as v001. Each row: picture, what changed, who (You / Claude / App), when, size; **View** shows it in the 3D view
+(its GLB is made on the first look, about 15 s; a bar says "Viewing vNNN · Back to the latest"), **Bring back** makes
+it the result again (free, seconds; what it is now stays in the history), **Pin** keeps it for good. The newest 15 and
+the pinned ones are kept (about 60 MB each at 4K); older copies are removed. The full viewer's chip shows the version
+in use. Prism versions are separate: a version here becomes a Prism version only when it is sent to Prism.
 
 ## Archive and delete
 

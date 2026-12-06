@@ -3,6 +3,7 @@
 # The same exe also runs the pipeline steps the app starts, so a machine needs no separate Python:
 #   MenaProp.exe --run-prop <run_prop.py arguments>     (one job after the Tripo step)
 #   MenaProp.exe --run-hidden <run_hidden.py arguments> (Substance Painter on a hidden desktop)
+#   MenaProp.exe --ben2 <image> <out.png>              (one BEN2 cut-out, a check; app/ben2.py)
 import os
 import sys
 
@@ -20,7 +21,7 @@ def _with_root():
 
 
 def dispatch():
-    for flag, module in (('--run-prop', 'run_prop'), ('--run-hidden', 'run_hidden')):
+    for flag, module in (('--run-prop', 'run_prop'), ('--run-hidden', 'run_hidden'), ('--ben2', 'ben2')):
         if len(sys.argv) > 1 and sys.argv[1] == flag:
             server = _with_root()
             os.environ.setdefault('PROP_ROOT', server.ROOT)

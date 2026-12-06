@@ -58,6 +58,9 @@ import material_agent  # noqa: E402
 import archive  # noqa: E402
 import deletes  # noqa: E402
 import trash  # noqa: E402
+import ben2  # noqa: E402
+import versions  # noqa: E402
+import parts  # noqa: E402
 from run_prop import MATERIAL_PARAMS, material_values, painter_open, PAINTER_OPEN, TRIPO_HOSTS  # noqa: E402
 import run_prop  # noqa: E402
 
@@ -191,9 +194,19 @@ def costs_month():
 def config():
     try:
         with open(CFG, encoding='utf-8') as f:
-            return json.load(f)
+            d = json.load(f)
     except (OSError, ValueError):
         return machine.write_config(ROOT)          # first start on this computer: find the programs once
+    if isinstance(d, dict) and 'zbrush' not in d:   # a config from before ZBrush was looked up (2026-12-06): once
+        d['zbrush'] = machine.find_zbrush().replace('\\', '/')
+        try:
+            tmp = CFG + '.tmp'
+            with open(tmp, 'w', encoding='utf-8') as f:
+                json.dump(d, f, ensure_ascii=False, indent=1)
+            os.replace(tmp, CFG)
+        except OSError:
+            pass
+    return d
 
 
 def tripo_status(force=False):
@@ -303,7 +316,7 @@ def new_job(d):
     with LOCK:
         JOBS.insert(0, j)
     save_jobs()
-    if j.get('clean_image'):                         # the clean image was paid before the object existed
+    if j.get('clean_image') and j['clean_image'].get('model') != 'ben2':   # paid before the object existed (BEN2: free)
         c = d['clean'].get('credits')
         cost_add(j, 'higgsfield_image', dedupe=False, price=float(c) if isinstance(c, (int, float)) else None)
     if hold:
@@ -681,8 +694,9 @@ def smart_material_file():
     return None
 
 
-def run_pipeline(j, high_url=None, material_only=False, edit_low=None, painter_project=None, painter_prep=None):
-    """edit_low / painter_project / painter_prep: the manual fix loop (see edit_paths)."""
+def run_pipeline(j, high_url=None, material_only=False, edit_low=None, painter_project=None, painter_prep=None, outside_low=None):
+    """edit_low / painter_project / painter_prep: the manual fix loop (see edit_paths). outside_low: a low without UVs
+    (a ZBrush edit after ZRemesher), fitted and unwrapped like a picked candidate."""
     s = j['settings']
     update(j, status='pipeline', step='Rebuilding the material' if material_only else 'Preparing the models')
     head = [sys.executable, '--run-prop'] if FROZEN else [sys.executable, '-I', os.path.join(ROOT, 'run_prop.py')]
@@ -713,7 +727,7 @@ def run_pipeline(j, high_url=None, material_only=False, edit_low=None, painter_p
         else:                                  # objects made before 2026-12-06 keep the Designer material they had
             cmd += ['--material', 'designer']
     src = os.path.join(j['out_dir'], 'source')
-    pick = None if (material_only or painter_prep or painter_project or edit_low) else low_pick(j)
+    pick = None if (material_only or painter_prep or painter_project or edit_low or outside_low) else low_pick(j)
     if material_only:
         cmd += ['--material-only']
         keep_before(j)
@@ -733,6 +747,9 @@ def run_pipeline(j, high_url=None, material_only=False, edit_low=None, painter_p
         cmd += ['--high-file', os.path.join(src, hs[0])]
     if edit_low:                           # the user's Blender edit is the low (same HD as before)
         cmd += ['--low-file', edit_low, '--edited-low']
+        keep_before(j)
+    elif outside_low:                      # the user's ZBrush edit without UVs: fitted and unwrapped
+        cmd += ['--low-file', outside_low, '--outside-low']
         keep_before(j)
     elif pick:                             # a picked Tripo candidate / imported file is the low
         cmd += ['--low-file', pick, '--outside-low']
@@ -784,9 +801,9 @@ def run_pipeline(j, high_url=None, material_only=False, edit_low=None, painter_p
 # made by a hidden Painter run) -> its three Unity maps replace the material.
 # j['edit']: 'mesh' / 'paint' while the low / the maps are the user's; '<file>_made' / '<file>_used': the edit file's
 # time when made / last used, so "Use edit" shows only after the user saved it.
-EDIT_TOOLS = ('blender', 'painter')
+EDIT_TOOLS = ('blender', 'painter', 'zbrush')
 EDIT_ACTIONS = ('open', 'apply', 'revert')
-EDIT_KINDS = ('edit_prep', 'edit_mesh', 'edit_paint')
+EDIT_KINDS = ('edit_prep', 'edit_mesh', 'edit_paint', 'edit_zbrush')
 EDIT_OPENING = set()             # job ids whose Blender file is being made right now
 DETACHED = getattr(subprocess, 'DETACHED_PROCESS', 0) | getattr(subprocess, 'CREATE_NEW_PROCESS_GROUP', 0)
 
@@ -798,7 +815,10 @@ class EditRefused(Exception):
 def edit_paths(j):
     d, n = os.path.join(j['out_dir'], 'edit'), j['name']
     return {'dir': d, 'blend': os.path.join(d, n + '_low_edit.blend'), 'fbx': os.path.join(d, n + '_low_edit.fbx'),
-            'spp': os.path.join(d, n + '_paint.spp')}
+            'spp': os.path.join(d, n + '_paint.spp'),
+            # ZBrush (2026-12-06): the low as OBJ with its UVs goes in, the user's "MenaProp Save" writes zobj
+            'zsrc': os.path.join(d, n + '_low_zb_src.obj'), 'zobj': os.path.join(d, n + '_low_zb.obj'),
+            'zjob': os.path.join(d, 'zbrush_open.json'), 'zdone': os.path.join(d, 'zbrush_opened.json')}
 
 
 def mtime(p):
@@ -812,7 +832,7 @@ def edit_state(j):
     """For the UI: which edit file exists, whether it was saved since it was made / last used, what is in use."""
     e, p = j.get('edit') or {}, edit_paths(j)
     out = {'mesh': bool(e.get('mesh')), 'paint': bool(e.get('paint'))}
-    for tool, key in (('blender', 'blend'), ('painter', 'spp')):
+    for tool, key in (('blender', 'blend'), ('painter', 'spp'), ('zbrush', 'zobj')):
         t = mtime(p[key])
         last = max(e.get(key + '_made') or 0, e.get(key + '_used') or 0)
         out[tool] = {'file': t is not None, 'new': bool(t and t > last + 1)}
@@ -851,7 +871,7 @@ def edit_after_run(j, want):
             update(j, edit={k: v for k, v in e.items() if k != 'paint'})
         return
     update(j, edit={k: v for k, v in e.items() if k not in ('mesh', 'paint')})
-    edit_shelve(j, ['blend', 'spp'])
+    edit_shelve(j, ['blend', 'spp', 'zsrc', 'zobj'])
 
 
 def edit_launch(exe, path):
@@ -892,19 +912,50 @@ def blender_open(j, exe):
         EDIT_OPENING.discard(j['id'])
 
 
+def zbrush_open_edit(j, exe):
+    """Thread: the low as OBJ with its UVs (zbrush/hd_to_obj.py --uv, made again when the low is newer), then a
+    visible ZBrush with zbrush/zb_edit.py: the low on the canvas and a "ZScript > MenaProp Save" button that writes
+    edit/<name>_low_zb.obj. ZBrush stays open for the user (detached)."""
+    p = edit_paths(j)
+    try:
+        low = os.path.join(j['out_dir'], '%s_low.fbx' % j['name'])
+        os.makedirs(p['dir'], exist_ok=True)
+        if not os.path.isfile(p['zsrc']) or os.path.getmtime(p['zsrc']) < os.path.getmtime(low):
+            blender = config().get('blender') or ''
+            r = subprocess.run([blender, '--background', '--factory-startup', '--python', os.path.join(ROOT, 'zbrush', 'hd_to_obj.py'),
+                                '--', low, p['zsrc'], '--uv'], capture_output=True, text=True, encoding='utf-8', errors='replace',
+                               creationflags=NOWIN, timeout=600)
+            if not os.path.isfile(p['zsrc']) or not re.search(r'^OBJ \d+', r.stdout or '', re.M):
+                raise RuntimeError('the low could not be prepared for ZBrush: %s' % (r.stdout + r.stderr).strip()[-200:])
+        if run_prop.zbrush_open():
+            raise RuntimeError(run_prop.ZBRUSH_OPEN)
+        fwd = lambda x: os.path.abspath(x).replace('\\', '/')        # noqa: E731
+        with open(p['zjob'], 'w', encoding='utf-8') as f:
+            json.dump({'in': fwd(p['zsrc']), 'out': fwd(p['zobj']), 'done': fwd(p['zdone'])}, f, indent=1)
+        subprocess.Popen([exe, '-script', os.path.join(ROOT, 'zbrush', 'zb_edit.py'), p['zjob']], cwd=os.path.dirname(exe),
+                         close_fds=True, creationflags=DETACHED)
+        update(j, edit=dict(j.get('edit') or {}, zobj_made=mtime(p['zobj']) or 0))
+        log(j, 'ZBrush opened with the low (edit/%s)' % os.path.basename(p['zsrc']))
+        chat_note(j, 'ZBrush opens with the low-poly (F frames it). Edit it, press ZScript > MenaProp Save, then "Use edit" here.')
+    except Exception as e:  # noqa: BLE001  the click must always get an answer in the chat
+        chat_note(j, 'Could not open ZBrush: %s' % str(e)[:300])
+    finally:
+        EDIT_OPENING.discard(j['id'])
+
+
 def edit_action(j, tool, action):
     """POST /api/jobs/<id>/edit. Returns a short text for the UI (or raises ValueError)."""
     if tool not in EDIT_TOOLS or action not in EDIT_ACTIONS:
-        raise ValueError('tool must be blender or painter; action open, apply or revert.')
+        raise ValueError('tool must be blender, painter or zbrush; action open, apply or revert.')
     partial_guard(j)
     if j['status'] != 'done':
         raise ValueError('Edit by hand works on a finished object.')
     if not os.path.isfile(os.path.join(j['out_dir'], '%s_low.fbx' % j['name'])):
         raise ValueError('This object has no finished result.')
     cfg, p, e = config(), edit_paths(j), j.get('edit') or {}
-    exe = cfg.get('blender' if tool == 'blender' else 'painter') or ''
+    exe = cfg.get(tool) or ''
     if action == 'revert':
-        if tool == 'blender':
+        if tool in ('blender', 'zbrush'):
             if not e.get('mesh'):
                 raise ValueError('The low is the automatic one already.')
             schedule(j, 'pipeline', from_chat=False)
@@ -916,7 +967,21 @@ def edit_action(j, tool, action):
             chat_note(j, 'Back to the Designer material.')
         return 'queued'
     if not os.path.isfile(exe):
-        raise ValueError('%s not found on this computer.' % ('Blender' if tool == 'blender' else 'Substance Painter'))
+        raise ValueError('%s not found on this computer.' % {'blender': 'Blender', 'painter': 'Substance Painter', 'zbrush': 'ZBrush 2024 or newer'}[tool])
+    if action == 'open' and tool == 'zbrush':
+        if run_prop.zbrush_open():
+            raise ValueError(run_prop.ZBRUSH_OPEN)
+        if j['id'] in EDIT_OPENING:
+            return 'opening'
+        EDIT_OPENING.add(j['id'])
+        threading.Thread(target=zbrush_open_edit, args=(j, exe), daemon=True).start()
+        return 'opening'
+    if action == 'apply' and tool == 'zbrush':
+        if not os.path.isfile(p['zobj']):
+            raise ValueError('Nothing saved from ZBrush yet: press ZScript > MenaProp Save in ZBrush first.')
+        schedule(j, 'edit_zbrush', from_chat=False)
+        chat_note(j, 'Using your ZBrush edit: new colour bake, Painter bake and material.')
+        return 'queued'
     if action == 'open':
         if tool == 'blender':
             if j['id'] in EDIT_OPENING:
@@ -977,12 +1042,32 @@ def run_edit(j, kind):
         if kind == 'edit_mesh':
             update(j, status='pipeline', step='Blender: reading your edit')
             used = mtime(p['blend'])
-            blender_export(j)
+            if j.pop('edit_from_fbx', False):      # the object's Claude gave an FBX (action use_mesh)
+                if not os.path.isfile(p['fbx']):
+                    raise EditRefused('The mesh file from the chat is gone.')
+            else:
+                blender_export(j)
             run_pipeline(j, edit_low=p['fbx'])
             e = {k: v for k, v in (j.get('edit') or {}).items() if k != 'paint'}
             update(j, edit=dict(e, mesh={'t': now_ms()}, blend_used=used))
-            edit_shelve(j, ['spp'])             # a Painter copy holds the old low
+            edit_shelve(j, ['spp', 'zsrc', 'zobj'])     # a Painter copy and a ZBrush file hold the old low
             text = 'Your mesh is in: new colour bake, Painter bake and material.'
+        elif kind == 'edit_zbrush':
+            update(j, status='pipeline', step='Reading your ZBrush edit')
+            if not os.path.isfile(p['zobj']):
+                raise EditRefused('Nothing saved from ZBrush: press ZScript > MenaProp Save there first.')
+            used = mtime(p['zobj'])
+            with open(p['zobj'], 'rb') as f:
+                uv = b'\nvt ' in f.read()      # ZRemesher / DynaMesh in ZBrush drop the UVs: then it is unwrapped again
+            log(j, 'ZBrush edit: %s' % ('with its UVs' if uv else 'no UVs (it is unwrapped again)'))
+            if uv:
+                run_pipeline(j, edit_low=p['zobj'])
+            else:
+                run_pipeline(j, outside_low=p['zobj'])
+            e = {k: v for k, v in (j.get('edit') or {}).items() if k != 'paint'}
+            update(j, edit=dict(e, mesh={'t': now_ms(), 'tool': 'zbrush'}, zobj_used=used))
+            edit_shelve(j, ['spp', 'blend'])    # a Painter copy and a Blender file hold the old low
+            text = 'Your ZBrush mesh is in: new colour bake, Painter bake and material.'
         else:
             if painter_open():
                 raise EditRefused(PAINTER_OPEN)
@@ -992,6 +1077,7 @@ def run_edit(j, kind):
             text = 'Your paint is in.'
         update(j, status='done', step='Done', error='', finished=now_ms())
         log(j, 'Done')
+        version_snapshot(j, j.pop('change_label', None) or VLABEL.get(kind, 'Change'), j.pop('change_by', None) or 'you', kind)
         chat_add(j, 'result', text, finished=j['finished'])
     except EditRefused as ex:
         if j.get('status') == 'canceled':
@@ -1005,6 +1091,131 @@ def run_edit(j, kind):
         update(j, status='failed', step='Error', error=str(ex)[:600], finished=now_ms())
         log(j, 'ERROR: %s' % ex)
         chat_note(j, 'The run failed: %s' % str(ex)[:300])
+
+
+# ------------------------------------------------------------------ version history (app/versions.py)
+# Every change that finishes leaves a copy of the result in <run>/versions/vNNN/; the History tab views one in 3D and
+# brings one back. The label says what changed, "by" who asked for it: you (the app's own buttons), claude (the
+# object's chat) or app (automatic).
+VLABEL = {'material': 'Material changed', 'pipeline': 'Made again (no credits)', 'paid': 'New model or texture (paid)',
+          'edit_mesh': 'Mesh edited in Blender', 'edit_zbrush': 'Mesh edited in ZBrush', 'edit_paint': 'Painted in Painter', None: 'First result', '': 'First result'}
+
+
+def version_state(j):
+    s = j.get('settings') or {}
+    return {'material': j.get('material') or {}, 'material_plan': j.get('material_plan'), 'edit': j.get('edit'),
+            'engine': s.get('material'), 'faceLimit': s.get('faceLimit'), 'sizeLog2': s.get('sizeLog2')}
+
+
+def version_snapshot(j, label=None, by=None, kind=''):
+    """Keep the current result as a new version (nothing when it equals the newest one). Never fails a run."""
+    if label is None:
+        label = j.pop('change_label', None)
+    if by is None:
+        by = j.pop('change_by', None)
+    try:
+        e = versions.snapshot(j['out_dir'], j['name'], label or 'Change', by or 'app', kind, version_state(j))
+    except OSError as ex:
+        log(j, 'The version was not kept: %s' % ex)
+        return None
+    if e:
+        log(j, 'Version v%03d kept: %s' % (e['n'], e['label']))
+        update(j, versions_n=e['n'])                     # the History tab reads its list again
+    return e
+
+
+def version_baseline(j):
+    """Before the first change of an object made before the history existed: keep what it is now."""
+    if j.get('status') in ('done', 'failed', 'canceled') and not versions.load(j['out_dir']):
+        version_snapshot(j, 'How it was before the history began', 'app', 'baseline')
+
+
+def change_note(j, label, by):
+    """What the next finished run is about, for its version (the label of a chat action, a button, ...)."""
+    j['change_label'], j['change_by'] = str(label)[:200], by
+
+
+def preview_glb(low, albedo, ms, normal, out_glb):
+    """The viewer's GLB from a low and its three Unity maps (as run_prop does it): glTF metal/rough = G roughness
+    (1 - smoothness), B metallic."""
+    cfg = config()
+    mr = out_glb[:-4] + '_metalrough.png'
+    w = subprocess.run(['magick', 'identify', '-format', '%w', ms], capture_output=True, text=True, creationflags=NOWIN).stdout.strip()
+    if not w.isdigit():
+        raise RuntimeError('The maps of this version cannot be read.')
+    r = subprocess.run(['magick', '-size', '%sx%s' % (w, w), 'xc:black', '(', ms, '-alpha', 'extract', '-negate', ')',
+                        '(', ms, '-alpha', 'off', '-channel', 'R', '-separate', '+channel', ')', '-combine',
+                        '-define', 'png:color-type=2', mr], capture_output=True, text=True, creationflags=NOWIN)
+    if r.returncode != 0:
+        raise RuntimeError('ImageMagick: %s' % (r.stderr or '').strip()[-200:])
+    r = subprocess.run([cfg.get('blender') or 'blender', '--background', '--factory-startup', '--python',
+                        os.path.join(ROOT, 'tripo', 'make_preview_glb.py'), '--', low, out_glb, albedo, mr, normal],
+                       capture_output=True, text=True, encoding='utf-8', errors='replace', creationflags=NOWIN, timeout=600)
+    if not os.path.isfile(out_glb):
+        raise RuntimeError('Blender did not make the GLB: %s' % ((r.stdout + r.stderr).strip()[-200:]))
+    return out_glb
+
+
+def version_glb(j, n):
+    d = versions.vdir(j['out_dir'], n)
+    versions.get(j['out_dir'], n)
+    glb = os.path.join(d, 'preview.glb')
+    if not os.path.isfile(glb):
+        preview_glb(os.path.join(d, 'low.fbx'), os.path.join(d, 'AlbedoTransparency.png'), os.path.join(d, 'MetallicSmoothness.png'),
+                    os.path.join(d, 'Normal.png'), glb)
+    return glb
+
+
+def versions_act(j, d):
+    """POST /api/jobs/<id>/versions {action: list | view | restore | pin, n, on}."""
+    out, a = j['out_dir'], d.get('action') or 'list'
+    if a != 'list':
+        try:
+            n = int(d.get('n'))
+        except (TypeError, ValueError):
+            raise ValueError('Which version?')
+    if a == 'pin':
+        versions.pin(out, n, bool(d.get('on')))
+    elif a == 'view':                                  # its GLB (made on the first look) and its parts, for the 3D view
+        glb = version_glb(j, n)
+        rel = lambda p: os.path.relpath(p, out).replace('\\', '/')      # noqa: E731
+        pdir = os.path.join(versions.vdir(out, n), 'parts')
+        return {'n': n, 'glb': rel(glb), 'parts': [rel(os.path.join(pdir, p['file'])) for p in parts.load(pdir)]}
+    elif a == 'restore':
+        partial_guard(j)
+        if j['status'] in ('queued', 'tripo', 'pipeline', 'waiting'):
+            raise ValueError('It is running or waiting; bring a version back when it is done.')
+        vs = versions.load(out)
+        if versions.current(out, j['name'], vs) is None:         # what it is now was never kept: keep it first
+            version_snapshot(j, 'Before going back to v%03d' % n, 'app', 'auto')
+        glb = version_glb(j, n)
+        v = versions.restore(out, j['name'], n)
+        shutil.copyfile(glb, os.path.join(out, j['name'] + '_preview.glb'))
+        st, s = v.get('state') or {}, dict(j.get('settings') or {})
+        for k in ('faceLimit', 'sizeLog2'):
+            if st.get(k):
+                s[k] = st[k]
+        if st.get('engine'):
+            s['material'] = st['engine']
+        summ = j.get('summary')
+        try:
+            with open(os.path.join(out, 'summary.json'), encoding='utf-8') as f:
+                summ = json.load(f)
+        except (OSError, ValueError):
+            pass
+        update(j, settings=s, material=st.get('material') or {}, material_plan=st.get('material_plan'), edit=st.get('edit'),
+               summary=summ, finished=now_ms(), versions_n=n)
+        log(j, 'Back to version v%03d (%s)' % (n, v.get('label')))
+        chat_note(j, 'Back to version v%03d: %s.' % (n, v.get('label')))
+    elif a != 'list':
+        raise ValueError('unknown action')
+    vs = versions.load(out)
+    cur = versions.current(out, j['name'], vs)
+    return {'keep': versions.KEEP, 'current': cur, 'versions': [
+        {'n': v['n'], 't': v['t'], 'label': v['label'], 'by': v.get('by'), 'kind': v.get('kind'), 'pinned': bool(v.get('pinned')),
+         'size': v.get('size', 0), 'current': v['n'] == cur,
+         'thumb': 'versions/v%03d/front.png' % v['n'] if 'front.png' in (v.get('files') or []) else None}
+        for v in reversed(vs)]}
 
 
 # ------------------------------------------------------------------ Prism Pipeline (prism/publish_prism.py)
@@ -1270,10 +1481,10 @@ def prism_folder(d):
     if not base:
         raise ValueError('The Prism project is not reachable.')
     full = os.path.join(base, *path.split('/'))
-    parts = path.split('/')
-    for i in range(1, len(parts) + 1):             # never inside an asset
-        if moves.is_asset_dir(os.path.join(base, *parts[:i])):
-            raise ValueError('%s is an asset, not a folder.' % '/'.join(parts[:i]))
+    segs = path.split('/')
+    for i in range(1, len(segs) + 1):              # never inside an asset
+        if moves.is_asset_dir(os.path.join(base, *segs[:i])):
+            raise ValueError('%s is an asset, not a folder.' % '/'.join(segs[:i]))
     if os.path.isdir(full):
         raise ValueError('That folder exists already.')
     os.makedirs(full)
@@ -1553,7 +1764,9 @@ def unity_fbx(j, low, maps, fbx, lods=False):
     p = subprocess.run([cfg['blender'], '--background', '--factory-startup', '--python',
                         os.path.join(ROOT, 'tripo', 'make_unity_fbx.py'), '--', low, fbx, j['name'],
                         maps['AlbedoTransparency'], maps['MetallicSmoothness'], maps['Normal']]
-                       + (['--lods'] if lods else []),                # LOD0-2 + convex collider in the same FBX
+                       + (['--lods'] if lods else [])                 # LOD0-2 + convex collider in the same FBX
+                       + [x for p in parts.load(parts.pdir(j['out_dir']))      # separate parts with their own material
+                          for x in ('--part', '%s=%s' % (p['name'], os.path.join(parts.pdir(j['out_dir']), p['file'])))],
                        capture_output=True, text=True, encoding='utf-8', errors='replace', creationflags=NOWIN)
     if p.returncode != 0 or not os.path.isfile(fbx):
         raise RuntimeError('Could not make the Unity FBX: %s' % (p.stdout + p.stderr).strip()[-300:])
@@ -1652,7 +1865,7 @@ def cand_next(j):
 def candidates_start(j, d):
     partial_guard(j)
     source = d.get('source') or 'blender'
-    if source not in ('blender', 'file') and source not in CAND_PAID:
+    if source not in ('blender', 'file', 'zbrush') and source not in CAND_PAID:
         raise ValueError('Unknown kind of candidate.')
     if j['status'] in ('queued', 'tripo', 'pipeline', 'waiting'):
         raise ValueError('The object is still running; make candidates when it finishes.')
@@ -1689,6 +1902,16 @@ def candidates_start(j, d):
         exe = blender()
         CAND_BUSY.add(j['id'])
         threading.Thread(target=run_candidates, args=(j, hd, faces, exe), daemon=True).start()
+        return
+    if source == 'zbrush':
+        exe = blender()
+        zb = config().get('zbrush')
+        if not zb or not os.path.isfile(zb):
+            raise ValueError('ZBrush 2024 or newer was not found on this computer (install it, then "Check again" in the setup).')
+        if run_prop.zbrush_open():
+            raise ValueError(run_prop.ZBRUSH_OPEN)
+        CAND_BUSY.add(j['id'])
+        threading.Thread(target=run_zbrush_candidates, args=(j, hd, faces, exe), daemon=True).start()
         return
     # ---- paid: Tripo makes them
     if d.get('paid') is not True:
@@ -1792,6 +2015,69 @@ def run_file_candidates(j, files, blender):
     except Exception as e:  # noqa: BLE001  shown in the object's chat
         log(j, 'Candidates failed: %s' % e)
         chat_note(j, 'The candidates could not be made: %s' % str(e)[:300])
+    finally:
+        CAND_BUSY.discard(j['id'])
+
+
+def zb_dynamesh(faces):
+    """DynaMesh resolution before ZRemesher: the fused shape must have clearly more faces than the largest target
+    (256 gave 83k faces on a 1 m test prop)."""
+    return 256 if max(faces) <= 20000 else 512
+
+
+def run_zbrush_candidates(j, hd, faces, blender):
+    """Quad low-poly candidates from the object's HD: ZBrush DynaMesh + ZRemesher, out of sight (zbrush/zb_remesh.py
+    through run_hidden.py --zbrush). Free. The HD goes to ZBrush as one OBJ (zbrush/hd_to_obj.py, made once)."""
+    try:
+        first, batch = cand_next(j)
+        out = os.path.join(j['out_dir'], 'candidates')
+        work = os.path.join(out, 'zbrush')
+        os.makedirs(work, exist_ok=True)
+        fwd = lambda p: os.path.abspath(p).replace('\\', '/')       # noqa: E731  ZBrush file names with / only
+        log(j, 'ZBrush candidates: %s faces (ZRemesher, quads, free)' % ', '.join(str(f) for f in faces))
+        src = os.path.join(work, 'hd.obj')
+        if not os.path.isfile(src) or os.path.getmtime(src) < os.path.getmtime(hd):
+            p = subprocess.run([blender, '--background', '--factory-startup', '--python', os.path.join(ROOT, 'zbrush', 'hd_to_obj.py'),
+                                '--', hd, src], capture_output=True, text=True, encoding='utf-8', errors='replace',
+                               creationflags=NOWIN, timeout=1800)
+            if not os.path.isfile(src) or not re.search(r'^OBJ \d+', p.stdout or '', re.M):
+                raise RuntimeError('the HD model could not be prepared for ZBrush: %s' % (p.stdout + p.stderr).strip()[-200:])
+        outs = [os.path.join(out, 'c%d.obj' % (first + i)) for i in range(len(faces))]
+        for o in outs:
+            if os.path.isfile(o):
+                os.remove(o)
+        done = os.path.join(work, 'done.json')
+        if os.path.isfile(done):
+            os.remove(done)
+        job = os.path.join(work, 'job.json')
+        with open(job, 'w', encoding='utf-8') as f:
+            json.dump({'in': fwd(src), 'dynamesh': zb_dynamesh(faces), 'done': fwd(done),
+                       'targets': [{'faces': n, 'out': fwd(o)} for n, o in zip(faces, outs)]}, f, indent=1)
+        run_prop.zbrush_job(os.path.join(ROOT, 'zbrush', 'zb_remesh.py'), job, 6 + 3 * len(faces))
+        try:
+            with open(done, encoding='utf-8') as f:
+                res = json.load(f)
+        except (OSError, ValueError):
+            res = {'ok': False, 'error': 'ZBrush wrote no result'}
+        made = []
+        for i, m in enumerate(res.get('made') or []):
+            n, path = first + i, outs[i]
+            if not os.path.isfile(path):
+                continue
+            made.append(cand_entry(n, cand_picture(blender, out, n, path), batch, 'zbrush', '.obj', faces=int(m.get('got') or m['faces']),
+                                   origin='ZBrush · %s quads (%s asked)' % ('{:,}'.format(int(m.get('got') or 0)), '{:,}'.format(int(m['faces'])))))
+        if made:
+            update(j, candidates=(j.get('candidates') or []) + made)
+            chat_add(j, 'candidates', '%d quad candidate%s made by ZBrush' % (len(made), '' if len(made) == 1 else 's'),
+                     batch=batch, source='zbrush')
+        if not res.get('ok'):
+            err = str(res.get('error') or 'ZBrush stopped').strip().splitlines()[-1][:300]
+            log(j, 'ZBrush candidates failed: %s' % err)
+            chat_note(j, 'ZBrush could not make %s: %s%s' % ('all the candidates' if made else 'the candidates', err,
+                                                              ' (a screenshot of it is in candidates/zbrush)' if res.get('screenshot') else ''))
+    except Exception as e:  # noqa: BLE001  shown in the object's chat
+        log(j, 'ZBrush candidates failed: %s' % e)
+        chat_note(j, 'The ZBrush candidates could not be made: %s' % str(e)[:300])
     finally:
         CAND_BUSY.discard(j['id'])
 
@@ -2048,6 +2334,8 @@ def worker():
                 update(j, status='done', step='Done', error='', finished=now_ms())
                 log(j, 'Done')
                 edit_after_run(j, want)          # automatic results replace hand edits
+                version_snapshot(j, j.pop('change_label', None) or VLABEL.get(want, 'Change'),
+                                 j.pop('change_by', None) or ('claude' if from_chat and want else 'you' if want else 'app'), want or 'first')
                 # the chat-centred UI shows every finished run as a result card in the object's conversation
                 chat_add(j, 'result', {'material': 'Material updated.',
                                        'pipeline': 'Re-run finished.',
@@ -2087,7 +2375,7 @@ def chat_note(j, text):
 
 def schedule(j, kind, from_chat=True):
     """Queue a free/paid run of this job; if it is running now, run it right after (one follow-up, the bigger wins)."""
-    rank = {'prism': 0, 'edit_prep': 0, 'material': 1, 'edit_paint': 1, 'pipeline': 2, 'edit_mesh': 2, 'paid': 3}
+    rank = {'prism': 0, 'edit_prep': 0, 'material': 1, 'edit_paint': 1, 'pipeline': 2, 'edit_mesh': 2, 'edit_zbrush': 2, 'paid': 3}
     if kind != 'prism':
         partial_guard(j)
     if j['status'] == 'waiting' and j.get('material_wait'):    # another material chosen instead of Claude's plan
@@ -2102,6 +2390,8 @@ def schedule(j, kind, from_chat=True):
             j['followup'] = kind
         save_jobs()
         return False
+    if kind != 'prism':
+        version_baseline(j)
     update(j, status='queued', step='Queued', error='', resume=kind, from_chat=from_chat)
     WAKE.set()
     return True
@@ -2164,8 +2454,48 @@ def apply_actions(j, actions):
                     continue
                 text = a.get('summary') or ('Make a new HD model' if kind == 'regenerate' else 'Make a new texture')
                 chat_add(j, 'confirm', text, action={'type': kind, 'params': p}, state='pending')
+            elif kind in ('add_part', 'remove_part', 'use_mesh'):
+                parts_act(j, dict(params, action=kind), 'claude', label=a.get('summary'))
         except (SystemExit, ValueError, TypeError) as e:
             chat_note(j, 'Could not apply (%s): %s' % (kind, e))
+
+
+def parts_act(j, d, by, label=None):
+    """A change of the model itself: add / remove a separate part (instant), or use a changed low-poly (use_mesh: the
+    edit loop, bake and material again). Each finished one becomes a version. by: claude (chat action) / you."""
+    a, out = d.get('action'), j['out_dir']
+    label = str(d.get('label') or label or '').strip()
+    partial_guard(j)
+    if j['status'] in ('queued', 'tripo', 'pipeline', 'waiting'):
+        raise ValueError('It is running or waiting; change the model when it is done.')
+    if not os.path.isfile(os.path.join(out, '%s_low.fbx' % j['name'])):
+        raise ValueError('This object has no finished result to change yet.')
+    if a == 'use_mesh':
+        src = os.path.realpath(os.path.join(out, str(d.get('file') or '')))
+        if not src.startswith(os.path.realpath(out) + os.sep) or not src.lower().endswith('.fbx') or not os.path.isfile(src):
+            raise ValueError('The changed low-poly must be an .fbx file inside the object\'s folder.')
+        p = edit_paths(j)
+        os.makedirs(p['dir'], exist_ok=True)
+        shutil.copyfile(src, p['fbx'])                    # edit/<name>_low_edit.fbx: what the edit loop reads
+        j['edit_from_fbx'] = True
+        change_note(j, label or 'The low-poly changed', by)
+        schedule(j, 'edit_mesh', from_chat=by == 'claude')
+        chat_note(j, 'Using the changed low-poly: colour bake, Painter bake, material and maps again (free, a few minutes).')
+        return {'ok': True, 'queued': True}
+    version_baseline(j)                                  # how it was before, when there is no history yet
+    if a == 'add_part':
+        e = parts.add(out, d.get('name'), d.get('file'), d.get('kind') or 'own', label, by)
+        what = label or 'Part added: %s' % e['name']
+    elif a == 'remove_part':
+        e = parts.remove(out, str(d.get('name') or ''))
+        what = label or 'Part removed: %s' % e['name']
+    else:
+        raise ValueError('unknown action')
+    update(j, finished=now_ms())                          # the 3D view loads the parts again
+    log(j, what)
+    version_snapshot(j, what, by, a)
+    chat_note(j, what)
+    return {'ok': True, 'parts': [x['name'] for x in parts.load(parts.pdir(out))]}
 
 
 CHAT_PROCS = {}            # chat key (job id or 'master') -> the running Claude Code process
@@ -2611,13 +2941,60 @@ def clean_prompt():
                 'three-quarter view, soft even light, no shadows. Keep its shapes, colours and detail exactly.')
 
 
+def ben2_entry():
+    """The free cut-out, first in the clean bar's list (app/ben2.py)."""
+    st = ben2.status(prism_pipeline_dir())
+    return {'id': 'ben2', 'label': 'Cut out (BEN2)', 'credits': 0, 'free': True, 'ready': st['ready'], 'size_mb': st['size_mb']}
+
+
+def ben2_clean(d):
+    """/api/clean with model ben2: the prop cut out on this computer (free; the pixels are kept). Also
+    action ben2_status / ben2_download: the model file (212.6 MB, downloaded once after the user agreed)."""
+    pd = prism_pipeline_dir()
+    a = d.get('action')
+    if a == 'ben2_status':
+        return ben2.status(pd)
+    if a == 'ben2_download':
+        if not ben2.find(pd):
+            ben2.start_download()
+        return ben2.status(pd)
+    model = ben2.find(pd)
+    if not model:
+        raise ValueError('The BEN2 model is not on this computer yet.')
+    if d.get('higgsfield_id'):
+        src = HF['urls'].get(str(d['higgsfield_id']))
+        if not src:
+            raise ValueError('Pick the Higgsfield image again.')
+        data = hf_fetch(src['url'])
+    else:
+        m = re.match(r'data:image/(png|jpeg|webp);base64,(.+)', str(d.get('image', '')), re.S)
+        if not m:
+            raise ValueError('The image must be PNG, JPG or WebP.')
+        data = base64.b64decode(m.group(2))
+        if len(data) > 20 * 1024 * 1024:
+            raise ValueError('The image is over the 20 MB limit.')
+    try:
+        png, info = ben2.cut(data, model)
+    except ValueError:
+        raise
+    except Exception as e:  # noqa: BLE001  onnxruntime / image errors: said in the clean bar
+        raise ValueError('BEN2 could not cut it out: %s' % str(e)[:200])
+    return {'image': 'data:image/png;base64,' + base64.b64encode(png).decode(), 'model': 'ben2', 'label': 'BEN2 cut-out',
+            'credits': 0, 'job': None, 'seconds': info['seconds'], 'device': ben2.device(model)}
+
+
 def clean_image(d):
-    """action price: the credits of each model (cached a while). action make: the clean image as a data URL."""
+    """action price: the credits of each model (cached a while). action make: the clean image as a data URL.
+    model ben2 (and action ben2_*): the free cut-out on this computer, also without Higgsfield."""
+    if d.get('model') == 'ben2' or str(d.get('action') or '').startswith('ben2'):
+        return ben2_clean(d)
     if not higgsfield_mcp.connected():
+        if d.get('action') == 'price':                   # without Higgsfield the free cut-out is still there
+            return {'models': [ben2_entry()], 'default': 'ben2'}
         raise ValueError('Connect Higgsfield first (setup screen, or "Pick from Higgsfield").')
     models = {m[0]: m for m in CLEAN_MODELS}
     if d.get('action') == 'price':
-        out = []
+        out = [ben2_entry()]
         for mid, label, params in CLEAN_MODELS:
             c = CLEAN_PRICES.get(mid)
             if not c or time.time() - c[1] > 1800:
@@ -2626,7 +3003,7 @@ def clean_image(d):
                 except higgsfield_mcp.HfError:
                     CLEAN_PRICES[mid] = (None, time.time())
             out.append({'id': mid, 'label': label, 'credits': CLEAN_PRICES[mid][0]})
-        return {'models': out, 'default': CLEAN_MODELS[0][0]}
+        return {'models': out, 'default': 'ben2'}         # the free cut-out first; the redraw models after it
     model = d.get('model') if d.get('model') in models else CLEAN_MODELS[0][0]
     if not (CLEAN_PRICES.get(model) or (None,))[0]:        # what it costs, for the object's paid jobs
         try:
@@ -2794,7 +3171,7 @@ def setup_act(d, port):
     elif a.startswith('locate:'):
         machine.locate(a[7:], d.get('value'))
         return setup_state(recheck=True)
-    elif a.startswith('later:') and a[6:] in ('prism', 'unity', 'higgsfield'):
+    elif a.startswith('later:') and a[6:] in ('prism', 'unity', 'higgsfield', 'zbrush'):
         settings_set(setup_later=sorted(set(settings_get().get('setup_later') or []) | {a[6:]}))
     elif a == 'claude-login':
         machine.claude_login()
@@ -3121,6 +3498,9 @@ def public(j):
     for view in ('front', 'left', 'back', 'right'):          # Tripo's four views, when the object was made from them
         if os.path.isfile(os.path.join(j['out_dir'], 'multiview', view + '.jpeg')):
             files['mv_' + view] = 'multiview/%s.jpeg' % view
+    pl = parts.load(parts.pdir(j['out_dir']))
+    d['parts'] = [{'name': x['name'], 'kind': x.get('kind'), 'label': x.get('label'), 'by': x.get('by'),
+                   'file': 'parts/' + x['file']} for x in pl]
     d['files'] = files
     d['edit'] = edit_state(j)
     return d
@@ -3229,6 +3609,7 @@ class Handler(BaseHTTPRequestHandler):
                                     'painter': bool(cfg.get('painter') and os.path.isfile(cfg['painter'])),
                                     'painter_version': cfg.get('painter_version', ''),
                                     'blender': bool(cfg.get('blender') and os.path.isfile(cfg['blender'])),
+                                    'zbrush': bool(cfg.get('zbrush') and os.path.isfile(cfg['zbrush'])),
                                     'runs': cfg.get('runs', ''), 'claude_found': bool(tripo_agent.find_claude()),
                                     'costs_month': costs_month(),
                                     'material_params': {k: v[0] for k, v in MATERIAL_PARAMS.items()},
@@ -3376,7 +3757,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, prism_review(d))
             if u.path == '/api/prism-projects':
                 return self._send(200, prism_projects(force=bool(d.get('force'))))
-            m = re.fullmatch(r'/api/jobs/([0-9a-f]{10})/(cancel|resume|rerun|open|delete|chat|confirm|prism|material|chatset|chatstop|unity|edit|export|reveal|takeover|candidates|pick|final|rig|notes|shot|matpreview|teximage|hfrefs)', u.path)
+            m = re.fullmatch(r'/api/jobs/([0-9a-f]{10})/(cancel|resume|rerun|open|delete|chat|confirm|prism|material|chatset|chatstop|unity|edit|export|reveal|takeover|candidates|pick|final|rig|notes|shot|matpreview|teximage|hfrefs|versions|parts)', u.path)
             if m:
                 j = job(m.group(1))
                 if not j:
@@ -3388,6 +3769,10 @@ class Handler(BaseHTTPRequestHandler):
                 if act == 'notes':                    # notes on this prop
                     update(j, notes=notes.apply(j.get('notes'), d, shared.me()))
                     return self._send(200, {'ok': True, 'notes': j['notes']})
+                if act == 'versions':                 # version history: list, view in 3D, bring back, pin
+                    return self._send(200, versions_act(j, d))
+                if act == 'parts':                    # separate parts (glass, ...): remove one
+                    return self._send(200, parts_act(j, d, 'you'))
                 if act == 'teximage':                 # the image the texture is made from (concept / Higgsfield / file)
                     return self._send(200, texture_image_set(j, d))
                 if act == 'hfrefs':                   # the source Higgsfield image's references, to texture from
