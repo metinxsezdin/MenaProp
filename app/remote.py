@@ -38,9 +38,81 @@ def is_remote(headers, remote_host):
     return bool(remote_host and h == remote_host.lower()) or bool(headers.get('Cf-Connecting-IP'))
 
 
-def access_ok(headers):
-    """Cloudflare Access let it through (its signed header is there; Access is set up for the name)."""
-    return bool((headers.get('Cf-Access-Jwt-Assertion') or '').strip())
+# ---- Cloudflare Access's token (a JWT, RS256), checked with Cloudflare's public keys for the team: signed by Access,
+# for this application (its AUD tag), from the team's issuer, not expired. Standard library only (RSA by pow()).
+CERTS = {}                                   # team -> {'t': fetched, 'keys': {kid: (n, e)}}
+SHA256_INFO = bytes.fromhex('3031300d060960864801650304020105000420')
+
+
+def _b64(s):
+    import base64
+    return base64.urlsafe_b64decode(s + '=' * (-len(s) % 4))
+
+
+def _int(b):
+    return int.from_bytes(b, 'big')
+
+
+def team_url(team):
+    return 'https://%s.cloudflareaccess.com' % team
+
+
+def fetch_certs(team):
+    """Access's public keys for the team (kid -> (n, e)), from its certs address."""
+    import urllib.request
+    with urllib.request.urlopen(urllib.request.Request(team_url(team) + '/cdn-cgi/access/certs',
+                                                       headers={'User-Agent': 'MenaProp'}), timeout=8) as r:
+        d = json.loads(r.read(200000).decode('utf-8'))
+    return {k['kid']: (_int(_b64(k['n'])), _int(_b64(k['e']))) for k in d.get('keys') or []
+            if k.get('kty') == 'RSA' and k.get('kid') and k.get('n') and k.get('e')}
+
+
+def _key(team, kid):
+    c = CERTS.get(team)
+    if not c or (kid not in c['keys'] and time.time() - c['t'] > 60):   # new keys: Access rotates them
+        try:
+            CERTS[team] = c = {'t': time.time(), 'keys': fetch_certs(team)}
+        except (OSError, ValueError, KeyError):
+            return None
+    return c['keys'].get(kid)
+
+
+def rs256_ok(signing_input, sig, n, e):
+    """RSASSA-PKCS1-v1_5 with SHA-256."""
+    k = (n.bit_length() + 7) // 8
+    if len(sig) != k:
+        return False
+    em = pow(_int(sig), e, n).to_bytes(k, 'big')
+    t = SHA256_INFO + hashlib.sha256(signing_input).digest()
+    return secrets.compare_digest(em, b'\x00\x01' + b'\xff' * (k - len(t) - 3) + b'\x00' + t)
+
+
+def access_claims(headers, team, aud):
+    """The checked claims of Access's token (email, ...), or None: wrong signature, another application, expired."""
+    tok = (headers.get('Cf-Access-Jwt-Assertion') or '').strip()
+    if not (tok and team and aud) or tok.count('.') != 2:
+        return None
+    try:
+        h64, p64, s64 = tok.split('.')
+        head, claims = json.loads(_b64(h64)), json.loads(_b64(p64))
+        if head.get('alg') != 'RS256':
+            return None
+        key = _key(team, head.get('kid'))
+        if not key or not rs256_ok((h64 + '.' + p64).encode('ascii'), _b64(s64), *key):
+            return None
+    except (ValueError, TypeError):
+        return None
+    auds = claims.get('aud') if isinstance(claims.get('aud'), list) else [claims.get('aud')]
+    now = time.time()
+    late = float(claims.get('exp') or 0) <= now - 30 or float(claims.get('nbf') or 0) > now + 30
+    if aud not in auds or claims.get('iss') != team_url(team) or late:
+        return None
+    return claims
+
+
+def access_ok(headers, team=None, aud=None):
+    """Cloudflare Access let it through: its token is signed by Access for this team and application."""
+    return access_claims(headers, team, aud) is not None
 
 
 def _hash(key):

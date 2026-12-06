@@ -923,6 +923,25 @@ class Rename(Clean):
                 server.clean_image({'action': 'pieces', 'job': j['id'], 'file': '../escape.png'})
 
 
+def _rsa_test_key(bits=1024):
+    """A throwaway RSA key for signing test tokens (standard library only)."""
+    import random
+    rnd = random.Random(7)
+
+    def prime(b):
+        while True:
+            c = rnd.getrandbits(b) | (1 << (b - 1)) | 1
+            if all(c % q for q in (3, 5, 7, 11, 13, 17, 19, 23, 29)) and all(
+                    pow(a, c - 1, c) == 1 for a in (2, 3, 5, 7, 11, 13, 17, 19, 23)):
+                return c
+    e = 65537
+    while True:
+        p, q = prime(bits // 2), prime(bits // 2)
+        phi = (p - 1) * (q - 1)
+        if p != q and phi % e:
+            return p * q, e, pow(e, -1, phi)
+
+
 class Companion(Clean):
     """Companion mode (app/remote.py): through the tunnel only Cloudflare Access + a paired device + follow-and-approve
     calls get in; the PC's own token never works through the tunnel; pairing codes are one-time and limited."""
@@ -945,22 +964,44 @@ class Companion(Clean):
         super().setUp()
         import remote
         self.remote = remote
-        server.settings_set(companion={'on': True, 'host': 'pc1.example.com'})
+        server.settings_set(companion={'on': True, 'host': 'pc1.example.com', 'team': 'mteam', 'aud': 'a' * 64})
+        if not hasattr(Companion, 'KEY'):
+            Companion.KEY = _rsa_test_key()
+        n, e, _ = Companion.KEY
+        remote.CERTS.clear()
+        self._certs = mock.patch.object(remote, 'fetch_certs', lambda team: {'k1': (n, e)} if team == 'mteam' else {})
+        self._certs.start()
         if os.path.exists(server.devices_path()):
             os.remove(server.devices_path())
         remote.PAIR.update(code=None, until=0, tries=0)
         self.j = make_job()
 
     def tearDown(self):
+        self._certs.stop()
         server.settings_set(companion={})
         super().tearDown()
+
+    def jwt(self, **over):
+        """A token signed the way Cloudflare Access signs it (RS256), for the test key."""
+        import time as _t
+        n, e, d = Companion.KEY
+        enc = lambda o: base64.urlsafe_b64encode(json.dumps(o).encode()).rstrip(b'=').decode()   # noqa: E731
+        claims = dict({'aud': ['a' * 64], 'iss': 'https://mteam.cloudflareaccess.com', 'exp': _t.time() + 600,
+                       'email': 'someone@example.com'}, **over)
+        h, p = enc({'alg': 'RS256', 'kid': over.pop('kid', 'k1') if 'kid' in over else 'k1'}), enc(claims)
+        import hashlib as _h
+        k = (n.bit_length() + 7) // 8
+        t = self.remote.SHA256_INFO + _h.sha256((h + '.' + p).encode()).digest()
+        em = b'\x00\x01' + b'\xff' * (k - len(t) - 3) + b'\x00' + t
+        sig = pow(int.from_bytes(em, 'big'), d, n).to_bytes(k, 'big')
+        return h + '.' + p + '.' + base64.urlsafe_b64encode(sig).rstrip(b'=').decode()
 
     def req(self, method, path, body=None, headers=None, far=True, access=True, cookie=None):
         import http.client
         c = http.client.HTTPConnection('127.0.0.1', self.port, timeout=15)
         h = {'Host': 'pc1.example.com' if far else '127.0.0.1:%d' % self.port}
         if far and access:
-            h['Cf-Access-Jwt-Assertion'] = 'eyJ.signed.by-cloudflare'
+            h['Cf-Access-Jwt-Assertion'] = access if isinstance(access, str) else self.jwt()
         if cookie:
             h['Cookie'] = '%s=%s' % (self.remote.COOKIE, cookie)
         h.update(headers or {})
@@ -1021,6 +1062,20 @@ class Companion(Clean):
         code = self.remote.pair_start()['code']
         self.assertEqual(self.req('POST', '/api/pair', {'code': code})[0], 200)
         self.assertEqual(self.req('POST', '/api/pair', {'code': code})[0], 400)           # used once
+
+    def test_only_a_real_access_token_for_this_application_gets_in(self):
+        key = self.pair()
+        self.assertEqual(self.req('GET', '/api/state', cookie=key)[0], 200)
+        bad = [self.jwt(aud=['b' * 64]),                                       # another Access application
+               self.jwt(iss='https://other.cloudflareaccess.com'),            # another team
+               self.jwt(exp=1),                                               # expired
+               self.jwt()[:-6] + 'AAAAAA',                                    # signature changed
+               'eyJhbGciOiJub25lIn0.eyJhdWQiOiJ4In0.',                        # "alg none"
+               'eyJ.signed.by-cloudflare']                                    # any text (only present, before)
+        for tok in bad:
+            self.assertEqual(self.req('GET', '/api/state', cookie=key, access=tok)[0], 403, tok[:40])
+        server.settings_set(companion={'on': True, 'host': 'pc1.example.com'})  # team / AUD not set: nothing gets in
+        self.assertEqual(self.req('GET', '/api/state', cookie=key)[0], 403)
 
     def test_off_means_no_tunnel_requests_at_all(self):
         server.settings_set(companion={'on': False, 'host': 'pc1.example.com'})

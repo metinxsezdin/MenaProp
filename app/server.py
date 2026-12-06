@@ -4985,6 +4985,7 @@ def install_cloudflared():
 def companion_public():
     c = companion_settings()
     return {'on': bool(c.get('on')), 'host': c.get('host') or '', 'token_set': bool(c.get('token')), 'port': COMPANION_PORT[0],
+            'team': c.get('team') or '', 'aud': c.get('aud') or '',
             'cloudflared': os.path.isfile(CLOUDFLARED), 'install': machine.INSTALLS.get('cloudflared'),
             'tunnel': {k: remote.TUNNEL[k] for k in ('state', 'error')}, 'devices': remote.public(devices_path()),
             'shared': bool(SHARE['on'] and SHARE['dir']), 'pcs': companion_pcs()}
@@ -5000,6 +5001,16 @@ def companion_act(d):
             if h and not re.fullmatch(r'[a-z0-9-]{1,63}(\.[a-z0-9-]{1,63})+', h):
                 raise ValueError('The address must be a name like pc1.example.com.')
             c['host'] = h
+        if 'team' in d:                            # Cloudflare Zero Trust team name (<team>.cloudflareaccess.com)
+            t = str(d.get('team') or '').strip().lower().replace('.cloudflareaccess.com', '').replace('https://', '')
+            if t and not re.fullmatch(r'[a-z0-9-]{1,63}', t):
+                raise ValueError('The team name is the first part of <team>.cloudflareaccess.com.')
+            c['team'] = t
+        if 'aud' in d:                             # the Access application's AUD tag
+            a2 = str(d.get('aud') or '').strip().lower()
+            if a2 and not re.fullmatch(r'[0-9a-f]{32,128}', a2):
+                raise ValueError('The AUD tag is the long hex text on the Access application page.')
+            c['aud'] = a2
         if 'on' in d:
             c['on'] = bool(d.get('on'))
         settings_set(companion=c)
@@ -5085,13 +5096,16 @@ class Handler(BaseHTTPRequestHandler):
     def _device_ok(self, method, path):
         """A request through the tunnel: Cloudflare Access let it in, it comes from a paired device and asks for something
         a companion may do (follow and approve)."""
-        return (remote.access_ok(self.headers) and remote.device_for(self.headers, devices_path()) is not None
+        c = companion_settings()
+        return (remote.access_ok(self.headers, c.get('team'), c.get('aud'))
+                and remote.device_for(self.headers, devices_path()) is not None
                 and remote.allowed(method, path))
 
     def _remote_gate(self, method, u):
         """The answer for a tunnel request that may not go on (True when it answered; None to go on)."""
-        if not remote.access_ok(self.headers):
-            self._send(403, {'error': 'Cloudflare Access is not set up in front of this address.'})
+        c = companion_settings()
+        if not remote.access_ok(self.headers, c.get('team'), c.get('aud')):
+            self._send(403, {'error': 'Cloudflare Access did not let this request in (or its team / AUD tag is not set on the PC).'})
             return True
         if u.path == '/manifest.json':
             self._send(200, remote.MANIFEST, 'application/manifest+json')

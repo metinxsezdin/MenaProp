@@ -2923,11 +2923,13 @@ async function companionDialog() {
     body.innerHTML = `
       <div class="cstep"><b>1. This PC's address</b><small>A name under your domain in Cloudflare, e.g. pc1.menaworks.xyz. In Cloudflare Zero Trust: Networks, Tunnels, create a tunnel for this PC with this public hostname, service <code>http://localhost:${st.port || 8766}</code>, and an Access application with the team's e-mails in front of it.</small>
         <div class="crow"><input id="compHost" placeholder="pc1.example.com" value="${esc(st.host)}" spellcheck="false"><button class="btn" data-c="host">Save</button></div></div>
+      <div class="cstep"><b>Cloudflare Access</b><small>Zero Trust: your team name (the first part of <code>&lt;team&gt;.cloudflareaccess.com</code>) and the Access application's <b>AUD tag</b> (on its Overview page). The app checks Access's signature on every request with them.</small>
+        <div class="crow"><input id="compTeam" placeholder="team name" value="${esc(st.team || '')}" spellcheck="false"><input id="compAud" placeholder="AUD tag" value="${esc(st.aud || '')}" spellcheck="false"><button class="btn" data-c="access">Save</button></div></div>
       <div class="cstep"><b>2. The tunnel's token</b><small>Cloudflare shows it when the tunnel is made (the long text after "--token"). Kept encrypted on this PC for your Windows user.</small>
         <div class="crow"><input id="compTok" type="password" placeholder="${st.token_set ? 'Saved · paste a new one to change it' : 'Paste the token'}" autocomplete="off"><button class="btn" data-c="token">Save</button></div></div>
       <div class="cstep"><b>3. cloudflared</b><small>Cloudflare's connector, from Cloudflare's GitHub releases, checked against the checksum GitHub lists.</small>
         <div class="crow">${st.cloudflared ? '<span class="cok">On this PC</span>' : ins.state === 'running' ? `<span>${esc(ins.detail || 'Installing…')}</span>` : `<button class="btn" data-c="install">Install</button>${ins.state === 'failed' ? `<span class="cbad">${esc(ins.detail || '')}</span>` : ''}`}</div></div>
-      <div class="cstep"><b>4. On</b><div class="crow"><label class="cswitch"><input type="checkbox" id="compOn"${st.on ? ' checked' : ''}${st.host && st.token_set && st.cloudflared ? '' : ' disabled'}> Open this PC for companions</label>
+      <div class="cstep"><b>4. On</b><div class="crow"><label class="cswitch"><input type="checkbox" id="compOn"${st.on ? ' checked' : ''}${st.host && st.token_set && st.cloudflared && st.team && st.aud ? '' : ' disabled'}> Open this PC for companions</label>
         <span class="${t.state === 'on' ? 'cok' : t.error ? 'cbad' : ''}">${t.state === 'on' ? 'Tunnel connected' : t.state === 'starting' ? 'Connecting…' : t.error ? esc(t.error) : 'Off'}</span>${host && t.state === 'on' ? ` <span class="caddr">${host}</span>` : ''}</div></div>
       <div class="cstep"><b>Devices</b><small>${st.shared ? 'Paired once, a device works on every PC of the team (the list is on the project drive).' : 'Turn on sharing in the bell menu to pair a device once for every PC of the team.'}</small>
         ${pair && left ? `<div class="cpair"><span>Type this code on the device:</span><b>${esc(pair.code)}</b><small>valid ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}</small></div>` : `<div class="crow"><button class="btn pri" data-c="pair"${st.on && t.state === 'on' ? '' : ' disabled'}>Pair a device</button><small>Open ${host || 'the address'} on the iPad first.</small></div>`}
@@ -2947,6 +2949,7 @@ async function companionDialog() {
     const c = b.dataset.c;
     if (c === 'close') close();
     else if (c === 'host') load({action: 'set', host: $('compHost').value.trim()});
+    else if (c === 'access') load({action: 'set', team: $('compTeam').value.trim(), aud: $('compAud').value.trim()});
     else if (c === 'token') { const v = $('compTok').value.trim(); if (v) load({action: 'set', token: v}); }
     else if (c === 'install') load({action: 'install'});
     else if (c === 'pair') load({action: 'pair'});
