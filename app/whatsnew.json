@@ -2,6 +2,23 @@
  "about": "What's new, newest first. Shown once after an update (the versions newer than settings.json whatsnew_seen); the version number in the top bar and the bell open it again. A tip's target is a CSS selector the Show me button points at; how says where to find it when it is not on the screen.",
  "versions": [
   {
+   "version": "0.31.0",
+   "tips": [
+    {
+     "title": "ID map",
+     "text": "Material tab, ID map: the object's texture is split into regions by colour (2 to 12), each with its own flat colour. Painter gets it as the ID map, so Claude's material plan can give each region its own material (e.g. nacre on the dial, silver on the case). Free, a few seconds.",
+     "target": "#tabMat",
+     "how": "Select a finished object, Material tab, ID map."
+    },
+    {
+     "title": "Companion is live",
+     "text": "This PC can now be opened from an iPad at its own address behind Cloudflare Access (e-mail code). Pair the device once from the bell menu, Companion.",
+     "target": "#bellBtn",
+     "how": "Bell menu, Companion (iPad)…"
+    }
+   ]
+  },
+  {
    "version": "0.30.0",
    "tips": [
     {

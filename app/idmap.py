@@ -113,14 +113,24 @@ def _mode_filter(labels, k, passes=2):
     return cur
 
 
+EMPTY_MAX = 3          # a pixel whose channels are all at most this is the texture's empty (black) space
+
+
+def _used(arr):
+    """Pixels that belong to the object: not transparent and not the pure black of the texture's empty space."""
+    return (arr[..., 3] > 0) & (arr[..., :3].max(axis=-1) > EMPTY_MAX)
+
+
 def make(basecolor_png, out_png, count=5):
     """Cluster basecolor_png into `count` (2..12) colour regions, write the flat ID PNG and a 512 px blended preview."""
     k = int(count)
     if not 2 <= k <= 12:
         raise ValueError('count must be between 2 and 12')
     with Image.open(basecolor_png) as img:
-        has_alpha = 'A' in img.getbands()
-        src = img.convert('RGBA' if has_alpha else 'RGB')
+        # the texture's empty space (outside the UV islands) is transparent or pure black in Tripo's maps: it is not
+        # a region of the object, so it is left out like transparent pixels (else it takes one of the regions)
+        has_alpha = True
+        src = img.convert('RGBA')
         w, h = src.size
         if max(w, h) > 1024:
             scale = 1024.0 / max(w, h)
@@ -129,7 +139,7 @@ def make(basecolor_png, out_png, count=5):
             small = src.copy()
         small_arr = np.asarray(small)
         if has_alpha:
-            sm_opaque = small_arr[:, :, 3] > 0
+            sm_opaque = _used(small_arr)
             sm_rgb = small_arr[:, :, :3][sm_opaque]
         else:
             sm_rgb = small_arr.reshape(-1, 3)
@@ -145,7 +155,7 @@ def make(basecolor_png, out_png, count=5):
             y1 = min(h, y0 + step)
             blk = full_arr[y0:y1]
             if has_alpha:
-                op = blk[:, :, 3] > 0
+                op = _used(blk)
                 if np.any(op):
                     lbl = np.full((y1 - y0, w), -1, dtype=np.int16)
                     lbl[op] = _nearest(_srgb_to_lab(blk[:, :, :3][op]), centers)
