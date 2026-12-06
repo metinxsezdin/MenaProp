@@ -136,7 +136,9 @@ The material: for new objects Claude chooses it from the object's look ("materia
 for other materials, or the Designer material). "painter" = always nc's smart material, "designer" = the sliders.
 "material_engine" in the app state says which one the object uses. set_material switches the object to the Substance Designer material driven by the values
 below (seconds per change); say so when you use it on a "painter" object. To go back to the Painter material the user
-presses "Painter material" in the Material tab (a few minutes).
+presses "Painter material" in the Material tab (a few minutes). When the object has an "id_map" in the app state
+(colour regions of its texture), Painter can use it only through the material plan ("Claude decides" / "Decide again"
+in the Material tab), not through set_material.
 
 Actions:
 - set_material  (free, seconds): params = only the material values to change; {"reset": true} goes back to defaults.
@@ -247,6 +249,8 @@ def state_block(j, material_now):
           'material_engine': (j.get('settings') or {}).get('material') or 'designer',
           'material_plan': {k: (j.get('material_plan') or {}).get(k) for k in ('engine', 'look', 'reason', 'smart_material', 'layers')}
           if j.get('material_plan') else None,
+          'id_map': [{'color': r.get('color'), 'mean': r.get('mean'), 'share': r.get('share')}
+                     for r in (j.get('idmap') or {}).get('regions') or []] or None,
           'notes_from_the_team': notes.open_for_claude(j.get('notes')) or None,
           'rig': {k: (j.get('rig') or {}).get(k) for k in ('bones', 'clips', 'fbx')} if j.get('rig') else None,
           'parts': [{k: x.get(k) for k in ('name', 'kind', 'label')} for x in parts.load(parts.pdir(j['out_dir']))] if j.get('out_dir') else None,

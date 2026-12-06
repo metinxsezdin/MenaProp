@@ -2503,7 +2503,7 @@ function renderGallery(j) {
     const f = j.files || {};
     // with a "before" the front render and it share the first row, so the material change reads side by side
     const items = (f.before ? [['front', 'Render (front)'], ['before', 'Before the last change'], ['preview', 'Render (3/4)']]
-                            : [['preview', 'Render (3/4)'], ['front', 'Render (front)']]).concat([['sheet', 'Low-poly shape'], ['input', 'Concept image'], ['maps', 'Unity maps', 'wide']])
+                            : [['preview', 'Render (3/4)'], ['front', 'Render (front)']]).concat([['sheet', 'Low-poly shape'], ['input', 'Concept image'], ['idmap_preview', 'ID map (overlay)'], ['idmap', 'ID map'], ['maps', 'Unity maps', 'wide']])
       .filter(([k]) => f[k]);
     // Tripo's four views (the four-views route): their own row on top, also while the run is still going
     const mv = [['mv_front', 'Front'], ['mv_left', 'Left'], ['mv_back', 'Back'], ['mv_right', 'Right']].filter(([k]) => f[k]);
@@ -2588,6 +2588,16 @@ function matChanges(j) {
   for (const k in matDraft.values) if (!same(matDraft.values[k], now[k])) out[k] = matDraft.values[k];
   return out;
 }
+function idmapHtml(j, busy) {
+  const idm = j.idmap || null, cnt = (idm && idm.count) || 5, off = busy || j.away;
+  const tip = 'Groups the texture into regions by colour, so Painter can give each region its own material. Free, a few seconds.';
+  const opts = Array.from({length: 11}, (_, i) => i + 2).map(n => `<option value="${n}"${n === cnt ? ' selected' : ''}>${n}</option>`).join('');
+  const body = idm ? `<div class="idbody">${idm.preview ? `<img class="idprev" src="${fileUrl(j, idm.preview)}&v=${idm.t || 0}" data-zoom alt="ID map preview">` : ''}<div class="idregs">${(idm.regions || []).map(r => {
+    const ic = `rgb(${(r.color || [0, 0, 0]).join(',')})`, mc = `rgb(${(r.mean || [0, 0, 0]).join(',')})`;
+    return `<span class="idreg" title="ID rgb(${(r.color || []).join(', ')}) · base rgb(${(r.mean || []).join(', ')})"><i class="idsw" style="background:${ic}"></i><i class="idsw" style="background:${mc}"></i>${Math.round((r.share || 0) * 100)}%</span>`;
+  }).join('')}</div></div>` : '';
+  return `<div class="idbox" title="${esc(tip)}"><div class="idhead"><b>ID map</b><select data-idcount${off ? ' disabled' : ''}>${opts}</select><button class="btn" data-idmake${off ? ' disabled' : ''}>${idm ? 'Make again' : 'Make ID map'}</button>${idm ? `<button class="link" data-idclear${off ? ' disabled' : ''}>Remove</button>` : ''}</div>${body}</div>`;
+}
 function renderMaterial(j, force) {
   const pane = $('matpanel');
   const has = j && j.files && (j.files.maps || j.files.glb);
@@ -2596,7 +2606,7 @@ function renderMaterial(j, force) {
   const painted = !!(j && j.edit && j.edit.paint);
   const engine = j ? ((j.settings || {}).material || 'designer') : '';
   const smart = j ? ((((j.summary || {}).steps || {}).material || {}).smart || '') : '';
-  const k = j ? j.id + '|' + JSON.stringify(j.material || {}) + '|' + !!has + '|' + j.status + '|' + painted + '|' + engine + '|' + smart + '|' + JSON.stringify(j.material_plan || {}) : '';
+  const k = j ? j.id + '|' + JSON.stringify(j.material || {}) + '|' + !!has + '|' + j.status + '|' + painted + '|' + engine + '|' + smart + '|' + JSON.stringify(j.material_plan || {}) + '|' + JSON.stringify(j.idmap || null) : '';
   if (!force && keys.mat === k) return;
   if (!force && dirty) { updateMatBar(j); return; }  // never rebuild under the user's fingers
   keys.mat = k;
@@ -2604,18 +2614,19 @@ function renderMaterial(j, force) {
   if (!has) { pane.innerHTML = `<div class="empty">${running(j) || j.status === 'queued' ? 'Running…' : 'This object has no material'}</div>`; return; }
   const busy = running(j) || j.status === 'queued';
   const seg = `<div class="mseg"><button data-engine="auto" class="${engine === 'auto' ? 'on' : ''}"${busy ? ' disabled' : ''}>Claude decides</button><button data-engine="painter" class="${engine === 'painter' ? 'on' : ''}"${busy ? ' disabled' : ''}>Naci's silver</button><button data-engine="designer" class="${engine === 'designer' ? 'on' : ''}"${busy ? ' disabled' : ''}>Designer sliders</button></div>`;
+  const idRow = idmapHtml(j, busy);
   if (engine === 'auto') {
     const p = j.material_plan || {};
     const what = p.engine === 'smart' ? `Smart material <b>${esc(p.smart_material || '')}</b>${p.smart_material === "MenaProp Oxidized Silver" ? " (Naci's silver)" : ''}`
       : p.engine === 'layers' ? 'Its own Painter layers, bottom to top:' : p.engine === 'designer' ? 'The Designer material with chosen values' : 'Chosen at the next run';
-    const rows = p.engine === 'layers' ? `<div class="mlayers">${(p.layers || []).map(L => `<div class="ml"><span class="sw" style="background:${L.smart_material ? '#ccc' : L.color === 'basecolor' ? 'linear-gradient(135deg,#c9a46b,#6b8cc9)' : 'rgb(' + (L.color || [0.5, 0.5, 0.5]).map(x => Math.round(x * 255)).join(',') + ')'}"></span><b>${esc(L.name)}</b><small>${L.smart_material ? esc(L.smart_material) : (L.color === 'basecolor' ? 'base colour' : 'colour') + ` · metal ${(+L.metallic).toFixed(2)} · rough ${(+L.roughness).toFixed(2)}`}${L.opacity < 1 ? ` · ${Math.round(L.opacity * 100)}%` : ''}${L.mask ? ' · mask ' + esc(L.mask.smart_mask) + (L.mask.invert ? ' (inverted)' : '') : ''}</small></div>`).join('')}</div>` : '';
-    pane.innerHTML = seg + `<div class="minfo">${p.look ? `<b>${esc(p.look)}</b><br>` : ''}${what}${rows}${p.reason ? `<p class="mwhy">${esc(p.reason)}</p>` : ''}${(p.dropped || []).length ? `<p class="mwhy">Left out: ${esc(p.dropped.join('; '))}</p>` : ''}
+    const rows = p.engine === 'layers' ? `<div class="mlayers">${(p.layers || []).map(L => `<div class="ml"><span class="sw" style="background:${L.smart_material ? '#ccc' : L.color === 'basecolor' ? 'linear-gradient(135deg,#c9a46b,#6b8cc9)' : 'rgb(' + (L.color || [0.5, 0.5, 0.5]).map(x => Math.round(x * 255)).join(',') + ')'}"></span><b>${esc(L.name)}</b><small>${L.smart_material ? esc(L.smart_material) : (L.color === 'basecolor' ? 'base colour' : 'colour') + ` · metal ${(+L.metallic).toFixed(2)} · rough ${(+L.roughness).toFixed(2)}`}${L.opacity < 1 ? ` · ${Math.round(L.opacity * 100)}%` : ''}${L.mask ? (L.mask.id_color ? ' · ID region ' + esc(L.mask.id_color.join(',')) : ' · mask ' + esc(L.mask.smart_mask) + (L.mask.invert ? ' (inverted)' : '')) : ''}</small></div>`).join('')}</div>` : '';
+    pane.innerHTML = seg + idRow + `<div class="minfo">${p.look ? `<b>${esc(p.look)}</b><br>` : ''}${what}${rows}${p.reason ? `<p class="mwhy">${esc(p.reason)}</p>` : ''}${(p.dropped || []).length ? `<p class="mwhy">Left out: ${esc(p.dropped.join('; '))}</p>` : ''}
       <button class="btn" data-redecide${busy ? ' disabled' : ''}>Decide again</button></div>`;
     matDraft = null;
     return;
   }
   if (engine === 'painter') {
-    pane.innerHTML = seg + `<div class="minfo"><b>Made in Substance Painter with Naci's method.</b> ${smart === 'builtin'
+    pane.innerHTML = seg + idRow + `<div class="minfo"><b>Made in Substance Painter with Naci's method.</b> ${smart === 'builtin'
       ? 'His smart material "MenaProp Oxidized Silver" is not on this computer, so its built-in oxidized silver layers were used. Put his .spsm file in the Prism project\'s 00_Pipeline/MenaProp/smart_materials/ folder (or add it to Painter\'s shelf) and run again to use it.'
       : smart ? 'His smart material "MenaProp Oxidized Silver" was used, with this object\'s base colour.' : 'His smart material "MenaProp Oxidized Silver" is used when it is on this computer.'}
       <br><br>To tune the look with sliders, switch to "Designer sliders": the material then comes from Substance Designer (seconds per change).</div>`;
@@ -2634,7 +2645,7 @@ function renderMaterial(j, force) {
   const looksHtml = `<div class="mgroup mlooks"><h4>Looks <small>saved materials: pick one to see it here, Apply to use it</small></h4><div class="lookrow">${LOOKS.map(l =>
       `<button class="look" data-look="${esc(l.id)}" title="${esc(l.name)}${l.from ? ' · from ' + esc(l.from) : ''}">${l.thumb ? `<img src="${l.thumb}" alt="">` : '<span class="ph"></span>'}<span class="ln">${esc(l.name)}</span><i data-lookdel="${esc(l.id)}" title="Delete this look">×</i></button>`).join('')}
       <button class="look add" data-looksave title="Keep this object's material (as applied) under a name, to give it to other objects">+<span class="ln">Save this look</span></button></div></div>`;
-  pane.innerHTML = seg + (painted ? '<div class="warnbox">Hand-painted maps in use: Apply replaces them. <button class="link" data-edit="painter:revert">Back to Designer</button></div>' : '')
+  pane.innerHTML = seg + idRow + (painted ? '<div class="warnbox">Hand-painted maps in use: Apply replaces them. <button class="link" data-edit="painter:revert">Back to Designer</button></div>' : '')
     + looksHtml + MAT_GROUPS.map(([title, rows]) => `<div class="mgroup"><h4>${esc(title)}</h4>${rows.filter(r => r[0] in MATP).map(row).join('')}</div>`).join('')
     + `<div class="mbar"><span class="txt" id="matTxt"></span><span class="mprev" id="matPrev" title="The 3D view shows these values, made small by Substance Designer; Apply makes the real maps"></span><button class="btn" data-mat="undo">Undo</button><button class="btn" data-mat="reset">Defaults</button><button class="btn pri" data-mat="apply">Apply</button></div>`;
   updateMatBar(j);
@@ -2690,6 +2701,22 @@ function matPreviewStop() {
 }
 $('matpanel').addEventListener('click', async e => {
   const eb = e.target.closest('[data-engine]'), cj = current();
+  const idm = e.target.closest('[data-idmake]');
+  if (idm && cj) {
+    const sel = $('matpanel').querySelector('[data-idcount]');
+    const count = sel ? +sel.value : 5, orig = idm.textContent;
+    idm.disabled = true; idm.textContent = 'Making…';
+    try { await api(`/api/jobs/${cj.id}/idmap`, {count}); keys.mat = null; keys.gal = null; await refresh(); }
+    catch (err) { alert(err.message); idm.disabled = false; idm.textContent = orig; }
+    return;
+  }
+  const idc = e.target.closest('[data-idclear]');
+  if (idc && cj) {
+    idc.disabled = true;
+    try { await api(`/api/jobs/${cj.id}/idmap`, {action: 'clear'}); keys.mat = null; keys.gal = null; await refresh(); }
+    catch (err) { alert(err.message); idc.disabled = false; }
+    return;
+  }
   if (e.target.closest('[data-redecide]') && cj) {
     if (!await uiConfirm("Let Claude choose the material again?\n\nIt looks at the object again and writes a new material; then the bake, the material and the maps are made again: a few minutes, no credits.", 'Decide again')) return;
     try { await api(`/api/jobs/${cj.id}/material`, {engine: 'auto', redecide: true}); keys.mat = null; refresh(); } catch (err) { alert(err.message); }

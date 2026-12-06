@@ -62,6 +62,7 @@ import archive  # noqa: E402
 import deletes  # noqa: E402
 import trash  # noqa: E402
 import ben2  # noqa: E402
+import idmap  # noqa: E402
 import versions  # noqa: E402
 import parts  # noqa: E402
 import looks  # noqa: E402
@@ -701,6 +702,60 @@ def material_pictures(j):
 PREVIEW_LOCKS = {}
 
 
+def idmap_act(j, d):
+    """POST /api/jobs/<id>/idmap {count} or {action: 'clear'}: cluster the object's base colour into N flat ID
+    regions for Painter masking (free, seconds)."""
+    if j['status'] in ('queued', 'tripo', 'pipeline'):
+        raise ValueError('It is running; wait until the run is over.')
+    if away(j):
+        raise ValueError('This object is on another computer.')
+    out, name = j['out_dir'], j['name']
+    sub = os.path.join(out, 'substance')
+    if d.get('action') == 'clear':
+        old = j.get('idmap') or {}
+        paths = [os.path.join(sub, name + '_id.png'), os.path.join(sub, name + '_id_preview.jpg')]
+        for k in ('file', 'preview'):
+            if old.get(k):
+                paths.append(os.path.join(out, old[k]))
+        for p in set(paths):
+            try:
+                if os.path.isfile(p):
+                    os.remove(p)
+            except OSError:
+                pass
+        update(j, idmap=None)
+        log(j, 'ID map removed')
+        return {'ok': True, 'idmap': None}
+    try:
+        count = int(d.get('count', 5))
+    except (TypeError, ValueError):
+        raise ValueError('count must be a number between 2 and 12.')
+    if not 2 <= count <= 12:
+        raise ValueError('count must be between 2 and 12.')
+    try:
+        with open(os.path.join(out, 'pair.json'), encoding='utf-8') as f:
+            basecolor = json.load(f).get('basecolor') or ''
+    except (OSError, ValueError):
+        basecolor = ''
+    if not basecolor or not os.path.isfile(basecolor):
+        raise ValueError('This object has no base colour texture yet.')
+    os.makedirs(sub, exist_ok=True)
+    out_png = os.path.join(sub, name + '_id.png')
+    res = idmap.make(basecolor, out_png, count=count)
+    prev_jpg = idmap.preview_path(out_png)
+    rec = {
+        'file': os.path.relpath(out_png, out).replace('\\', '/'),
+        'preview': os.path.relpath(prev_jpg, out).replace('\\', '/'),
+        'count': count,
+        'regions': res['regions'],
+        't': now_ms(),
+    }
+    update(j, idmap=rec)
+    log(j, 'ID map made: %d regions (%s)' % (len(rec['regions']), rec['file']))
+    chat_add(j, 'note', 'ID map made: %d regions' % len(rec['regions']))
+    return {'ok': True, 'idmap': rec}
+
+
 def material_preview(j, d):
     """POST /api/jobs/<id>/matpreview {params}: the Designer material made by the real sbsrender at 1024 px (about
     1.5 s) with the slider values not applied yet, for the 3D view. Nothing of the object changes: the maps go to
@@ -877,7 +932,7 @@ def material_decide(j):
     log(j, 'Claude is choosing the material from the look of the object')
     try:
         plan = material_agent.decide(material_pictures(j), j['out_dir'], APP_DIR, ROOT, MATERIAL_PARAMS,
-                                     on_proc=lambda p: PROCS.__setitem__(j['id'], p))
+                                     on_proc=lambda p: PROCS.__setitem__(j['id'], p), id_map=j.get('idmap'))
     except (RuntimeError, OSError) as e:
         plan = dict(material_agent.clean({'engine': 'smart', 'smart_material': material_agent.NACI},
                                          material_agent.shelf(APP_DIR, ROOT), MATERIAL_PARAMS),
@@ -5061,6 +5116,11 @@ def public(j):
     for view in ('front', 'left', 'back', 'right'):          # Tripo's four views, when the object was made from them
         if os.path.isfile(os.path.join(j['out_dir'], 'multiview', view + '.jpeg')):
             files['mv_' + view] = 'multiview/%s.jpeg' % view
+    idm = j.get('idmap') or {}
+    for key, field in (('idmap', 'file'), ('idmap_preview', 'preview')):
+        rel = idm.get(field)
+        if rel and os.path.isfile(os.path.join(j['out_dir'], rel)):
+            files[key] = rel.replace('\\', '/')
     pl = parts.load(parts.pdir(j['out_dir']))
     d['threads'] = [{'id': t['id'], 'title': t['title']} for t in threads_of(j)]
     d['parts'] = [{'name': x['name'], 'kind': x.get('kind'), 'label': x.get('label'), 'by': x.get('by'),
@@ -5400,7 +5460,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, prism_review(d))
             if u.path == '/api/prism-projects':
                 return self._send(200, prism_projects(force=bool(d.get('force'))))
-            m = re.fullmatch(r'/api/jobs/([0-9a-f]{10})/(cancel|resume|rerun|open|delete|chat|confirm|prism|material|chatset|chatstop|unity|edit|export|reveal|takeover|candidates|pick|final|rig|notes|shot|matpreview|teximage|hfrefs|hfsource|versions|parts|threads|texsize|turntable|variants|cloud|rename)', u.path)
+            m = re.fullmatch(r'/api/jobs/([0-9a-f]{10})/(cancel|resume|rerun|open|delete|chat|confirm|prism|material|chatset|chatstop|unity|edit|export|reveal|takeover|candidates|pick|final|rig|notes|shot|matpreview|teximage|hfrefs|hfsource|versions|parts|threads|texsize|turntable|variants|cloud|rename|idmap)', u.path)
             if m:
                 j = job(m.group(1))
                 if not j:
@@ -5424,6 +5484,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(200, hf_refs(j))
                 if act == 'matpreview':               # the Designer sliders, rendered small, before Apply
                     return self._send(200, material_preview(j, d))
+                if act == 'idmap':                    # colour-clustered ID map from the object's base colour
+                    return self._send(200, idmap_act(j, d))
                 if act == 'shot':                     # a picture from the full 3D viewer, kept in the object's folder
                     return self._send(200, {'ok': True, 'file': shot_save(j, d.get('png'))})
                 if act == 'cloud':                    # the cloud symbol: share this object on the project drive

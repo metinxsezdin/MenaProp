@@ -305,6 +305,17 @@ The Material tab shows which one an object uses. **Designer sliders** switches t
 (seconds per change, the 16 sliders); **Painter material** goes back (a full free run, a few minutes). The Painter run
 also exports the mesh maps, so the switch is quick. Objects made before 2026-12-06 keep the Designer material.
 
+### ID map
+
+A Tripo model is one mesh with one texture, so Substance Painter's baked ID map is a single flat colour. In the
+Material tab, **ID map** (`app/idmap.py`, `POST /api/jobs/<id>/idmap`, free, a few seconds) clusters the object's base
+colour texture in CIE Lab space into 2–12 regions (default 5), cleans specks with a 3×3 majority filter, and assigns
+each region (largest first) a fixed, well-separated ID colour. It writes `substance/<name>_id.png` and a 512 px 50%
+overlay preview `substance/<name>_id_preview.jpg` (also shown in the Images tab). After baking, Painter imports the ID
+PNG as the texture set's ID mesh map (`substance/prop_fakebake.py`), and Claude's material plan (`app/material_agent.py`)
+sees the preview and regions so fill layers in `material_custom` can mask to a single region with `{"id_color": [r, g, b]}`
+via Painter's Color Selection mask effect.
+
 ## Notes
 
 - **On a prop**: the "Notes" tab in the right panel (Ctrl+Enter adds one). Notes can be ticked off, edited and removed;

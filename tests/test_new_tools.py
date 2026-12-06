@@ -1090,3 +1090,129 @@ class Companion(Clean):
         self.assertEqual(server.companion_token(), 'eyJ' + 'a' * 60)
         with self.assertRaises(ValueError):
             server.companion_act({'action': 'set', 'host': 'not a host'})
+
+
+class IdMap(Clean):
+    """Colour-clustered ID map (app/idmap.py), server act, chat/material_agent wiring and prop_fakebake.job_from_dict."""
+    setUpClass, tearDownClass, req = test_app.Http.__dict__['setUpClass'], test_app.Http.__dict__['tearDownClass'], test_app.Http.req
+
+    def setUp(self):
+        super().setUp()
+        test_app._QuietServer.errors = []
+
+    def _synthetic_basecolor(self, path, with_alpha=False):
+        import numpy as np
+        from PIL import Image
+        rng = np.random.default_rng(42)
+        h, w = 64, 64
+        arr = np.zeros((h, w, 4 if with_alpha else 3), dtype=np.uint8)
+        # 3 clearly different blocks: 50% (rows 0..31), 31.25% (rows 32..51), 18.75% (rows 52..63)
+        arr[:32, :, :3] = (200, 195, 185)     # light silver
+        arr[32:52, :, :3] = (180, 130, 40)    # brass
+        arr[52:, :, :3] = (40, 80, 160)       # blue enamel
+        noise = rng.integers(-4, 5, size=(h, w, 3))
+        arr[:, :, :3] = np.clip(arr[:, :, :3].astype(np.int16) + noise, 0, 255).astype(np.uint8)
+        if with_alpha:
+            arr[:, :, 3] = 255
+            arr[0:8, 0:8, 3] = 0              # transparent corner -> must become black
+        Image.fromarray(arr, 'RGBA' if with_alpha else 'RGB').save(path)
+
+    def test_idmap_make_blocks_deterministic_and_alpha(self):
+        import idmap
+        import numpy as np
+        from PIL import Image
+        d = os.path.join(test_app._TMP, 'idmap_unit')
+        shutil.rmtree(d, ignore_errors=True)
+        os.makedirs(d)
+        src = os.path.join(d, 'base.png')
+        out1, out2 = os.path.join(d, 'id1.png'), os.path.join(d, 'id2.png')
+        self._synthetic_basecolor(src, with_alpha=False)
+        r1 = idmap.make(src, out1, count=3)
+        r2 = idmap.make(src, out2, count=3)
+        self.assertEqual(r1['size'], [64, 64])
+        self.assertEqual(len(r1['regions']), 3)
+        self.assertEqual([r['color'] for r in r1['regions']], [list(c) for c in idmap.PALETTE[:3]])
+        shares = [r['share'] for r in r1['regions']]
+        for got, want in zip(shares, (0.5, 20 / 64, 12 / 64)):
+            self.assertAlmostEqual(got, want, delta=0.03)
+        im1 = np.asarray(Image.open(out1))
+        for sl, col in ((slice(1, 31), idmap.PALETTE[0]), (slice(33, 51), idmap.PALETTE[1]), (slice(53, 63), idmap.PALETTE[2])):
+            self.assertTrue(np.all(im1[sl, :] == np.array(col, dtype=np.uint8)))
+        self.assertTrue(os.path.isfile(idmap.preview_path(out1)))
+        with open(out1, 'rb') as f1, open(out2, 'rb') as f2:
+            self.assertEqual(f1.read(), f2.read())
+        self.assertEqual(r1['regions'], r2['regions'])
+
+        # Transparent pixels (alpha == 0) become black
+        src_a = os.path.join(d, 'base_a.png')
+        out_a = os.path.join(d, 'id_a.png')
+        self._synthetic_basecolor(src_a, with_alpha=True)
+        idmap.make(src_a, out_a, count=3)
+        ima = np.asarray(Image.open(out_a))
+        self.assertTrue(np.all(ima[0:8, 0:8] == 0))
+
+    def test_server_idmap_act_and_clear(self):
+        import chat
+        import material_agent
+        j = finished(make_job())
+        bc = os.path.join(j['out_dir'], 'obj_basecolor.png')
+        self._synthetic_basecolor(bc)
+        with open(os.path.join(j['out_dir'], 'pair.json'), 'w', encoding='utf-8') as f:
+            json.dump({'low_fbx': os.path.join(j['out_dir'], 'obj_low.fbx'), 'basecolor': bc, 'name': 'obj'}, f)
+
+        s, _, d = self.req('POST', '/api/jobs/%s/idmap' % j['id'], {'count': 3})
+        self.assertEqual(s, 200, d)
+        idm = j['idmap']
+        self.assertEqual((idm['file'], idm['preview'], idm['count']),
+                         ('substance/obj_id.png', 'substance/obj_id_preview.jpg', 3))
+        self.assertTrue(os.path.isfile(os.path.join(j['out_dir'], idm['file'])))
+        self.assertTrue(os.path.isfile(os.path.join(j['out_dir'], idm['preview'])))
+        pub = server.public(j)
+        self.assertEqual((pub['files']['idmap'], pub['files']['idmap_preview']), (idm['file'], idm['preview']))
+        self.assertIn('ID map made: 3 regions', self.notes(j)[-1])
+        self.assertIn('"id_map": [', chat.state_block(j, {}))
+        cl = material_agent.clean({'engine': 'layers', 'look': 'mixed', 'reason': 'ok', 'layers': [
+            {'name': 'Dial', 'color': [0.9, 0.9, 0.8], 'metallic': 0.0, 'roughness': 0.2, 'opacity': 1.0,
+             'mask': {'id_color': idm['regions'][0]['color']}}]},
+            {'smart_materials': [material_agent.NACI], 'smart_masks': ['Dirt Cavities']}, {}, id_map=idm)
+        self.assertEqual(cl['layers'][0]['mask'], {'id_color': idm['regions'][0]['color']})
+
+        # Refused while running, away, or without a base colour
+        running = finished(make_job(status='pipeline'))
+        with self.assertRaises(ValueError):
+            server.idmap_act(running, {'count': 3})
+        with mock.patch.object(server, 'away', lambda job: True):
+            with self.assertRaises(ValueError):
+                server.idmap_act(j, {'count': 3})
+        no_bc = make_job(name='nobc')
+        with self.assertRaises(ValueError):
+            server.idmap_act(no_bc, {'count': 3})
+
+        # Clear removes the record and files
+        s, _, d = self.req('POST', '/api/jobs/%s/idmap' % j['id'], {'action': 'clear'})
+        self.assertEqual(s, 200, d)
+        self.assertIsNone(j['idmap'])
+        self.assertFalse(os.path.exists(os.path.join(j['out_dir'], 'substance', 'obj_id.png')))
+        self.assertFalse(os.path.exists(os.path.join(j['out_dir'], 'substance', 'obj_id_preview.jpg')))
+
+    def test_prop_fakebake_job_from_dict_id_map(self):
+        import types
+        sub_dir = os.path.join(server.ROOT, 'substance')
+        stubs = {}
+        for mod in ('substance_painter', 'substance_painter.baking', 'substance_painter.event',
+                    'substance_painter.export', 'substance_painter.layerstack', 'substance_painter.logging',
+                    'substance_painter.project', 'substance_painter.resource', 'substance_painter.textureset',
+                    'substance_painter.levels'):
+            m = types.ModuleType(mod)
+            if mod.endswith('.levels'):
+                m.LevelsParamsMono = object
+            stubs[mod] = m
+        with mock.patch.dict(sys.modules, stubs):
+            if sub_dir not in sys.path:
+                sys.path.insert(0, sub_dir)
+            import importlib
+            pf = importlib.import_module('prop_fakebake')
+            job = pf.job_from_dict({'mesh': 'a.fbx', 'out_dir': 'out', 'name': 'obj', 'id_map': 'C:/x/obj_id.png'})
+            self.assertEqual(job.id_map, 'C:/x/obj_id.png')
+            job2 = pf.job_from_dict({'mesh': 'a.fbx', 'out_dir': 'out', 'name': 'obj'})
+            self.assertEqual(job2.id_map, '')

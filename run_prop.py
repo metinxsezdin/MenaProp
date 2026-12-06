@@ -667,6 +667,9 @@ def main():
                     job['smart_material_file'] = os.path.abspath(a.smart_material_file).replace('\\', '/')
             if material == 'material_custom':
                 job['material_layers'] = plan['layers']
+            idp = os.path.join(sub, a.name + '_id.png')          # the colour-clustered ID map (app/idmap.py), if made
+            if os.path.isfile(idp):
+                job['id_map'] = idp.replace('\\', '/')
             job_path = os.path.join(sub, 'job.json')
             with open(job_path, 'w', encoding='utf-8') as f:
                 json.dump(job, f, indent=1)

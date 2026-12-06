@@ -28,7 +28,9 @@ SCHEMA = {
         'layers': {'type': 'array', 'items': {'type': 'object', 'properties': {
             'name': {'type': 'string'}, 'smart_material': {'type': 'string'},
             'color': {}, 'metallic': {'type': 'number'}, 'roughness': {'type': 'number'}, 'opacity': {'type': 'number'},
-            'mask': {'type': 'object', 'properties': {'smart_mask': {'type': 'string'}, 'invert': {'type': 'boolean'}}}}}},
+            'mask': {'type': 'object', 'properties': {
+                'smart_mask': {'type': 'string'}, 'invert': {'type': 'boolean'},
+                'id_color': {'type': 'array', 'items': {'type': 'integer'}, 'minItems': 3, 'maxItems': 3}}}}}},
         'designer_params': {'type': 'object'},
         'reason': {'type': 'string'},
     },
@@ -49,8 +51,21 @@ def shelf(app_dir, package_dir):
     return {'smart_materials': [NACI], 'smart_masks': ['Dirt Cavities', 'Edges Strong', 'Oxydation']}
 
 
-def prompt(images, sh, params):
+def prompt(images, sh, params, id_map=None, preview_path=None):
     plist = '\n'.join('  %s (default %s): %s' % (k, json.dumps(v[0]), v[1]) for k, v in params.items())
+    id_block = ''
+    regs = (id_map or {}).get('regions') or []
+    if regs:
+        rlines = '\n'.join('  region %s: id_color %s, average base colour %s, share %.1f%%' % (
+            r.get('id', i + 1), r.get('color'), r.get('mean'), float(r.get('share') or 0) * 100)
+            for i, r in enumerate(regs))
+        prev_line = ('\nLook at the ID map preview (50%% overlay on the base colour) with the Read tool:\n  %s' % preview_path) if preview_path else ''
+        id_block = f"""
+
+ID map (colour regions of this prop's texture):{prev_line}
+{rlines}
+In the "layers" engine, a fill layer may use "mask": {{"id_color": [r, g, b]}} (0..255, one of the exact id_color
+values above) to cover only that region (e.g. glass on the dial, brass on the letters)."""
     return f"""You choose the material of ONE game prop in the MenaProp pipeline. Look at the picture(s) with the Read tool:
 {chr(10).join('  ' + p for p in images)}
 The prop's own base colour texture (from the 3D generator, painted with the concept's colours and detail) sits at the
@@ -67,30 +82,35 @@ Engines:
   for the painted detail, then wear: cavity dirt / oxide, edge highlights, dust, with smart masks. Each layer is either
   {{"name", "smart_material": <shelf name>, "opacity"}} or a fill {{"name", "color": [r, g, b] (sRGB 0..1) or
   "basecolor", "metallic": 0..1, "roughness": 0..1, "opacity": 0..1, "mask": {{"smart_mask": <shelf name>,
-  "invert": false}} or null}}. Names: short, English, letters and _ only.
+  "invert": false}} or {{"id_color": [r, g, b]}} or null}}. Names: short, English, letters and _ only.
 - "designer": the Substance Designer silver / oxide material with these values (only for silver variants that need
   fine tuning; prefer "smart" for silver):
 {plist}
 
 Shelf smart materials: {', '.join(sh['smart_materials'])}
 Shelf smart masks: {', '.join(sh['smart_masks'])}
-Use only these exact names.
+Use only these exact names.{id_block}
 
 Answer with: look (one short sentence: what the prop is made of, as you see it), engine, and smart_material, layers or
 designer_params for that engine, and reason (one sentence)."""
 
 
-def decide(images, run_dir, app_dir, package_dir, params, on_proc=None, timeout_s=600):
+def decide(images, run_dir, app_dir, package_dir, params, on_proc=None, timeout_s=600, id_map=None):
     """Returns a checked plan dict (see clean()). Raises RuntimeError when Claude cannot be asked."""
     exe = find_claude()
     if not exe:
         raise RuntimeError('Claude Code not found')
     imgs = [os.path.abspath(p).replace('\\', '/') for p in images if p and os.path.isfile(p)]
     if not imgs:
-        return dict(clean({'engine': 'smart', 'smart_material': NACI}, shelf(app_dir, package_dir), params),
+        return dict(clean({'engine': 'smart', 'smart_material': NACI}, shelf(app_dir, package_dir), params, id_map=id_map),
                     look='', reason='No picture of the object: the house silver look.')
     sh = shelf(app_dir, package_dir)
-    cmd = [exe, '-p', prompt(imgs, sh, params), '--output-format', 'json', '--permission-mode', 'dontAsk',
+    prev = None
+    if isinstance(id_map, dict) and id_map.get('preview'):
+        cand = os.path.abspath(os.path.join(run_dir, id_map['preview'])).replace('\\', '/')
+        if os.path.isfile(cand):
+            prev = cand
+    cmd = [exe, '-p', prompt(imgs, sh, params, id_map=id_map, preview_path=prev), '--output-format', 'json', '--permission-mode', 'dontAsk',
            '--allowedTools', 'Read', '--no-session-persistence', '--json-schema', json.dumps(SCHEMA), '--model', MODEL]
     p = subprocess.Popen(cmd, cwd=run_dir, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding='utf-8',
                          errors='replace', env=subscription_env(), creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
@@ -109,7 +129,7 @@ def decide(images, run_dir, app_dir, package_dir, params, on_proc=None, timeout_
             plan = json.loads(res.get('result') or '')
     except (ValueError, TypeError, AttributeError):
         raise RuntimeError('Claude gave no material plan (exit %s) %s' % (p.returncode, (err or '')[-200:]))
-    return clean(plan, sh, params)
+    return clean(plan, sh, params, id_map=id_map)
 
 
 def _num(v, lo=0.0, hi=1.0, d=0.5):
@@ -119,9 +139,11 @@ def _num(v, lo=0.0, hi=1.0, d=0.5):
         return d
 
 
-def clean(plan, sh, params):
+def clean(plan, sh, params, id_map=None):
     """Only known names, numbers in range, at most MAX_LAYERS layers; unusable -> nc's smart material."""
     mats, masks = set(sh['smart_materials']), set(sh['smart_masks'])
+    id_colors = {tuple(int(x) for x in r['color'][:3]) for r in (id_map or {}).get('regions') or []
+                 if isinstance(r, dict) and isinstance(r.get('color'), (list, tuple)) and len(r['color']) >= 3}
     out = {'look': str(plan.get('look') or '')[:200], 'reason': str(plan.get('reason') or '')[:300], 'dropped': []}
     eng = plan.get('engine')
     if eng == 'smart' and plan.get('smart_material') in mats:
@@ -147,12 +169,23 @@ def clean(plan, sh, params):
                 except (TypeError, ValueError):
                     col = 'basecolor'
             m = L.get('mask') if isinstance(L.get('mask'), dict) else None
-            if m and m.get('smart_mask') not in masks:
-                out['dropped'].append('%s (mask %s)' % (name, m.get('smart_mask')))
-                m = None
+            mask_out = None
+            if m and m.get('id_color') is not None:
+                try:
+                    ic = tuple(max(0, min(255, int(round(float(x))))) for x in list(m['id_color'])[:3])
+                    if len(ic) != 3 or ic not in id_colors:
+                        raise ValueError
+                    mask_out = {'id_color': list(ic)}
+                except (TypeError, ValueError):
+                    out['dropped'].append('%s (id_color %s)' % (name, m.get('id_color')))
+            elif m and m.get('smart_mask') is not None:
+                if m.get('smart_mask') in masks:
+                    mask_out = {'smart_mask': m['smart_mask'], 'invert': bool(m.get('invert'))}
+                else:
+                    out['dropped'].append('%s (mask %s)' % (name, m.get('smart_mask')))
             layers.append({'name': name, 'color': col, 'metallic': _num(L.get('metallic'), d=0.0),
                            'roughness': _num(L.get('roughness')), 'opacity': _num(L.get('opacity'), d=1.0),
-                           'mask': {'smart_mask': m['smart_mask'], 'invert': bool(m.get('invert'))} if m else None})
+                           'mask': mask_out})
         if layers:
             out.update(engine='layers', layers=layers)
     elif eng == 'designer' and isinstance(plan.get('designer_params'), dict):

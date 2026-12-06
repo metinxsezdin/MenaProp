@@ -79,6 +79,7 @@ class PropJob:
     smart_material_file: str = ''   # the same material as an .spsm file (shared drive / package): imported into the
                                     # project, so it works on computers whose Painter shelf does not have it
     material_layers: list = None    # 'material_custom': the layer recipe Claude wrote for this object (see there)
+    id_map: str = ''                # colour-clustered ID PNG (app/idmap.py), set as the ID mesh map after baking
     # filled in while running
     normal_png: str = ''
     files: dict = dataclasses.field(default_factory=dict)
@@ -235,7 +236,7 @@ def _anchor(stack):
 
 # ---------------------------------------------------------------- 2 shape
 def shape(job: PropJob):
-    _, stack = _stack()
+    tset, stack = _stack()
     anchor = _anchor(stack)
     group = ls.insert_group(ls.InsertPosition.from_textureset_stack(stack))
     group.set_name(GROUP_NAME)
@@ -368,6 +369,25 @@ def normal_variants(job: PropJob):
         _say('variant %s -> %s' % (v, files))
 
 
+def _apply_id_map(job: PropJob, tset):
+    """Import the colour-clustered ID PNG and assign it as the ID mesh map. Reported via _check; never stops the run."""
+    path = job.id_map or os.path.join(job.out_dir, job.name + '_id.png')
+    if not (path and os.path.isfile(path)):
+        return
+    try:
+        rid = resource.import_project_resource(path, resource.Usage.TEXTURE).identifier()
+        tset.set_mesh_map_resource(ts.MeshMapUsage.ID, rid)
+        got = tset.get_mesh_map_resource(ts.MeshMapUsage.ID)
+        _check(job, 'id mesh map assigned', got is not None, got or path)
+        _say('ID map set as the ID mesh map: %s' % path)
+    except Exception as e:  # noqa: BLE001  report failure, never stop the run
+        if not str(e).startswith('check failed:'):
+            try:
+                _check(job, 'id mesh map assigned', False, str(e)[:200])
+            except RuntimeError:
+                pass
+
+
 # ---------------------------------------------------------------- 4 bake
 def bake(job: PropJob, on_done=None):
     tset, stack = _stack()
@@ -400,6 +420,7 @@ def bake(job: PropJob, on_done=None):
         _check(job, 'bake finished', 'Success' in status, status)
         missing = [u.name for u in usages if tset.get_mesh_map_resource(u) is None]
         _check(job, 'baked maps present', not missing, 'missing: %s' % missing if missing else '%d maps' % len(usages))
+        _apply_id_map(job, tset)
         if on_done:
             on_done()
 
@@ -472,6 +493,7 @@ def bake_high(job: PropJob, on_done=None):
         _check(job, 'bake finished', 'Success' in status, status)
         missing = [u.name for u in usages if tset.get_mesh_map_resource(u) is None]
         _check(job, 'baked maps present', not missing, 'missing: %s' % missing if missing else '%d maps' % len(usages))
+        _apply_id_map(job, tset)
         if on_done:
             on_done()
 
@@ -533,6 +555,7 @@ def job_from_dict(d):
     if 'smart_material' in d:
         j.smart_material = str(d.get('smart_material') or '')
     j.smart_material_file = str(d.get('smart_material_file') or '')
+    j.id_map = str(d.get('id_map') or '')
     if isinstance(d.get('material_layers'), list):
         j.material_layers = d['material_layers'][:12]
     return j
@@ -574,7 +597,7 @@ def material_custom(job: PropJob):
     layers = job.material_layers or []
     if not layers:
         raise RuntimeError('material_custom: the job has no material_layers')
-    _, stack = _stack()
+    tset, stack = _stack()
     anchor = _anchor(stack)
     chans = [ts.ChannelType.BaseColor, ts.ChannelType.Metallic, ts.ChannelType.Roughness]
     for n, L in enumerate(layers):
@@ -608,22 +631,71 @@ def material_custom(job: PropJob):
         _set_color(f, ts.ChannelType.Metallic, (max(0.0, min(1.0, float(L.get('metallic', 0)))),) * 3, colour=False)
         _set_color(f, ts.ChannelType.Roughness, (max(0.0, min(1.0, float(L.get('roughness', 0.5)))),) * 3, colour=False)
         m = L.get('mask') or None
-        if m and m.get('smart_mask'):
+        mask_desc = None
+        if m and m.get('id_color') is not None:
+            try:
+                from substance_painter import colormanagement as cm
+                rgb = [max(0, min(255, int(round(float(x))))) for x in list(m['id_color'])[:3]]
+                if len(rgb) != 3:
+                    raise ValueError('id_color must have 3 values')
+                id_rid = tset.get_mesh_map_resource(ts.MeshMapUsage.ID)
+                if id_rid is None:
+                    raise RuntimeError('no ID mesh map on texture set')
+                f.add_mask(ls.MaskBackground.Black)
+                cs = ls.insert_color_selection_effect(ls.InsertPosition.inside_node(f, ls.NodeStack.Mask))
+                params = cs.get_parameters()
+                params.id_mask = id_rid
+                params.output_value = 1.0
+                params.hardness = 1.0
+                params.tolerance = 0.05
+                params.background_color = ls.ColorSelectionBackgroundColor.Black
+                rgb01 = tuple(v / 255.0 for v in rgb)
+                params.colors = [cm.Color(*rgb01, cm.GenericColorSpace.sRGB)]
+                try:
+                    cs.set_parameters(params)
+                except ValueError:
+                    params.colors = [cm.Color(*rgb01)]
+                    cs.set_parameters(params)
+                got = cs.get_parameters()
+                _check(job, 'layer %s: id_color mask' % name, got.id_mask is not None and len(got.colors) == 1,
+                       'rgb=%s id_mask=%s' % (rgb, got.id_mask))
+                mask_desc = 'id_color %s' % rgb
+            except Exception as e:  # noqa: BLE001  never leave an unmasked layer on the whole object
+                try:
+                    ls.delete_node(f)
+                except Exception:  # noqa: BLE001
+                    pass
+                if not str(e).startswith('check failed:'):
+                    try:
+                        _check(job, 'layer %s: id_color mask' % name, False, str(e)[:200])
+                    except RuntimeError:
+                        pass
+                continue
+        elif m and m.get('smart_mask'):
             try:
                 mid = _find(str(m['smart_mask']), 'smartmask')
                 f.add_mask(ls.MaskBackground.Black)
                 ls.insert_smart_mask(ls.InsertPosition.inside_node(f, ls.NodeStack.Mask), mid)
                 if m.get('invert'):
                     ls.insert_filter_effect(ls.InsertPosition.inside_node(f, ls.NodeStack.Mask), _find('Invert', 'filter'))
-            except Exception as e:  # noqa: BLE001
-                _check(job, 'layer %s: mask %s' % (name, m.get('smart_mask')), False, str(e)[:200])
+                mask_desc = m.get('smart_mask')
+            except Exception as e:  # noqa: BLE001  never leave an unmasked layer on the whole object
+                try:
+                    ls.delete_node(f)
+                except Exception:  # noqa: BLE001
+                    pass
+                try:
+                    _check(job, 'layer %s: mask %s' % (name, m.get('smart_mask')), False, str(e)[:200])
+                except RuntimeError:
+                    pass
+                continue
         op = float(L.get('opacity', 1.0))
         if op < 1.0:
             for c in chans:
                 f.set_opacity(max(0.0, op), c)
         _check(job, 'layer %s' % name, True, 'color %s, metallic %s, roughness %s, opacity %s, mask %s' % (
             col if col == 'basecolor' else [round(float(x), 3) for x in col], L.get('metallic', 0), L.get('roughness', 0.5),
-            op, (m or {}).get('smart_mask')))
+            op, mask_desc))
     job.files['material'] = 'custom'
 
 
