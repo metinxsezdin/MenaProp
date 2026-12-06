@@ -105,8 +105,9 @@ function badge(e) {
   const rv = REVIEW[e.review] ? ' ' + e.review : '';
   return v ? `<span class="ver ${e.drift ? 'drift' : ''} ${e.latest ? '' : 'new'}${rv}" title="${e.drift ? 'Changed here after it was sent to Prism' : e.latest ? 'Latest version in Prism' + (rv ? ' · ' + REVIEW[e.review] : '') : 'Not in Prism yet'}">${e.review === 'approved' ? '✓ ' : e.review === 'changes' ? '↺ ' : ''}${esc(v)}</span>` : '';
 }
-function rowHtml(e, showPath) {
-  const on = e.sel === sel ? 'on' : '', ms = e.jobs.some(j => msel.has(j.id)) ? 'msel' : '', pin = `<span class="pin ${pins.has(e.path) ? 'on' : ''}" data-pin="${esc(e.path)}" title="Pin">★</span>`;
+function rowHtml(e, showPath, inRecent) {
+  const on = e.sel === sel ? 'on' : '', ms = e.jobs.some(j => msel.has(j.id)) ? 'msel' : '', pin = `<span class="pin ${pins.has(e.path) ? 'on' : ''}" data-pin="${esc(e.path)}" title="Pin">★</span>`
+    + (inRecent ? `<span class="unrec" data-unrec="${esc(e.path)}" title="Remove from Recent">×</span>` : '');
   if (lGrid) return `<div class="tile ${on} ${ms}" data-sel="${esc(e.sel)}" data-path="${esc(e.path)}" title="${esc(e.path)}">${e.img ? `<img src="${e.img}" alt="" loading="lazy">` : '<span class="ph"></span>'}${pin}${badge(e)}
     <div class="cap"><span>${esc(e.name)}</span>${e.dot ? `<i class="dot ${e.dot}"></i>` : ''}</div></div>`;
   return `<div class="item ${on} ${ms}" data-sel="${esc(e.sel)}" data-path="${esc(e.path)}" title="${esc(e.path)}">${e.img ? `<img src="${e.img}" alt="" loading="lazy">` : '<span class="ph"></span>'}${pin}
@@ -131,7 +132,7 @@ function renderList() {
     const by = new Map(all.map(e => [e.path, e]));
     const pinned = [...pins].map(k => by.get(k)).filter(Boolean), rec = recent.map(k => by.get(k)).filter(e => e && !pins.has(e.path)).slice(0, 4);
     if (pinned.length) h += '<div class="lhead">Pinned</div>' + wrap(pinned.map(e => rowHtml(e, true)).join(''));
-    if (rec.length) h += '<div class="lhead">Recent</div>' + wrap(rec.map(e => rowHtml(e, true)).join(''));
+    if (rec.length) h += '<div class="lhead lrow">Recent<button class="link" data-unrec="*" title="Empty the Recent list">Clear</button></div>' + wrap(rec.map(e => rowHtml(e, true, true)).join(''));
     const node = () => ({folders: {}, items: []}), rootN = node(), at = parts => parts.reduce((n, x) => n.folders[x] || (n.folders[x] = node()), rootN);
     for (const e of all) at(e.path.split('/').slice(0, -1)).items.push(e);
     const count = n => n.items.length + Object.values(n.folders).reduce((s, c) => s + count(c), 0);
@@ -153,6 +154,8 @@ $('lQ').addEventListener('input', relist);
 $('lGrid').onclick = () => { lGrid = !lGrid; localStorage.setItem('mp.grid', lGrid ? '1' : '0'); relist(); };
 $('lFilt').addEventListener('click', e => { const b = e.target.closest('[data-f]'); if (b) { lFilter = b.dataset.f; keys.filt = null; relist(); } });
 $('list').addEventListener('click', e => {
+  const ur = e.target.closest('[data-unrec]');
+  if (ur) { const k = ur.dataset.unrec; recent = k === '*' ? [] : recent.filter(x => x !== k); localStorage.setItem('mp.recent', JSON.stringify(recent)); relist(); return; }
   const pin = e.target.closest('[data-pin]');
   if (pin) { const k = pin.dataset.pin; pins.has(k) ? pins.delete(k) : pins.add(k); localStorage.setItem('mp.pins', JSON.stringify([...pins])); relist(); return; }
   const f = e.target.closest('[data-fold]');
@@ -339,8 +342,20 @@ const COST_NAMES = {tripo_model: ['Tripo model', 'Tripo models'], tripo_views: [
                     tripo_texture: ['Tripo texture', 'Tripo textures'], hunyuan_model: ['Hunyuan model', 'Hunyuan models'],
                     tripo_candidate: ['Tripo candidate', 'Tripo candidates']};
 const costName = (k, n) => (COST_NAMES[k] || [k, k])[n === 1 ? 0 : 1];
+// Tripo reference prices (app/credits.py PRICES): what a step costs, shown next to every paid action. Estimates.
+let PRICES = {tripo_model: 40, tripo_model_geo: 30, tripo_views: 10, tripo_texture: 10, p1: 35, p2: 100, remesh: 5, smart: 10};
+const crd = n => n ? '≈ ' + Math.round(n).toLocaleString('en-US') + ' credits' : '';
+function tripoCost(type, p, j) {        // the credits one paid request will take (Tripo only; Hunyuan has no price list)
+  p = p || {};
+  const tex = p.texture_quality === 'detailed' ? 2 * PRICES.tripo_texture : PRICES.tripo_texture;
+  const s = (j && j.settings) || {};
+  if (type === 'start') return s.multiview ? PRICES.tripo_views + PRICES.tripo_model : s.approveModel ? PRICES.tripo_model_geo : PRICES.tripo_model;
+  if (type === 'texture' || type === 'retexture') return tex;
+  if (type === 'regenerate') return PRICES.tripo_model + (p.multiview ? PRICES.tripo_views : 0) + (p.texture_quality === 'detailed' ? PRICES.tripo_texture : 0);
+  return 0;
+}
 function renderSpend(month) {
-  const h = Object.keys(COST_NAMES).filter(k => month[k]).map(k => `${month[k]} ${costName(k, month[k])}`).join(' · ');
+  const h = Object.keys(COST_NAMES).filter(k => month[k]).map(k => `${month[k]} ${costName(k, month[k])}`).join(' · ') + (month._credits ? ` (${crd(month._credits)})` : '');
   if (keys.spend !== h) { $('spend').textContent = h ? 'This month: ' + h : ''; $('spend').hidden = !h; keys.spend = h; }
 }
 // ---------------- credits in the top bar (app/credits.py): Higgsfield live; Tripo live with a pasted sign-in, else estimated
@@ -418,10 +433,13 @@ $('cPop').addEventListener('click', async e => {
   } catch (err) { alert(err.message); }
 });
 function costsHtml(j) {
-  const c = j.costs || [];
+  let c = j.costs || [];
   if (!c.length) return '';
   const when = t => new Date(t).toLocaleString('en-GB', {day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'});
-  return `<div class="paid"><h4>Paid jobs</h4>${c.map(x => `<div class="prow"><span>${esc(when(x.t))}</span><span>${esc((COST_NAMES[x.kind] || [])[2] || costName(x.kind, 1))}</span><span class="m">run ${esc(x.attempt)}</span></div>`).join('')}</div>`;
+  const price = x => x.credits != null ? x.credits : x.kind === 'tripo_candidate' ? PRICES[String(x.key || '').split('-')[0]] || 0 : PRICES[x.kind] || 0;   // older records have no figure
+  c = c.map(x => Object.assign({}, x, {credits: price(x)}));
+  const total = c.reduce((s, x) => s + (x.credits || 0), 0);
+  return `<div class="paid"><h4>Paid jobs${total ? ` <small>${crd(total)} in all</small>` : ''}</h4>${c.map(x => `<div class="prow"><span>${esc(when(x.t))}</span><span>${esc((COST_NAMES[x.kind] || [])[0] || costName(x.kind, 1))}${x.key ? ' · ' + esc(String(x.key).split('-')[0]) : ''}</span><span class="m">${x.credits ? crd(x.credits) : 'run ' + esc(x.attempt)}</span></div>`).join('')}</div>`;
 }
 // The latest result is one quiet row with a thumbnail; the pictures themselves live in the right panel.
 function resultCard(j, m) {
@@ -451,9 +469,9 @@ function candDialog(j) {
     const opts = [
       ['blender', "From this object's HD model", 'Made in Blender at each face count · free', true],
       ['file', 'My own model files', '.glb / .fbx, for example downloaded from the Tripo website · free', true],
-      ['p1', 'Tripo Smart Mesh P1', 'A new model from the concept image, triangles. Its shape differs from the HD, so baked detail can smear · one paid Tripo job each', hasImg],
-      ['p2', 'Tripo Smart Mesh P2', 'A new model from the concept image, quads. Its shape differs from the HD too · one paid Tripo job each, costs more than P1', hasImg],
-      ['retopo', "Tripo's low-poly of the HD model", (ids.high_model_id ? 'Retopology of the same model, so the bakes fit' : onTripo ? 'Made from this object’s model on Tripo, so the bakes fit' : 'The HD model of this object is not on Tripo') + ' · one paid Tripo job each', onTripo]];
+      ['p1', 'Tripo Smart Mesh P1', `A new model from the concept image, triangles. Its shape differs from the HD, so baked detail can smear · ${crd(PRICES.p1)} each`, hasImg],
+      ['p2', 'Tripo Smart Mesh P2', `A new model from the concept image, quads. Its shape differs from the HD too · ${crd(PRICES.p2)} each (Tripo's website makes four for one price)`, hasImg],
+      ['retopo', "Tripo's low-poly of the HD model", (ids.high_model_id ? 'Retopology of the same model, so the bakes fit' : onTripo ? 'Made from this object’s model on Tripo, so the bakes fit' : 'The HD model of this object is not on Tripo') + ' · ' + crd(ids.high_model_id ? PRICES.remesh : PRICES.smart) + ' each', onTripo]];
     let src = 'blender', files = [];
     const el = document.createElement('div');
     el.className = 'dlg';
@@ -568,7 +586,7 @@ function renderMsgs(j) {
         out.push(`<div class="note">${m.state === 'approved' ? 'Approved' : 'Cancelled'}: ${esc(m.text)}</div>`);
         continue;
       }
-      out.push(`<div class="card confirm"><div class="h">${isPrism ? 'Send to Prism?' : 'Spends ' + (j.provider === 'hunyuan' ? 'Hunyuan' : 'Tripo') + ' credits'}</div><div>${esc(m.text)}</div>${det ? `<div class="det">${det}</div>` : ''}${m.pic ? `<div class="rrow wide"><img src="${fileUrl(j, m.pic)}" data-zoom alt=""></div>` : ''}
+      out.push(`<div class="card confirm"><div class="h">${isPrism ? 'Send to Prism?' : 'Spends ' + (j.provider === 'hunyuan' ? 'Hunyuan' : 'Tripo') + ' credits' + (j.provider === 'hunyuan' ? '' : (x => x ? '<small>' + crd(x) + '</small>' : '')(tripoCost(a.type, p, j)))}</div><div>${esc(m.text)}</div>${det ? `<div class="det">${det}</div>` : ''}${m.pic ? `<div class="rrow wide"><img src="${fileUrl(j, m.pic)}" data-zoom alt=""></div>` : ''}
         <div class="btns"><button class="btn pri" data-confirm="${m.id}" data-accept="1" data-kind="${isPrism ? 'prism' : 'paid'}">Approve</button><button class="btn" data-confirm="${m.id}">Cancel</button></div></div>`);
     }
   }
@@ -790,7 +808,9 @@ const onAct = async e => {
   const c = e.target.closest('button[data-confirm]');
   if (c) {
     const accept = !!c.dataset.accept;
-    if (accept && c.dataset.kind !== 'prism' && !await uiConfirm('This job spends ' + (j.provider === 'hunyuan' ? 'Hunyuan' : 'Tripo') + ' credits. Approve?')) return;
+    const cm = (j.chat || []).find(m => m.id === c.dataset.confirm) || {}, ca = cm.action || {};
+    const est = j.provider === 'hunyuan' ? 0 : tripoCost(ca.type, ca.params, j);
+    if (accept && c.dataset.kind !== 'prism' && !await uiConfirm('This job spends ' + (j.provider === 'hunyuan' ? 'Hunyuan' : 'Tripo') + ' credits' + (est ? ' (' + crd(est) + ', a reference price)' : '') + '. Approve?')) return;
     c.disabled = true;
     try { await api(`/api/jobs/${j.id}/confirm`, {msg_id: c.dataset.confirm, accept}); stick = true; refresh(); }
     catch (err) { alert(err.message); c.disabled = false; }
@@ -816,7 +836,8 @@ const onAct = async e => {
   if (act === 'candidates') {
     const req = await candDialog(j);
     if (!req) return;
-    if (req.paid && !await uiConfirm(`Spend Tripo credits?\n\n${req.faces.length} paid Tripo job${req.faces.length > 1 ? 's' : ''}: ${req.label}, ${req.faces.join(', ')} faces. Each candidate is its own job; one that fails is not started again.`, 'Spend credits')) return;
+    const each = req.source === 'retopo' ? ((j.tripo || {}).high_model_id ? PRICES.remesh : PRICES.smart) : PRICES[req.source] || 0;
+    if (req.paid && !await uiConfirm(`Spend Tripo credits?\n\n${req.faces.length} paid Tripo job${req.faces.length > 1 ? 's' : ''}: ${req.label}, ${req.faces.join(', ')} faces${each ? `, ${crd(each * req.faces.length)} (${each} each, a reference price)` : ''}. Each candidate is its own job; one that fails is not started again.`, 'Spend credits')) return;
     try { await api(`/api/jobs/${j.id}/candidates`, {source: req.source, faces: req.faces, files: req.files, paid: !!req.paid}); stick = true; refresh(); } catch (err) { alert(err.message); }
     return;
   }
@@ -906,7 +927,7 @@ function setMode(m) {
   const many = m === 'tripo' && batch.length > 1;
   $('assetRow').hidden = !PRISM; $('nameRow').hidden = many; $('assetLbl').textContent = many ? 'Prism folder' : 'Prism asset'; $('batch').hidden = !many;
   $('start').textContent = many ? `Add ${batch.length} to the queue` : 'Start';
-  $('costNote').textContent = many ? 'Nothing is spent yet: each object asks for your approval before it starts.' : m !== 'tripo' ? 'Spends no credits.' : hy ? `Spends Hunyuan credits (one paid job, model ${HUNYUAN_MODEL}).` : mv ? 'Spends Tripo credits (two paid jobs: four views, then the model).' : am ? 'Spends Tripo credits (the model now; its texture is a second paid job after your approval).' : 'Spends Tripo credits (one paid job).';
+  $('costNote').textContent = many ? 'Nothing is spent yet: each object asks for your approval before it starts.' : m !== 'tripo' ? 'Spends no credits.' : hy ? `Spends Hunyuan credits (one paid job, model ${HUNYUAN_MODEL}).` : mv ? `Spends Tripo credits, ${crd(PRICES.tripo_views + PRICES.tripo_model)}: four views, then the model.` : am ? `Spends Tripo credits: ${crd(PRICES.tripo_model_geo)} for the model now, ${crd(PRICES.tripo_texture)} for its texture after your approval.` : `Spends Tripo credits, ${crd(PRICES.tripo_model)} (one paid job).`;
   if (m === 'files') document.querySelector('details.set').open = true;
   validate();
 }
@@ -1376,7 +1397,7 @@ async function refresh() {
   try {
     const st = await api('/api/state');
     $('ver').textContent = 'v' + st.version;
-    JOBS = st.jobs; loaded = true; MATP = st.material_params || {}; renderSpend(st.costs_month || {}); renderCredits(st.credits); MASTER = st.master || MASTER; if (st.unity) UNITY = st.unity; if (PRISM !== (st.prism_available !== false)) { PRISM = st.prism_available !== false; keys = {}; } EXPORT_FOLDER = st.export_folder || ''; shareDraw(st.share || {}); if (st.claude) CLAUDE = st.claude; hfDirect(!!st.higgsfield_direct); chips(st);
+    JOBS = st.jobs; loaded = true; MATP = st.material_params || {}; if (st.prices && JSON.stringify(st.prices) !== JSON.stringify(PRICES)) { PRICES = st.prices; setMode(mode); } renderSpend(st.costs_month || {}); renderCredits(st.credits); MASTER = st.master || MASTER; if (st.unity) UNITY = st.unity; if (PRISM !== (st.prism_available !== false)) { PRISM = st.prism_available !== false; keys = {}; } EXPORT_FOLDER = st.export_folder || ''; shareDraw(st.share || {}); if (st.claude) CLAUDE = st.claude; hfDirect(!!st.higgsfield_direct); chips(st);
     if (HUNYUAN !== !!st.hunyuan || HUNYUAN_MODEL !== st.hunyuan_model) { HUNYUAN = !!st.hunyuan; HUNYUAN_MODEL = st.hunyuan_model || ''; setMode(mode); }
     if (st.prism_lib && st.prism_lib.rev !== PLIB.rev) loadLibrary(false);
     if (sel !== 'new' && sel !== 'master' && !/^(asset|cmp):/.test(sel || '') && !current()) sel = JOBS.length ? 'master' : 'new';

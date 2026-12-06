@@ -171,6 +171,7 @@ def costs_month():
         for c in COSTS:
             if c.get('t', 0) >= start:
                 out[c['kind']] = out.get(c['kind'], 0) + 1
+                out['_credits'] = out.get('_credits', 0) + (c['credits'] if 'credits' in c else credits.price(c['kind'], c.get('key')))   # reference prices, Tripo only
     return out
 
 
@@ -2582,7 +2583,7 @@ class Handler(BaseHTTPRequestHandler):
                                                'chat_mode': MASTER['chat_mode']},
                                     'claude': dict(chat.INFO, models=chat.MODELS, efforts=chat.EFFORTS),
                                     'higgsfield_direct': higgsfield_mcp.connected(),
-                                    'credits': credits.public(tripo_base(), list(COSTS)),
+                                    'credits': credits.public(tripo_base(), list(COSTS)), 'prices': credits.PRICES,
                                     'prism_lib': {k: PRISM_LIB[k] for k in ('project', 'loading', 'error', 'rev', 't')},
                                     'unity': unity_status(), 'update': update_check(),
                                     'prism_available': bool(prism_python()), 'share': share_public(), 'export_folder': settings_get().get('export_folder') or ''})

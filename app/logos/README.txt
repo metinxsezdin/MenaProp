@@ -7,3 +7,4 @@ higgsfield.png                       higgsfield.ai site icon
 tripo.png                            tripo3d.ai site icon (48 px, the largest offered)
 menaprop.png                         the app's own logo (given by the owner 2026-12-06); app/menaprop.ico is made from it
 magick.png                           imagemagick.org logo (image/logo.png), resized
+hunyuan.svg                          hunyuan.tencent.com site icon (cdn-front.hy.tencent.com/logo.svg), 2026-12-06

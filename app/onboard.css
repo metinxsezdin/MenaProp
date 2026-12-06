@@ -188,8 +188,9 @@ body.win:not(.maxed) .wingrip{display:block}
 .intro{animation:none}
 .intro>*{animation:rise .6s cubic-bezier(.2,.8,.2,1) backwards}
 .intro .ilogo{animation:intrologo .8s cubic-bezier(.2,.8,.2,1) backwards}
-.intro h1{animation-delay:.18s}.intro .isub{animation-delay:.3s}.intro .run{animation-delay:.48s}
+.intro h1{animation-delay:.18s}.intro .isub{animation-delay:.3s}.intro .iver{animation-delay:.38s}.intro .run{animation-delay:.48s}
 .intro.out{transition:opacity .35s ease,transform .35s ease;opacity:0;transform:translateY(-16px)}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 /* nine tools on the shelf */
 .out{width:140px}
+.intro .iver{margin:-18px 0 30px;font-size:13px;color:#8a8a86;min-height:1em}

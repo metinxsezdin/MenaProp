@@ -22,11 +22,13 @@
     </div>
   </header>
   <div class="field" id="field"></div>
-  <!-- the first thing a new user sees: what MenaProp is, before anything is installed. Skipped when updating. -->
+  <!-- the first thing every Setup shows: what MenaProp is; when MenaProp is already installed, also which version
+       is replaced (2026-12-06: it used to be skipped for updates, so most people never saw it). -->
   <section class="intro" id="intro" hidden>
     <img class="ilogo" src="logos/menaprop.png" alt="">
     <h1>MenaProp</h1>
     <p class="isub">One concept image in, a game-ready 3D prop out.</p>
+    <p class="iver" id="introVer"></p>
     <button class="run" id="introGo"><span>Continue</span><svg class="i" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></button>
   </section>
 </main>
@@ -71,7 +73,11 @@ document.getElementById('introGo').onclick = () => {              // the intro l
 };
 window.addEventListener('pywebviewready', async () => {
   I.info = await window.pywebview.api.info();
-  showIntro(!I.info.installed);                       // an update goes straight to the rack
+  const i = I.info;
+  document.getElementById('introVer').textContent = !i.installed ? 'Version ' + i.version
+    : i.installed === i.version ? `Version ${i.version} is installed. Continue to install it again.`
+    : `Version ${i.installed} is installed. Continue to update it to ${i.version}; your objects and settings stay.`;
+  showIntro(true);
   window.MP_REDRAW();
 });
 setTimeout(() => { if (!window.pywebview) showIntro(true); }, 1200);          // opened as a plain page (preview)
