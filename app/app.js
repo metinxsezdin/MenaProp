@@ -343,6 +343,80 @@ function renderSpend(month) {
   const h = Object.keys(COST_NAMES).filter(k => month[k]).map(k => `${month[k]} ${costName(k, month[k])}`).join(' · ');
   if (keys.spend !== h) { $('spend').textContent = h ? 'This month: ' + h : ''; $('spend').hidden = !h; keys.spend = h; }
 }
+// ---------------- credits in the top bar (app/credits.py): Higgsfield live; Tripo live with a pasted sign-in, else estimated
+let CRED = {};
+const credNum = v => v == null ? '' : Math.floor(v).toLocaleString('en-US');      // never shows more than there is
+const credAgo = t => t ? ago(t * 1000) : '';
+function renderCredits(c) {
+  CRED = c || {};
+  const t = CRED.tripo || {}, h = CRED.higgsfield || {};
+  const tv = t.live != null && !t.error ? credNum(t.live) : t.estimate != null ? '≈ ' + credNum(t.estimate) : '';
+  const hv = h.live != null ? credNum(h.live) : '';
+  const parts = [tv ? `<span class="cp${t.error ? ' warn' : ''}"><b>Tripo</b> ${tv}</span>` : `<span class="cp dim"><b>Tripo</b> set up</span>`];
+  if (h.connected) parts.push(`<span class="cp${h.error ? ' warn' : ''}"><b>Higgsfield</b> ${hv || '…'}</span>`);
+  const k = parts.join('');
+  if (keys.cred !== k) { $('cBtn').innerHTML = k; $('cBtn').hidden = false; keys.cred = k; }
+  if (!$('cPop').hidden) credPop();
+}
+function credPop() {
+  const t = CRED.tripo || {}, h = CRED.higgsfield || {};
+  const tLive = t.connected && t.live != null && !t.error;
+  const tRow = tLive ? `<div class="cbig">${credNum(t.live)}<small>live · ${credAgo(t.t)}${t.plan ? ' · ' + esc(t.plan) : ''}${t.expiring ? ' · ' + credNum(t.expiring) + ' expiring' : ''}</small></div>`
+    : t.estimate != null ? `<div class="cbig">≈ ${credNum(t.estimate)}<small>estimate: ${t.base_source === 'live' ? 'last live reading' : 'the balance you typed'} ${t.base_t ? ago(t.base_t) : ''}${t.spent_since ? ', minus ≈ ' + credNum(t.spent_since) + ' for the paid steps since' : ''}</small></div>`
+    : `<div class="cbig dim">Not set<small>Type the balance from Tripo's website, or connect the live balance.</small></div>`;
+  const tErr = t.error ? `<p class="cerr">${esc(t.error)}</p>` : '';
+  const hRow = !h.connected ? `<div class="cbig dim">Not connected<small>Connect Higgsfield on the setup screen (menu).</small></div>`
+    : `<div class="cbig">${h.live != null ? credNum(h.live) : '…'}<small>live · ${credAgo(h.t)}${h.plan ? ' · ' + esc(h.plan) : ''}</small></div>${h.error ? `<p class="cerr">${esc(h.error)}</p>` : ''}`;
+  const html = `<div class="csec"><h5>Tripo</h5>${tRow}${tErr}<div class="cacts">
+      <button class="link" data-c="tripo_live">${t.connected ? 'Paste a new sign-in…' : 'Connect live balance…'}</button>
+      <button class="link" data-c="tripo_set">Type the balance…</button>
+      <button class="link" data-c="membership">Open Tripo</button>${t.connected ? '<button class="link danger" data-c="tripo_forget">Forget sign-in</button>' : ''}</div></div>
+    <div class="csec"><h5>Higgsfield</h5>${hRow}</div>
+    <p class="cnote">Read every minute and after each paid step. Tripo's estimate uses reference prices and does not see credits spent on the website.</p>`;
+  if (keys.cpop !== html) { $('cPop').innerHTML = html; keys.cpop = html; }
+}
+function tripoSignInDialog() {
+  return new Promise(done => {
+    const el = document.createElement('div');
+    el.className = 'dlg';
+    el.innerHTML = `<div class="dlgwin cdlg" role="dialog" aria-modal="true"><p class="dt">Live Tripo balance</p>
+      <p class="dd2">Tripo has no official way to read the balance, so the app reads it the way Tripo's website does, with the website's sign-in. Tripo can change this any day; then the app falls back to the estimate.</p>
+      <ol class="csteps"><li>Open <b>studio.tripo3d.ai</b> in Chrome or Edge and sign in.</li><li>Press <b>F12</b>, open <b>Application</b> → <b>Cookies</b> → <b>https://studio.tripo3d.ai</b>.</li><li>Click <b>ory_kratos_session</b> and copy its <b>Value</b>.</li></ol>
+      <input class="di" type="password" placeholder="Paste the value here" autocomplete="off" spellcheck="false">
+      <p class="cnote">This is your Tripo sign-in: whoever has it can use your account. It is kept encrypted on this computer only, never on the project drive. It lasts about a month.</p>
+      <p class="err" id="tsErr"></p>
+      <div class="db"><button type="button" class="hbtn" data-x="no">Cancel</button><button type="button" class="cta" data-x="yes">Connect</button></div></div>`;
+    document.body.appendChild(el);
+    const inp = el.querySelector('.di'), err = el.querySelector('#tsErr'), go = el.querySelector('[data-x=yes]');
+    const end = v => { el.classList.add('out'); document.removeEventListener('keydown', key, true); setTimeout(() => el.remove(), 160); done(v); };
+    const ok = async () => {
+      if (!inp.value.trim()) { err.textContent = 'Paste the value first.'; return; }
+      go.disabled = true; err.textContent = 'Checking with Tripo…';
+      try { const r = await api('/api/credits', {action: 'tripo_signin', value: inp.value}); inp.value = ''; end(r); }
+      catch (e) { err.textContent = e.message; go.disabled = false; }
+    };
+    const key = e => { if (e.key === 'Escape') { e.preventDefault(); end(null); } else if (e.key === 'Enter') { e.preventDefault(); ok(); } };
+    document.addEventListener('keydown', key, true);
+    el.addEventListener('click', e => { const b = e.target.closest('[data-x]'); if (b) b.dataset.x === 'yes' ? ok() : end(null); });
+    inp.focus();
+  });
+}
+$('cBtn').addEventListener('click', () => { const p = $('cPop'); p.hidden = !p.hidden; if (!p.hidden) { keys.cpop = null; credPop(); api('/api/credits', {action: 'refresh'}).catch(() => {}); } });
+document.addEventListener('click', e => { if (!e.target.closest('.cwrap') && !e.target.closest('.dlg')) $('cPop').hidden = true; });
+$('cPop').addEventListener('click', async e => {
+  const b = e.target.closest('[data-c]'); if (!b) return;
+  const a = b.dataset.c;
+  try {
+    if (a === 'tripo_live') { const r = await tripoSignInDialog(); if (r) renderCredits(r); return; }
+    if (a === 'tripo_set') {
+      const v = await uiPrompt('Tripo balance\n\nThe number on Tripo\'s website (Membership, or the credits next to your picture). The estimate starts from it and goes down with every paid step the app makes.', CRED.tripo && CRED.tripo.estimate != null ? String(Math.round(CRED.tripo.estimate)) : '');
+      if (v === null) return;
+      renderCredits(await api('/api/credits', {action: 'tripo_set', value: v})); return;
+    }
+    if (a === 'tripo_forget' && !await uiConfirm('Forget the Tripo sign-in?\n\nThe balance becomes an estimate again.', 'Forget')) return;
+    renderCredits(await api('/api/credits', {action: a}));
+  } catch (err) { alert(err.message); }
+});
 function costsHtml(j) {
   const c = j.costs || [];
   if (!c.length) return '';
@@ -1261,7 +1335,7 @@ async function refresh() {
   try {
     const st = await api('/api/state');
     $('ver').textContent = 'v' + st.version;
-    JOBS = st.jobs; loaded = true; MATP = st.material_params || {}; renderSpend(st.costs_month || {}); MASTER = st.master || MASTER; if (st.unity) UNITY = st.unity; if (PRISM !== (st.prism_available !== false)) { PRISM = st.prism_available !== false; keys = {}; } EXPORT_FOLDER = st.export_folder || ''; shareDraw(st.share || {}); if (st.claude) CLAUDE = st.claude; hfDirect(!!st.higgsfield_direct); chips(st);
+    JOBS = st.jobs; loaded = true; MATP = st.material_params || {}; renderSpend(st.costs_month || {}); renderCredits(st.credits); MASTER = st.master || MASTER; if (st.unity) UNITY = st.unity; if (PRISM !== (st.prism_available !== false)) { PRISM = st.prism_available !== false; keys = {}; } EXPORT_FOLDER = st.export_folder || ''; shareDraw(st.share || {}); if (st.claude) CLAUDE = st.claude; hfDirect(!!st.higgsfield_direct); chips(st);
     if (HUNYUAN !== !!st.hunyuan || HUNYUAN_MODEL !== st.hunyuan_model) { HUNYUAN = !!st.hunyuan; HUNYUAN_MODEL = st.hunyuan_model || ''; setMode(mode); }
     if (st.prism_lib && st.prism_lib.rev !== PLIB.rev) loadLibrary(false);
     if (sel !== 'new' && sel !== 'master' && !/^(asset|cmp):/.test(sel || '') && !current()) sel = JOBS.length ? 'master' : 'new';

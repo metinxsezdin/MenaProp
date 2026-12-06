@@ -48,6 +48,7 @@ import higgsfield_mcp  # noqa: E402
 import unity_agent  # noqa: E402
 import machine  # noqa: E402
 import shared  # noqa: E402
+import credits  # noqa: E402
 from run_prop import MATERIAL_PARAMS, material_values, painter_open, PAINTER_OPEN, TRIPO_HOSTS  # noqa: E402
 
 APP_DIR = os.path.join(os.environ.get('LOCALAPPDATA', os.path.expanduser('~')), 'PropPipeline', 'app')
@@ -132,7 +133,7 @@ def costs_load():
         COSTS = []
 
 
-def cost_add(j, kind, dedupe=True, key=None):
+def cost_add(j, kind, dedupe=True, key=None, price=None):
     """Record one paid step of j. A resumed Tripo run calls the same tool with the same idempotency key and is not
     charged again, so Tripo steps count once per (kind, attempt); a candidate counts once per key (its own task)."""
     attempt = int(j.get('tripo_attempt') or 1)
@@ -143,7 +144,8 @@ def cost_add(j, kind, dedupe=True, key=None):
                 return
         elif dedupe and any(c.get('kind') == kind and c.get('attempt') == attempt for c in costs):
             return
-        c = {'kind': kind, 't': now_ms(), 'attempt': attempt}
+        c = {'kind': kind, 't': now_ms(), 'attempt': attempt,
+             'credits': price if price is not None else credits.price(kind, key)}      # reference price (top bar estimate)
         if key:
             c['key'] = key
         costs.append(c)
@@ -157,6 +159,7 @@ def cost_add(j, kind, dedupe=True, key=None):
         except OSError:
             pass
     save_jobs()
+    credits.WAKE.set()                     # read the live balances again soon
 
 
 def costs_month():
@@ -313,7 +316,10 @@ def run_tripo(j, paid=None, geometry_only=False):
 
     def step(label, tool):
         if tool in PAID_TRIPO:
-            cost_add(j, PAID_TRIPO[tool])
+            kind = PAID_TRIPO[tool]
+            q = (paid or {}).get('texture_quality') if kind == 'tripo_texture' else None
+            cost_add(j, kind, price=credits.price('tripo_model_geo') if geometry_only and kind == 'tripo_model'
+                     else credits.price(kind, q))
         if label != last['label']:
             last['label'] = label
             update(j, step=label)
@@ -2310,6 +2316,54 @@ def share_set(d):
     return share_public()
 
 
+# ------------------------------------------------------------------ credit balances in the top bar (app/credits.py)
+TRIPO_BASE = {}
+
+
+def tripo_base():
+    if not TRIPO_BASE:
+        b = settings_get().get('tripo_base')
+        if isinstance(b, dict) and isinstance(b.get('value'), (int, float)):
+            TRIPO_BASE.update(b)
+    return dict(TRIPO_BASE)
+
+
+def tripo_base_set(value, source):
+    """The estimate starts again from this balance. Written to settings only when the number changes."""
+    old = tripo_base()
+    TRIPO_BASE.update(value=float(value), t=now_ms(), source=source)
+    if old.get('value') != float(value) or old.get('source') != source:
+        settings_set(tripo_base=dict(TRIPO_BASE))
+
+
+def credits_act(d):
+    a = d.get('action')
+    if a == 'tripo_signin':
+        try:
+            tripo_base_set(credits.tripo_sign_in(d.get('value')), 'live')
+        except RuntimeError as e:
+            raise ValueError(str(e))
+    elif a == 'tripo_forget':
+        credits.tripo_forget()
+    elif a == 'tripo_set':
+        try:
+            v = float(str(d.get('value')).replace(',', '').strip())
+        except ValueError:
+            raise ValueError('Type the balance as a number.')
+        if not 0 <= v <= 10_000_000:
+            raise ValueError('Type the balance as a number.')
+        tripo_base_set(v, 'typed')
+    elif a == 'refresh':
+        credits.WAKE.set()
+    elif a == 'membership':
+        webbrowser.open(credits.MEMBERSHIP_URL)
+    else:
+        raise ValueError('unknown action')
+    with LOCK:
+        costs = list(COSTS)
+    return credits.public(tripo_base(), costs)
+
+
 def share_public():
     return {'on': SHARE['on'], 'wanted': bool(settings_get().get('share')), 'error': SHARE['error'], 'dir': SHARE['dir'],
             'count': SHARE['count'], 'me': shared.me()}
@@ -2461,6 +2515,7 @@ class Handler(BaseHTTPRequestHandler):
                                                'chat_mode': MASTER['chat_mode']},
                                     'claude': dict(chat.INFO, models=chat.MODELS, efforts=chat.EFFORTS),
                                     'higgsfield_direct': higgsfield_mcp.connected(),
+                                    'credits': credits.public(tripo_base(), list(COSTS)),
                                     'prism_lib': {k: PRISM_LIB[k] for k in ('project', 'loading', 'error', 'rev', 't')},
                                     'unity': unity_status(), 'update': update_check(),
                                     'prism_available': bool(prism_python()), 'share': share_public(), 'export_folder': settings_get().get('export_folder') or ''})
@@ -2571,6 +2626,8 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     update_check(force=True)
                 return self._send(200, dict(UPDATE['data'], current=VERSION))
+            if u.path == '/api/credits':
+                return self._send(200, credits_act(d))
             if u.path == '/api/prism/review':
                 return self._send(200, prism_review(d))
             if u.path == '/api/prism-projects':
@@ -2814,6 +2871,7 @@ def start():
     threading.Thread(target=worker, daemon=True).start()
     threading.Thread(target=tripo_status, daemon=True).start()
     threading.Thread(target=share_loop, daemon=True).start()
+    threading.Thread(target=credits.loop, args=(lambda v: tripo_base_set(v, 'live'),), daemon=True).start()
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     WAKE.set()
 

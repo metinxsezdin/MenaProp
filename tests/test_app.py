@@ -974,7 +974,7 @@ class Higgsfield(unittest.TestCase):
                 with self.assertRaises(higgsfield_mcp.HfError, msg=t):
                     higgsfield_mcp.call(t, {})
         self.assertEqual(set(higgsfield_mcp.READ), {'list_workspaces', 'list_projects', 'list_folders',
-                                                    'list_project_assets', 'show_generation_by_ids'})
+                                                    'list_project_assets', 'show_generation_by_ids', 'balance'})
 
     def test_call_parses_results(self):
         with mock.patch.object(higgsfield_mcp, '_session'), mock.patch.object(higgsfield_mcp, '_rpc') as rpc:

@@ -107,6 +107,23 @@ before more work is spent, and mark what is approved.
 - Not in the app: texturing a picked Smart Mesh on Tripo itself, nc's normal recipe and smart material (those are in
   his Painter scripts, which changed the same files as this branch).
 
+## Credits in the top bar
+
+The pill next to the bell shows what is left (`app/credits.py`); click it for details. Read every minute and right
+after each paid step.
+
+- **Higgsfield**: live, from Higgsfield's own `balance` tool over the app's Higgsfield connection (setup screen).
+- **Tripo, estimate** (`≈`): type the balance from Tripo's website once (**Type the balance…**). Every paid Tripo
+  step the app makes is taken off it at a reference price (`credits.PRICES`; some are guesses, marked `?`). It does
+  not see credits spent on the website or on another computer.
+- **Tripo, live**: Tripo's official MCP has no balance tool, so **Connect live balance…** reads it the way Tripo's
+  website does (`GET https://api.tripo3d.ai/v2/studio/user/profile/payment`, `data.wallet.total_credit`) with the
+  website's sign-in cookie `ory_kratos_session`, which you copy from the browser (F12 → Application → Cookies) and
+  paste once; it lasts about a month. It is kept encrypted for your Windows user in
+  `%LOCALAPPDATA%\PropPipeline\app\tripo_auth.bin`, never in settings, job records, logs or the shared drive. Not an
+  official API: if Tripo changes it the pill turns orange and the estimate takes over. Every live reading also
+  becomes the estimate's new starting point.
+
 ## Objects and chats on several computers
 
 Off by default. The switch is in the bell menu: **Share on the project drive**. When it is on, every object is also
