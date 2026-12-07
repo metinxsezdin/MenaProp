@@ -7,6 +7,7 @@
 #                                presses "Onayla" in the app
 import json
 import os
+import re
 import subprocess
 import threading
 import time
@@ -404,7 +405,14 @@ try:                                           # remembered between launches, so
         INFO.update({k: v for k, v in json.load(_f).items() if k in INFO})
 except (OSError, ValueError):
     pass
-MODELS = ('sonnet', 'opus', 'haiku', 'fable')
+MODELS = ('sonnet', 'opus', 'haiku', 'fable', 'opusplan', 'default')   # Claude Code's aliases (code.claude.com, Model configuration)
+LABELS = {'opusplan': 'Opus plan', 'default': 'Default'}               # opusplan: Opus while planning, Sonnet to run
+
+
+def valid_model(m):
+    """An alias above, a full name (claude-opus-4-6) or either with the 1M context suffix (sonnet[1m])."""
+    base = m[:-4] if m.endswith('[1m]') else m
+    return base in MODELS or bool(re.fullmatch(r'claude-[a-z0-9.\-]{3,60}', base))
 EFFORTS = ('low', 'medium', 'high', 'xhigh', 'max')
 MODES = ('bypassPermissions', 'plan')          # no prompt can be shown, so only "run everything" or "plan, run nothing"
 

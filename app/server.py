@@ -3425,7 +3425,7 @@ def slash_local(text, get, setv, note, clear):
     elif cmd == 'model':
         if not arg:
             note('Model: **%s**. Options: %s (or a full model name).' % (get('chat_model') or 'sonnet', ', '.join(chat.MODELS)))
-        elif arg.lower() in chat.MODELS or re.fullmatch(r'claude-[a-z0-9.\-]{3,60}', arg.lower()):
+        elif chat.valid_model(arg.lower()):
             setv('chat_model', arg.lower())
             note('Model is now **%s**.' % arg.lower())
         else:
@@ -3698,7 +3698,7 @@ def chat_set(d, setv):
     """Model / effort / mode from the pickers under the message box."""
     if 'model' in d:
         m = str(d['model'] or '').lower()
-        if m and m not in chat.MODELS and not re.fullmatch(r'claude-[a-z0-9.\-]{3,60}', m):
+        if m and not chat.valid_model(m):
             raise ValueError('Unknown model.')
         setv('chat_model', m or None)
     if 'effort' in d:
@@ -5427,7 +5427,7 @@ class Handler(BaseHTTPRequestHandler):
                                                'chat_model': MASTER['chat_model'], 'chat_effort': MASTER['chat_effort'],
                                                'chat_mode': MASTER['chat_mode'], 'chat_billing': MASTER['chat_billing']},
                                     'api_key_set': bool(settings_get().get('anthropic_key')),
-                                    'claude': dict(chat.INFO, models=chat.MODELS, efforts=chat.EFFORTS),
+                                    'claude': dict(chat.INFO, models=chat.MODELS, model_labels=chat.LABELS, efforts=chat.EFFORTS),
                                     'higgsfield_direct': higgsfield_mcp.connected(),
                                     'credits': credits.public(tripo_base(), list(COSTS)), 'prices': credits.PRICES,
                                     'app_notes': app_notes(), 'app_notes_shared': bool(SHARE['on'] and SHARE['dir']),

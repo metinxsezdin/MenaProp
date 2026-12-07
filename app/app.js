@@ -1048,7 +1048,7 @@ $('thread').addEventListener('scroll', () => { const t = $('thread'); stick = t.
 $('thread').addEventListener('load', () => { if (stick) $('thread').scrollTop = $('thread').scrollHeight; }, true);
 
 // ---------------- Claude Code controls under the message box: model, effort, plan mode, stop, slash commands
-let CLAUDE = {slash_commands: [], models: ['sonnet', 'opus', 'haiku', 'fable'], efforts: ['low', 'medium', 'high', 'xhigh', 'max']};
+let CLAUDE = {slash_commands: [], models: ['sonnet', 'opus', 'haiku', 'fable', 'opusplan', 'default'], model_labels: {opusplan: 'Opus plan', default: 'Default'}, efforts: ['low', 'medium', 'high', 'xhigh', 'max']};
 const APP_CMDS = [['bug', 'Add a bug to App notes'], ['idea', 'Add an idea to App notes'], ['note', 'Add a note to App notes'],
                   ['clear', 'Clear the chat; Claude starts fresh'], ['model', 'Change the model'], ['effort', 'Change the thinking effort'],
                   ['plan', 'Turn plan mode on/off'], ['usage', 'Usage of this chat'], ['compact', 'Summarise the conversation to free space'],
@@ -1063,7 +1063,8 @@ function composerState(h, busy) {
   $('ta').placeholder = busy ? 'Claude is replying…' : 'Write a message · / for commands';
   const mk = CLAUDE.models.join() + CLAUDE.efforts.join();
   if (keys.copts !== mk) {
-    $('cModel').innerHTML = CLAUDE.models.map(m => `<option value="${m}">${m[0].toUpperCase() + m.slice(1)}</option>`).join('');
+    const lab = CLAUDE.model_labels || {};
+    $('cModel').innerHTML = CLAUDE.models.map(m => `<option value="${m}">${esc(lab[m] || m[0].toUpperCase() + m.slice(1))}</option>`).join('');
     $('cEffort').innerHTML = '<option value="">Effort: auto</option>' + CLAUDE.efforts.map(e => `<option value="${e}">Effort: ${e}</option>`).join('');
     keys.copts = mk;
   }

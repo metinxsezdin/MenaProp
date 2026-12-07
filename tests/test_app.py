@@ -220,6 +220,12 @@ class SlashLocal(unittest.TestCase):
         self.assertEqual(self.h['chat_model'], 'opus')
         self.assertTrue(self.run_cmd('/model claude-opus-5-5'))
         self.assertEqual(self.h['chat_model'], 'claude-opus-5-5')
+        for m in ('opusplan', 'default', 'sonnet[1m]', 'opus[1m]', 'claude-opus-4-6[1m]'):
+            self.assertTrue(self.run_cmd('/model ' + m))
+            self.assertEqual(self.h['chat_model'], m, m)
+        self.assertTrue(self.run_cmd('/model claude-opus-5-5'))
+        for bad in ('gpt[1m]', 'sonnet[2m]', 'opus;rm'):
+            self.assertFalse(chat.valid_model(bad), bad)
         self.assertTrue(self.run_cmd('/model gpt-4'))
         self.assertIn('Unknown model', self.out[-1])
         self.assertEqual(self.h['chat_model'], 'claude-opus-5-5')

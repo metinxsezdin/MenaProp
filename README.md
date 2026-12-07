@@ -668,7 +668,9 @@ Objects not in Prism yet appear with a dashed "new" badge.
   app runs what it proposes: free steps at once, paid steps and Prism publishing only after you approve a card.
 - **All objects** (top left) is the master chat: it sees every object and can pass a message to an object's chat. It
   cannot approve anything.
-- Under the message box: model (sonnet, opus, haiku, fable), effort, and **Plan** (Claude plans, runs nothing). A
+- Under the message box: model (sonnet, opus, haiku, fable, Opus plan = Opus while planning and Sonnet to run, Default =
+  the account's default; `/model` also takes a full name and the 1M context form, e.g. `sonnet[1m]`), effort, **Plan**
+  (Claude plans, runs nothing) and **Max plan / API credits** (what this chat spends). A
   Stop button ends a reply. Slash commands: `/clear`, `/model`, `/effort`, `/plan`, `/usage`, `/help` are handled by
   the app; any other `/command` (skills, `/compact`, `/context`, your own) goes to Claude Code as typed.
 - Object menu: "Run again without credits", "Continue where it stopped", "Cancel", "Remove from list" (files stay),
