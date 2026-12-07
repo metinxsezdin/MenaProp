@@ -2,6 +2,16 @@
  "about": "What's new, newest first. Shown once after an update (the versions newer than settings.json whatsnew_seen); the version number in the top bar and the bell open it again. A tip's target is a CSS selector the Show me button points at; how says where to find it when it is not on the screen.",
  "versions": [
   {
+   "version": "0.34.1",
+   "tips": [
+    {
+     "title": "Companion: no more Bad gateway",
+     "text": "Every start of the app used to leave one more cloudflared running on this PC's tunnel; Cloudflare spread the requests over them and the old ones answered \"Bad gateway\". Now the app ends the old ones when it opens the tunnel, and its own one ends with the app.",
+     "how": "Nothing to do: open the companion address again after this update."
+    }
+   ]
+  },
+  {
    "version": "0.34.0",
    "tips": [
     {

@@ -269,21 +269,103 @@ LINKS = ('<link rel="manifest" href="/manifest.json" crossorigin="use-credential
 
 
 # ------------------------------------------------------------------ the tunnel (cloudflared, run by the app)
-TUNNEL = {'proc': None, 'state': 'off', 'error': '', 'log': []}
+TUNNEL = {'proc': None, 'state': 'off', 'error': '', 'log': [], 'cleared': 0}
+_JOB = [None]
+
+
+def _kill_with_app(pid):
+    """Put cloudflared in a Windows job object that dies with this app (KILL_ON_JOB_CLOSE): however the app ends (an
+    update closing it, a crash, the task manager), cloudflared ends too. 2026-12-07: without it every app start left
+    one more cloudflared on the same tunnel (14 on one PC); Cloudflare spread the requests over all of them, and the
+    ones whose app was gone answered "Bad gateway". Windows only; elsewhere nothing happens."""
+    if os.name != 'nt':
+        return False
+    import ctypes
+    from ctypes import wintypes
+    k32 = ctypes.WinDLL('kernel32', use_last_error=True)
+    k32.CreateJobObjectW.restype = wintypes.HANDLE
+    k32.OpenProcess.restype = wintypes.HANDLE
+    k32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    k32.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+    k32.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
+    k32.CloseHandle.argtypes = [wintypes.HANDLE]
+
+    class IO(ctypes.Structure):
+        _fields_ = [(n, ctypes.c_ulonglong) for n in ('a', 'b', 'c', 'd', 'e', 'f')]
+
+    class BASIC(ctypes.Structure):
+        _fields_ = [('PerProcessUserTimeLimit', ctypes.c_longlong), ('PerJobUserTimeLimit', ctypes.c_longlong),
+                    ('LimitFlags', wintypes.DWORD), ('MinimumWorkingSetSize', ctypes.c_size_t),
+                    ('MaximumWorkingSetSize', ctypes.c_size_t), ('ActiveProcessLimit', wintypes.DWORD),
+                    ('Affinity', ctypes.c_size_t), ('PriorityClass', wintypes.DWORD), ('SchedulingClass', wintypes.DWORD)]
+
+    class EXT(ctypes.Structure):
+        _fields_ = [('Basic', BASIC), ('Io', IO), ('ProcessMemoryLimit', ctypes.c_size_t), ('JobMemoryLimit', ctypes.c_size_t),
+                    ('PeakProcessMemoryUsed', ctypes.c_size_t), ('PeakJobMemoryUsed', ctypes.c_size_t)]
+    if not _JOB[0]:                                   # one job for the app's life; its handle closes when the app ends
+        job = k32.CreateJobObjectW(None, None)
+        if not job:
+            return False
+        info = EXT()
+        info.Basic.LimitFlags = 0x2000                # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        if not k32.SetInformationJobObject(job, 9, ctypes.byref(info), ctypes.sizeof(info)):
+            k32.CloseHandle(job)
+            return False
+        _JOB[0] = job
+    h = k32.OpenProcess(0x0001 | 0x0100, False, pid)  # PROCESS_TERMINATE | PROCESS_SET_QUOTA
+    if not h:
+        return False
+    try:
+        return bool(k32.AssignProcessToJobObject(_JOB[0], h))
+    finally:
+        k32.CloseHandle(h)
+
+
+def _clear_strays(exe):
+    """End every cloudflared started from this app's own copy (exe) that is not the one this app runs now: left over by
+    earlier app runs. A cloudflared the user started from somewhere else is not touched. Returns how many."""
+    if os.name != 'nt' or not exe:
+        return 0
+    import subprocess
+    mine = TUNNEL.get('proc')
+    keep = mine.pid if mine and mine.poll() is None else None
+    try:
+        out = subprocess.run(['powershell', '-NoProfile', '-Command',
+                              "Get-CimInstance Win32_Process -Filter \"Name='cloudflared.exe'\" | "
+                              "ForEach-Object { '{0}|{1}' -f $_.ProcessId, $_.ExecutablePath }"],
+                             capture_output=True, text=True, timeout=30,
+                             creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0)).stdout
+    except (OSError, subprocess.SubprocessError):
+        return 0
+    want, n = os.path.normcase(os.path.abspath(exe)), 0
+    for line in out.splitlines():
+        pid, _, path = line.strip().partition('|')
+        if not pid.isdigit() or int(pid) == keep or not path or os.path.normcase(os.path.abspath(path)) != want:
+            continue
+        subprocess.run(['taskkill', '/F', '/PID', pid], capture_output=True,
+                       creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        n += 1
+    return n
 
 
 def tunnel_start(exe, token, on_line=None):
-    """Run cloudflared with the tunnel's token (given in the environment, never on the command line or in a file)."""
+    """Run cloudflared with the tunnel's token (given in the environment, never on the command line or in a file).
+    Only one runs per PC: the ones earlier app runs left are ended first, and this one ends with the app."""
     import subprocess
     tunnel_stop()
     if not exe or not os.path.isfile(exe):
         raise ValueError('cloudflared is not on this computer yet.')
     if not re.fullmatch(r'[A-Za-z0-9_=+/.-]{40,4000}', str(token or '')):
         raise ValueError('That does not look like a tunnel token.')
+    TUNNEL['cleared'] = _clear_strays(exe)
     p = subprocess.Popen([exe, 'tunnel', '--no-autoupdate', 'run'], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                          stdin=subprocess.DEVNULL, text=True, encoding='utf-8', errors='replace',
                          env=dict(os.environ, TUNNEL_TOKEN=token),
                          creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    try:
+        _kill_with_app(p.pid)
+    except Exception:  # noqa: BLE001  the tunnel still runs; only the clean-up at the app's end is missing
+        pass
     TUNNEL.update(proc=p, state='starting', error='', log=[])
 
     def read():
