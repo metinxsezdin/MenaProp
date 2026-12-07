@@ -3792,7 +3792,7 @@ def chat_options(holder, key, on_tool, raw):
     if holder.get('chat_billing') == 'api':
         key = anthropic_key()
         if not key:
-            raise RuntimeError('this chat is set to API credits, but no API key is saved (bell menu, Settings). '
+            raise RuntimeError('this chat is set to API credits, but no API key is saved (settings menu, Local model and API key). '
                                'Save a key, or switch the chat back to Max.')
     return {'model': holder.get('chat_model') or 'sonnet', 'effort': holder.get('chat_effort'), 'api_key': key,
             'mode': holder.get('chat_mode'), 'raw': raw, 'on_tool': on_tool,
@@ -3866,7 +3866,7 @@ def slash_local(text, get, setv, note, clear):
         elif anthropic_key():
             note('This chat now spends **API credits**; the other chats stay on the Max plan. `/api off` goes back.')
         else:
-            note('This chat is set to **API credits**, but no API key is saved: add one in the bell menu, Settings.')
+            note('This chat is set to **API credits**, but no API key is saved: add one in the settings menu, Local model and API key.')
     elif cmd in ('cost', 'usage'):
         u = get('chat_usage') or {}
         ctx = get('chat_ctx')

@@ -27,7 +27,7 @@ const step = (name, ok, detail) => { steps.push({name, ok, detail: detail || ''}
     step('app.js ran to the end (its functions exist)', has);
     step('no "could not start" bar', !(await page.$('#mpBroken')));
     await page.click('#bellBtn');
-    step('the bell menu opens', await page.$eval('#bellPop', e => !e.hidden).catch(() => false));
+    step('the settings menu opens', await page.$eval('#bellPop', e => !e.hidden).catch(() => false));
     await page.click('#settingsOpen');
     await page.waitForSelector('#setDlg .cstep', {timeout: 10000}).catch(() => null);
     const txt = await page.$eval('#setDlg', e => e.innerText).catch(() => '');

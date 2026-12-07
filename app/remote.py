@@ -165,7 +165,7 @@ def pair_finish(path, code, name, by):
     """The code typed on the device -> its key (only its hash is kept). Raises ValueError."""
     with LOCK:
         if not PAIR['code'] or time.time() > PAIR['until']:
-            raise ValueError('No pairing code is open. On the PC: bell menu, Companion, Pair a device.')
+            raise ValueError('No pairing code is open. On the PC: settings menu (the gear), Companion, Pair a device.')
         PAIR['tries'] += 1
         if not secrets.compare_digest(str(code or '').strip(), PAIR['code']):
             if PAIR['tries'] >= PAIR_TRIES:
@@ -213,8 +213,8 @@ img{width:56px;height:56px}h1{margin:12px 0 4px;font-size:22px;font-weight:600}p
 input{width:100%;box-sizing:border-box;height:52px;margin:6px 0;padding:0 14px;border:1px solid #e4e4e4;border-radius:14px;font:inherit;font-size:18px;text-align:center}
 #code{letter-spacing:.4em;font-size:24px}button{width:100%;height:50px;margin-top:8px;border:0;border-radius:14px;background:#f07a45;color:#fff;font:inherit;font-weight:650;font-size:16px}
 .e{color:#b4401f;min-height:1.5em;margin-top:10px}</style>
-<div class="c"><img src="/logos/menaprop.png" alt=""><h1>Pair this device</h1><p>On the PC: bell menu, Companion, <b>Pair a device</b>. Type the code it shows.</p>
-<input id="code" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="000000"><input id="name" placeholder="Name of this device (e.g. Naci's iPad)">
+<div class="c"><img src="/logos/menaprop.png" alt=""><h1>Pair this device</h1><p>On the PC: settings menu (the gear), Companion, <b>Pair a device</b>. Type the code it shows.</p>
+<input id="code" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="000000"><input id="name" placeholder="Name of this device (e.g. Naci's phone)">
 <button id="go">Pair</button><div class="e" id="err"></div></div>
 <script>
 document.getElementById('go').onclick = async () => {

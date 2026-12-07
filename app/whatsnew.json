@@ -1,6 +1,22 @@
 {
- "about": "What's new, newest first. Shown once after an update (the versions newer than settings.json whatsnew_seen); the version number in the top bar and the bell open it again. A tip's target is a CSS selector the Show me button points at; how says where to find it when it is not on the screen.",
+ "about": "What's new, newest first. Shown once after an update (the versions newer than settings.json whatsnew_seen); the version number in the top bar and the settings menu open it again. A tip's target is a CSS selector the Show me button points at; how says where to find it when it is not on the screen.",
  "versions": [
+  {
+   "version": "0.36.2",
+   "tips": [
+    {
+     "title": "The bell is the settings menu now",
+     "text": "A gear instead of the bell: the state of the tools, sharing on the project drive, Companion, the local model and the API key, What's new. A dot on it still says that something needs you or a new version is out.",
+     "target": "#bellBtn",
+     "how": "The gear at the top right."
+    },
+    {
+     "title": "Companion: the PCs are in the settings menu",
+     "text": "On a phone or a tablet the bar with the other PCs is gone: the gear has the PC you are on and the ones you can switch to. The menu also opens over the chat now, and moving the chat sheet takes the phone much less work.",
+     "how": "On the phone: the gear, PC."
+    }
+   ]
+  },
   {
    "version": "0.36.1",
    "tips": [
@@ -116,9 +132,9 @@
    "tips": [
     {
      "title": "Local model for small jobs",
-     "text": "Settings (bell menu) > Local model: download it once (about 2.6 GB), then turn it on. It runs on this PC, free and offline: it names a new conversation tab after its first answer, sorts a new app note you leave on Bug, and drafts the Prism version note. The chats stay on Claude. While Blender or Painter is open it runs on the processor, so it takes nothing from a bake.",
+     "text": "Settings (the gear) > Local model: download it once (about 2.6 GB), then turn it on. It runs on this PC, free and offline: it names a new conversation tab after its first answer, sorts a new app note you leave on Bug, and drafts the Prism version note. The chats stay on Claude. While Blender or Painter is open it runs on the processor, so it takes nothing from a bake.",
      "target": "#bellBtn",
-     "how": "Bell menu, Settings…, Local model."
+     "how": "Settings menu (the gear), Local model and API key…"
     },
     {
      "title": "Lighter chats",
@@ -139,9 +155,9 @@
    "tips": [
     {
      "title": "API credits for one chat",
-     "text": "Save your Anthropic API key in Settings (bell menu; kept encrypted on this PC, never shown again). Then the button under a chat's message box shows what that chat spends: Max plan, or API credits (orange). Only the chats you switch spend API credits; the others stay on the Max plan. /api on and /api off do the same.",
+     "text": "Save your Anthropic API key in Settings (the gear; kept encrypted on this PC, never shown again). Then the button under a chat's message box shows what that chat spends: Max plan, or API credits (orange). Only the chats you switch spend API credits; the others stay on the Max plan. /api on and /api off do the same.",
      "target": "#cApi",
-     "how": "Bell menu, Settings… for the key; the Max plan button under the message box for a chat."
+     "how": "Settings menu (the gear), Local model and API key… for the key; the Max plan button under the message box for a chat."
     }
    ]
   },
@@ -150,9 +166,9 @@
    "tips": [
     {
      "title": "Fix: the app works again",
-     "text": "0.33.5 had an error that stopped the whole page (chats, list, bell menu). Fixed; Settings (bell menu) works too.",
+     "text": "0.33.5 had an error that stopped the whole page (chats, list, settings menu). Fixed; Settings (the gear) works too.",
      "target": "#bellBtn",
-     "how": "Bell menu, Settings…"
+     "how": "Settings menu (the gear), Local model and API key…"
     }
    ]
   },
@@ -161,8 +177,8 @@
    "tips": [
     {
      "title": "Settings page",
-     "text": "Settings (bell menu) shows API mode on/off. Toggle \"Use API credits\" to spend ANTHROPIC_API_KEY of this PC instead of your Max plan. The app never stores the key; it stays in your Windows environment only. /api command in a chat does the same.",
-     "how": "Bell menu, Settings…"
+     "text": "Settings (the gear) shows API mode on/off. Toggle \"Use API credits\" to spend ANTHROPIC_API_KEY of this PC instead of your Max plan. The app never stores the key; it stays in your Windows environment only. /api command in a chat does the same.",
+     "how": "Settings menu (the gear), Local model and API key…"
     }
    ]
   },
@@ -196,9 +212,9 @@
     },
     {
      "title": "Android app updates itself",
-     "text": "From the Android app 1.4 on, the app checks the PC for a newer version (also: long press Back, Check for update) and updates itself: one tap on Update and one in Android's install window. Install 1.4 once by hand from the bell menu.",
+     "text": "From the Android app 1.4 on, the app checks the PC for a newer version (also: long press Back, Check for update) and updates itself: one tap on Update and one in Android's install window. Install 1.4 once by hand from the settings menu.",
      "target": "#bellBtn",
-     "how": "Bell menu, Android app (APK), on the phone."
+     "how": "Settings menu (the gear), Android app (APK), on the phone."
     }
    ]
   },
@@ -207,9 +223,9 @@
    "tips": [
     {
      "title": "Android app 1.2",
-     "text": "In the Android app the gesture line at the bottom is hidden (swipe up from the bottom to see it), the middle of the left and right edges no longer triggers Back (so rotating the model or opening the objects never leaves the app), and Back closes what is open first: the drawer, the panel, the open chat, the full viewer. Download the app again from the bell menu to update it.",
+     "text": "In the Android app the gesture line at the bottom is hidden (swipe up from the bottom to see it), the middle of the left and right edges no longer triggers Back (so rotating the model or opening the objects never leaves the app), and Back closes what is open first: the drawer, the panel, the open chat, the full viewer. Download the app again from the settings menu to update it.",
      "target": "#bellBtn",
-     "how": "Bell menu, Android app (APK), on the phone."
+     "how": "Settings menu (the gear), Android app (APK), on the phone."
     }
    ]
   },
@@ -233,7 +249,7 @@
     },
     {
      "title": "Android app",
-     "text": "On an Android phone, the companion page offers the MenaProp Android app (also in the bell menu, Android app): full screen under transparent system bars. Install it from the download (allow installing from that app once).",
+     "text": "On an Android phone, the companion page offers the MenaProp Android app (also in the settings menu, Android app): full screen under transparent system bars. Install it from the download (allow installing from that app once).",
      "target": "#bellBtn",
      "how": "Open the companion page on an Android phone."
     }
@@ -260,14 +276,14 @@
    "tips": [
     {
      "title": "Quieter phone page",
-     "text": "On a phone the top and bottom system bars take the page's grey, and the credits fit next to the bell.",
+     "text": "On a phone the top and bottom system bars take the page's grey, and the credits fit next to the settings menu.",
      "how": "Open the companion page on the phone."
     },
     {
      "title": "Companion on another PC",
      "text": "A new PC of the team needs only its own address and tunnel token: the Cloudflare Access team name and AUD tag come from the project drive, and the next free address (mp2, mp3…) is suggested.",
      "target": "#bellBtn",
-     "how": "Bell menu, Companion (iPad)…"
+     "how": "Settings menu (the gear), Companion…"
     }
    ]
   },
@@ -292,9 +308,9 @@
     },
     {
      "title": "Companion is live",
-     "text": "This PC can now be opened from an iPad at its own address behind Cloudflare Access (e-mail code). Pair the device once from the bell menu, Companion.",
+     "text": "This PC can now be opened from a phone or a tablet at its own address behind Cloudflare Access (e-mail code). Pair the device once from the settings menu, Companion.",
      "target": "#bellBtn",
-     "how": "Bell menu, Companion (iPad)…"
+     "how": "Settings menu (the gear), Companion…"
     }
    ]
   },
@@ -331,10 +347,10 @@
      "how": "New object, drop or pick an image: the bar under it."
     },
     {
-     "title": "Companion (iPad)",
-     "text": "Use a PC from an iPad or another computer, through a Cloudflare Tunnel: bell menu, Companion. Only the team's e-mails get past Cloudflare Access, the device is paired once with a code, and on it you follow the objects, chat and approve; paid steps still ask.",
+     "title": "Companion",
+     "text": "Use a PC from a phone, a tablet or another computer, through a Cloudflare Tunnel: settings menu, Companion. Only the team's e-mails get past Cloudflare Access, the device is paired once with a code, and on it you follow the objects, chat and approve; paid steps still ask.",
      "target": "#bellBtn",
-     "how": "Bell menu, Companion (iPad)…"
+     "how": "Settings menu (the gear), Companion…"
     }
    ]
   },
@@ -387,7 +403,7 @@
    "tips": [
     {
      "title": "What's new",
-     "text": "After each update this window shows what changed. Click the version number next to Prop Studio, or What's new under the bell, to read it again.",
+     "text": "After each update this window shows what changed. Click the version number next to Prop Studio, or What's new in the settings menu, to read it again.",
      "target": "#ver"
     }
    ]
@@ -397,7 +413,7 @@
    "tips": [
     {
      "title": "Automatic update",
-     "text": "Shortly after MenaProp opens, when nothing is running, it counts down 10 s, installs the new version and opens again. Not now stops it; the bell then says vX is out.",
+     "text": "Shortly after MenaProp opens, when nothing is running, it counts down 10 s, installs the new version and opens again. Not now stops it; the settings menu then says vX is out.",
      "target": "#bellBtn"
     },
     {
@@ -424,7 +440,7 @@
      "title": "The cloud symbol",
      "text": "A new object stays on this computer. Click its cloud symbol to put it in the cloud: the team sees it and its working files are backed up on the project drive.",
      "target": ".cloud",
-     "how": "The cloud symbol is on each object in the library (Share on the project drive must be on, under the bell)."
+     "how": "The cloud symbol is on each object in the library (Share on the project drive must be on, in the settings menu)."
     },
     {
      "title": "Automatic backup",
@@ -459,7 +475,7 @@
    "tips": [
     {
      "title": "Prism Pipeline updates",
-     "text": "When a newer Prism Pipeline is out, the bell says so and can install it.",
+     "text": "When a newer Prism Pipeline is out, the settings menu says so and can install it.",
      "target": "#bellBtn"
     }
    ]

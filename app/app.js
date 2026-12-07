@@ -1162,7 +1162,7 @@ $('cEffort').onchange = () => chatSet({effort: $('cEffort').value});
 $('cPlan').onclick = () => chatSet({mode: $('cPlan').classList.contains('on') ? '' : 'plan'});
 $('cApi').onclick = async () => {
   if ($('cApi').classList.contains('api')) return chatSet({billing: ''});
-  if (!API_KEY_SET) { alert('No API key is saved yet.\n\nAdd it in the bell menu, Settings…, then switch this chat to API credits.'); return; }
+  if (!API_KEY_SET) { alert('No API key is saved yet.\n\nAdd it in the settings menu, Local model and API key…, then switch this chat to API credits.'); return; }
   if (await uiConfirm('Use API credits in this chat?\n\nOnly this chat spends API credits (paid per message); the other chats stay on the Max plan.', 'Use API credits')) chatSet({billing: 'api'});
 };
 
@@ -2283,7 +2283,7 @@ function openAppNotes() {
   if (document.getElementById('appNotesDlg')) return;
   const el = document.createElement('div');
   el.className = 'dlg'; el.id = 'appNotesDlg';
-  el.innerHTML = `<div class="dlgwin ndlg" role="dialog" aria-modal="true"><div class="nhead"><p class="dt">App notes</p><span class="nshare">${APP_NOTES_SHARED ? 'Shared with the team on the project drive' : 'On this computer (turn on sharing in the bell menu to share them)'}</span><button class="rbtn" data-nclose title="Close">×</button></div>
+  el.innerHTML = `<div class="dlgwin ndlg" role="dialog" aria-modal="true"><div class="nhead"><p class="dt">App notes</p><span class="nshare">${APP_NOTES_SHARED ? 'Shared with the team on the project drive' : 'On this computer (turn on sharing in the settings menu to share them)'}</span><button class="rbtn" data-nclose title="Close">×</button></div>
     ${noteComposer('app', true)}<div class="nbodyall"></div></div>`;
   document.body.appendChild(el);
   el.addEventListener('mousedown', e => { if (e.target === el) el.remove(); });
@@ -3058,7 +3058,7 @@ function updateDialog(up) {
   });
   el.querySelector('.cta').focus();
 }
-// ---------------- What's new (app/whatsnew.json): shown once after an update; the version number and the bell open it again.
+// ---------------- What's new (app/whatsnew.json): shown once after an update; the version number and the settings menu open it again.
 // Show me points at the new thing on the screen (a ring and a note), or says where it is when it is not on the screen.
 async function whatsNew(all) {
   if (document.getElementById('wnDlg')) return;
@@ -3149,7 +3149,7 @@ function setRemoteTab(tab) {
 // a swipe from the left edge), the panel (Images, Prism, Details, Notes, Log) a sheet of its own (the i button)
 const MSHEET = matchMedia('(max-width: 820px)');
 const sheetMode = () => REMOTE && MSHEET.matches;
-let sheetSnapName = 'peek';
+let sheetSnapName = 'peek', sheetTelling = false;
 function sheetHeights() {
   const top = document.querySelector('.cols') ? document.querySelector('.cols').getBoundingClientRect().top : 64;
   const kb = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--kb-h')) || 0;
@@ -3165,7 +3165,9 @@ function sheetSnap(name) {
   document.documentElement.style.setProperty('--peek-h', Math.round(hs.peek) + 'px');   // the 3D view ends above it
   document.body.classList.toggle('peek', name === 'peek');
   sheetApply(hs[name]);
+  sheetTelling = true;                                 // for the 3D view; the sheet's own resize listener must not answer it
   window.dispatchEvent(new Event('resize'));
+  sheetTelling = false;
   if (name !== 'peek') { const th = $('thread'); if (th && stick) th.scrollTop = th.scrollHeight; }
 }
 function sheetSync() {
@@ -3246,7 +3248,7 @@ if (REMOTE) {
     vcard.prepend(ih);
   }
   MSHEET.addEventListener('change', sheetSync);
-  window.addEventListener('resize', () => { if (sheetMode()) sheetSnap(sheetSnapName); });
+  window.addEventListener('resize', () => { if (sheetMode() && !sheetTelling) sheetSnap(sheetSnapName); });
   setTimeout(sheetSync, 0);
 }
 function remoteSync() {
@@ -3326,7 +3328,7 @@ async function companionDialog() {
   if (document.getElementById('compDlg')) return;
   const el = document.createElement('div');
   el.className = 'dlg'; el.id = 'compDlg';
-  el.innerHTML = '<div class="dlgwin compdlg" role="dialog" aria-modal="true"><div class="nhead"><p class="dt">Companion (iPad)</p><span class="nshare">Use this PC from an iPad or another computer</span><button class="rbtn" data-c="close" title="Close">×</button></div><div class="compbody"><div class="msg">Reading…</div></div></div>';
+  el.innerHTML = '<div class="dlgwin compdlg" role="dialog" aria-modal="true"><div class="nhead"><p class="dt">Companion</p><span class="nshare">Use this PC from a phone, a tablet or another computer</span><button class="rbtn" data-c="close" title="Close">×</button></div><div class="compbody"><div class="msg">Reading…</div></div></div>';
   document.body.appendChild(el);
   const body = el.querySelector('.compbody');
   let st = null, pair = null;
@@ -3347,8 +3349,8 @@ async function companionDialog() {
         <div class="crow">${st.cloudflared ? '<span class="cok">On this PC</span>' : ins.state === 'running' ? `<span>${esc(ins.detail || 'Installing…')}</span>` : `<button class="btn" data-c="install">Install</button>${ins.state === 'failed' ? `<span class="cbad">${esc(ins.detail || '')}</span>` : ''}`}</div></div>
       <div class="cstep"><b>4. On</b><div class="crow"><label class="cswitch"><input type="checkbox" id="compOn"${st.on ? ' checked' : ''}${st.host && st.token_set && st.cloudflared && st.team && st.aud ? '' : ' disabled'}> Open this PC for companions</label>
         <span class="${t.state === 'on' ? 'cok' : t.error ? 'cbad' : ''}">${t.state === 'on' ? 'Tunnel connected' : t.state === 'starting' ? 'Connecting…' : t.error ? esc(t.error) : 'Off'}</span>${host && t.state === 'on' ? ` <span class="caddr">${host}</span>` : ''}</div></div>
-      <div class="cstep"><b>Devices</b><small>${st.shared ? 'Paired once, a device works on every PC of the team (the list is on the project drive).' : 'Turn on sharing in the bell menu to pair a device once for every PC of the team.'}</small>
-        ${pair && left ? `<div class="cpair"><span>Type this code on the device:</span><b>${esc(pair.code)}</b><small>valid ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}</small></div>` : `<div class="crow"><button class="btn pri" data-c="pair"${st.on && t.state === 'on' ? '' : ' disabled'}>Pair a device</button><small>Open ${host || 'the address'} on the iPad first.</small></div>`}
+      <div class="cstep"><b>Devices</b><small>${st.shared ? 'Paired once, a device works on every PC of the team (the list is on the project drive).' : 'Turn on sharing in the settings menu to pair a device once for every PC of the team.'}</small>
+        ${pair && left ? `<div class="cpair"><span>Type this code on the device:</span><b>${esc(pair.code)}</b><small>valid ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}</small></div>` : `<div class="crow"><button class="btn pri" data-c="pair"${st.on && t.state === 'on' ? '' : ' disabled'}>Pair a device</button><small>Open ${host || 'the address'} on the device first.</small></div>`}
         ${(st.devices || []).length ? `<div class="cdevs">${st.devices.map(d => `<div><b>${esc(d.name)}</b><small>paired ${esc(new Date(d.t).toLocaleDateString())}</small><button class="link" data-c="remove" data-id="${esc(d.id)}">Remove</button></div>`).join('')}</div>` : ''}</div>
       ${(st.pcs || []).length ? `<div class="cstep"><b>The team's PCs</b>${st.pcs.map(p => `<div class="cpc"><i class="${p.open ? 'on' : ''}"></i>${esc(p.machine)} · ${esc(p.host)}</div>`).join('')}</div>` : ''}`;
   };
@@ -3376,7 +3378,7 @@ if ($('compOpen')) $('compOpen').onclick = () => { $('bellPop').hidden = true; c
 async function settingsDialog() {
   const el = document.createElement('div');
   el.className = 'dlg'; el.id = 'setDlg';
-  el.innerHTML = '<div class="dlgwin setdlg" role="dialog" aria-modal="true"><div class="nhead"><p class="dt">Settings</p><button class="rbtn" data-s="close" title="Close">×</button></div><div class="setbody"><div class="msg">Reading…</div></div></div>';
+  el.innerHTML = '<div class="dlgwin setdlg" role="dialog" aria-modal="true"><div class="nhead"><p class="dt">Local model and API key</p><button class="rbtn" data-s="close" title="Close">×</button></div><div class="setbody"><div class="msg">Reading…</div></div></div>';
   document.body.appendChild(el);
   const body = el.querySelector('.setbody');
   let tick = null;
@@ -3419,9 +3421,8 @@ async function settingsDialog() {
   });
 }
 if ($('settingsOpen')) $('settingsOpen').onclick = () => { $('bellPop').hidden = true; settingsDialog(); };
-// on a companion device: which PC this is, and the team's other open PCs to switch to
 // the Android app (android/, served at /MenaProp-Companion.apk): offered on an Android phone in the browser, not inside
-// the app itself; a band once (until closed) and a link in the bell menu
+// the app itself; a band once (until closed) and a link in the settings menu
 function apkOffer(c) {
   const ua = navigator.userAgent;
   if (!REMOTE || !c || !c.apk || !/Android/i.test(ua) || /MenaPropApp/.test(ua)) return;
@@ -3429,7 +3430,7 @@ function apkOffer(c) {
     const a = document.createElement('a');
     a.id = 'apkLink'; a.className = 'wnopen'; a.href = '/MenaProp-Companion.apk'; a.textContent = 'Android app (APK)';
     a.title = 'MenaProp as an app on this phone: full screen, under transparent system bars';
-    $('bellPop').appendChild(a);
+    $('wnOpen').before(a);
   }
   if (localStorage.getItem('mp_apk_band') === 'closed' || $('apkBand')) return;
   const b = document.createElement('div');
@@ -3438,22 +3439,15 @@ function apkOffer(c) {
   b.addEventListener('click', e => { if (e.target.closest('[data-x],a')) { localStorage.setItem('mp_apk_band', 'closed'); b.remove(); } });
   document.body.appendChild(b);
 }
-function remoteBar(c) {
-  apkOffer(c);
+// on a companion device the settings menu also has the PC it works on and the team's other PCs
+function pcList(c) {
   if (!REMOTE || !c) return;
-  let b = document.getElementById('remoteBar');
-  if (!b) { b = document.createElement('div'); b.id = 'remoteBar'; const tb = document.querySelector('.topbar'); tb ? tb.after(b) : document.body.appendChild(b); }
-  const others = (c.pcs || []).filter(p => p.host !== c.here);
-  const brand = document.querySelector('.brand');              // which PC this is: small, under the name (a span of its
-  if (brand && !document.getElementById('pcName')) {             // own: the version number #ver must stay in the page)
-    const pc = document.createElement('small'); pc.id = 'pcName'; pc.textContent = 'on ' + location.hostname.split('.')[0];
-    brand.appendChild(pc);
-  }
-  if (!others.length) { b.hidden = true; return; }                 // one PC: no switcher bar
-  b.hidden = false;
-  const h = `<span>Other PC</span>${others.length ? `<select id="pcSwitch" data-native><option value="">Another PC…</option>${others.map(p => `<option value="${esc(p.host)}"${p.open ? '' : ' disabled'}>${esc(p.machine)}${p.open ? '' : ' (closed)'}</option>`).join('')}</select>` : ''}`;
-  if (b.dataset.k !== h) { b.innerHTML = h; b.dataset.k = h; const s = $('pcSwitch'); if (s) s.onchange = () => { if (s.value) location.href = 'https://' + s.value + '/'; }; }
+  const pcs = c.pcs || [], here = c.here || location.hostname, me = pcs.find(p => p.host === here) || {machine: here.split('.')[0], host: here};
+  const row = (p, on) => `<button type="button" class="pcrow${on ? ' on' : ''}"${on || !p.open ? ' disabled' : ` data-pc="${esc(p.host)}"`}><i class="${on || p.open ? 'on' : ''}"></i><span><b>${esc(p.machine)}</b><small>${esc(p.host)}</small></span><em>${on ? 'This one' : p.open ? 'Switch' : 'Closed'}</em></button>`;
+  const h = '<small>PC</small>' + row(me, true) + pcs.filter(p => p.host !== here).map(p => row(p, false)).join('');
+  if (keys.pcs !== h) { $('pcList').innerHTML = h; $('pcList').hidden = false; keys.pcs = h; }
 }
+$('pcList').onclick = e => { const b = e.target.closest('[data-pc]'); if (b) location.href = 'https://' + b.dataset.pc + '/'; };
 function chips(st) {
   const up = st.update || {};
   if (up.result) {
@@ -3542,7 +3536,7 @@ async function refresh() {
   try {
     const st = await api('/api/state');
     $('ver').textContent = 'v' + st.version;
-    JOBS = st.jobs; loaded = true; MATP = st.material_params || {}; if (st.prices && JSON.stringify(st.prices) !== JSON.stringify(PRICES)) { PRICES = st.prices; setMode(mode); } renderSpend(st.costs_month || {}); renderCredits(st.credits); APP_NOTES = st.app_notes || []; archSet(st.archived); APP_NOTES_SHARED = !!st.app_notes_shared; renderAppNotes(); MASTER = st.master || MASTER; if (st.unity) UNITY = st.unity; if (PRISM !== (st.prism_available !== false)) { PRISM = st.prism_available !== false; keys = {}; } EXPORT_FOLDER = st.export_folder || ''; ZBRUSH = !!st.zbrush; if (st.nomad && JSON.stringify(st.nomad) !== JSON.stringify(NOMAD)) { NOMAD = st.nomad; keys.edit = null; } shareDraw(st.share || {}); if (st.claude) CLAUDE = st.claude; API_KEY_SET = !!st.api_key_set; LOCAL_LLM = !!st.local_llm; CTX_WARN = st.ctx_warn || CTX_WARN; hfDirect(!!st.higgsfield_direct); chips(st); remoteBar(st.companion);
+    JOBS = st.jobs; loaded = true; MATP = st.material_params || {}; if (st.prices && JSON.stringify(st.prices) !== JSON.stringify(PRICES)) { PRICES = st.prices; setMode(mode); } renderSpend(st.costs_month || {}); renderCredits(st.credits); APP_NOTES = st.app_notes || []; archSet(st.archived); APP_NOTES_SHARED = !!st.app_notes_shared; renderAppNotes(); MASTER = st.master || MASTER; if (st.unity) UNITY = st.unity; if (PRISM !== (st.prism_available !== false)) { PRISM = st.prism_available !== false; keys = {}; } EXPORT_FOLDER = st.export_folder || ''; ZBRUSH = !!st.zbrush; if (st.nomad && JSON.stringify(st.nomad) !== JSON.stringify(NOMAD)) { NOMAD = st.nomad; keys.edit = null; } shareDraw(st.share || {}); if (st.claude) CLAUDE = st.claude; API_KEY_SET = !!st.api_key_set; LOCAL_LLM = !!st.local_llm; CTX_WARN = st.ctx_warn || CTX_WARN; hfDirect(!!st.higgsfield_direct); chips(st); apkOffer(st.companion); pcList(st.companion);
     if (HUNYUAN !== !!st.hunyuan || HUNYUAN_MODEL !== st.hunyuan_model) { HUNYUAN = !!st.hunyuan; HUNYUAN_MODEL = st.hunyuan_model || ''; setMode(mode); }
     if (st.prism_lib && st.prism_lib.rev !== PLIB.rev) loadLibrary(false);
     if (sel !== 'new' && sel !== 'master' && !/^(asset|cmp):/.test(sel || '') && !current()) sel = JOBS.length ? 'master' : 'new';

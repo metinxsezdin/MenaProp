@@ -28,7 +28,7 @@ Built-in rules: the low-poly face limit is 500 to 50000 (5000 by default); the r
 | Substance 3D Painter | the bakes | found automatically; start it once by hand after installing |
 | Substance 3D Designer (incl. `sbsrender`) | the material | expected in `C:\Program Files\Adobe\Adobe Substance 3D Designer\`; elsewhere: set `PROP_SBSRENDER` to `sbsrender.exe`. Without it the app falls back to a Painter material with a warning, and the Material tab cannot rebuild |
 | ImageMagick | map packing, picture sheets | **Install** on the setup screen gets it (below); found on PATH or in `C:\Program Files\ImageMagick-*` |
-| Claude Code, signed in with a claude.ai subscription | runs the Tripo step and every chat | the app removes API keys from its environment, so every Claude Code process uses the subscription. One chat at a time can spend API credits instead: save an Anthropic API key in Settings (bell menu; kept DPAPI-encrypted for the Windows user, never sent back to the page, not reachable through the companion tunnel), then switch that chat with the **Max plan / API credits** button under its message box (or `/api on`, `/api off`). The Tripo, material and Unity steps always use the subscription |
+| Claude Code, signed in with a claude.ai subscription | runs the Tripo step and every chat | the app removes API keys from its environment, so every Claude Code process uses the subscription. One chat at a time can spend API credits instead: save an Anthropic API key in Settings (the gear; kept DPAPI-encrypted for the Windows user, never sent back to the page, not reachable through the companion tunnel), then switch that chat with the **Max plan / API credits** button under its message box (or `/api on`, `/api off`). The Tripo, material and Unity steps always use the subscription |
 | Git for Windows | Claude Code on Windows uses its Bash | |
 | Prism 2.1.4.3 | the library and publishing | found in `C:\Program Files\Prism Pipeline\v*` (the old `C:\Program Files\Prism2` is only a fallback) |
 | Unity with the Prism package (optional) | import and "Unity has vNNNN" status | `com.prism.unity` 0.3.0 (repo `prism_unity_plugin`, branch `prism-2.1.4.3`) |
@@ -68,7 +68,7 @@ loop. Only a folder source (the shared drive); an https source still opens its p
 settings `whatsnew_seen` (a computer without it starts from 0.25.2) and up to its own version; Got it / Esc saves the
 current version there. **Show me** closes the window and rings `target` (a CSS selector) with a short note, or shows
 `how` (where to find it) when the target is not on the screen. The version number next to "Prop Studio" and What's new
-under the bell open every version's tips again. **Each release adds its own entry** (a test checks that `VERSION` has
+in the settings menu open every version's tips again. **Each release adds its own entry** (a test checks that `VERSION` has
 one).
 
 ## First run: the patch bay
@@ -82,7 +82,7 @@ Studio LLC signature, and runs it silently; Windows asks once for permission (it
 header shows how far it is or why it stopped; "No" on Windows' question, a failed check or no internet leaves Get (the
 download page). winget is not used (Windows LTSC and some company PCs lack it). The app puts ImageMagick's folder on
 its own PATH, so no restart is needed. When every required socket is lit: "Create your first object". "Skip for now" opens the app
-anyway; the "Open setup" chip in the bell menu brings the screen back while something is missing.
+anyway; the "Open setup" chip in the settings menu brings the screen back while something is missing.
 
 Required: Blender, Substance 3D Painter (start it once after installing), Substance 3D Designer, ImageMagick, Claude
 Code signed in with a claude.ai plan, and a model generator (Tripo through Claude Code, or a Hunyuan key).
@@ -556,7 +556,7 @@ per clip; metal and roughness from `<name>_gltf_metalrough.png` when it is there
 
 ## Credits in the top bar
 
-The pill next to the bell shows what is left (`app/credits.py`); click it for details. Read every minute and right
+The pill next to the settings menu shows what is left (`app/credits.py`); click it for details. Read every minute and right
 after each paid step.
 
 - **Higgsfield**: live, from Higgsfield's own `balance` tool over the app's Higgsfield connection (setup screen).
@@ -575,7 +575,7 @@ after each paid step.
 
 Off by default, and **one object at a time**: every object shows a **cloud symbol** (in the library and in its
 header). An outline cloud with an arrow = only on this computer; click it to put the object in the cloud (it also
-turns the drive on: the bell menu's **Share on the project drive**). A filled cloud = in the cloud (pale when its
+turns the drive on: the settings menu's **Share on the project drive**). A filled cloud = in the cloud (pale when its
 working files are on another computer); its tooltip says when it was last backed up. Objects that were on the drive
 before 0.25.0 and objects made on other computers count as in the cloud. An object in the cloud is kept next to the
 Prism project, in `00_Pipeline\MenaProp\objects\<object id>\` (settings `share_dir` picks another
@@ -612,13 +612,13 @@ missing, the app starts a new Claude session and gives it the written conversati
 - Sign-ins, keys and the per-machine config never go to the drive. Everyone who can open the drive can read the chats.
 - Logic: `app/shared.py`; tests: `tests/test_shared.py`.
 
-## Companion mode: the app from an iPad (0.30.0)
+## Companion mode: the app from a phone, a tablet or another computer (0.30.0)
 
-A PC where MenaProp is open can be used from an iPad (or any browser) over the internet, through a **Cloudflare
+A PC where MenaProp is open can be used from a phone, a tablet or any browser over the internet, through a **Cloudflare
 Tunnel** (`app/remote.py`). The app itself still listens on 127.0.0.1 only; Cloudflare's connector `cloudflared`, run
 by the app, brings the requests for this PC's public name to it.
 
-Set up once per PC (bell menu, **Companion (iPad)…**):
+Set up once per PC (settings menu, **Companion…**):
 1. In Cloudflare (a domain on Cloudflare, Zero Trust): Networks, Tunnels, a tunnel for this PC with a public hostname
    (e.g. `pc1.<domain>`) and the service `http://localhost:<port>` (the dialog shows the port); and an **Access
    application** for those hostnames with a policy for the team's e-mails.
@@ -658,14 +658,13 @@ the chat is a sheet at the bottom with a drag handle (peek: the last message and
 handle toggles, a flick snaps); the objects are a drawer from the left (the menu button or a swipe from the left edge).
 The main chat and asset pages have no 3D, so their sheet is full. iPads in landscape keep the columns.
 
-The open PCs are listed on the project drive (`companion_pcs.json`, every 5 minutes); a companion page shows a bar at
-the bottom with the PC it is on and the other open ones to switch to. The page can be added to the iPad's home screen
+The open PCs are listed on the project drive (`companion_pcs.json`, every 5 minutes); the settings menu (the gear)
+of a companion page has the PC it is on and the others to switch to. The page can be added to the home screen
 (a web app manifest). Tests: `tests/test_new_tools.py` class Companion.
 
 **Phone and iPad layout** (`body.remote` only; the desktop window is unchanged): on narrow screens (up to 820 px: phones
 and iPad split view), the page shows one full-height column at a time with a fixed bottom tab bar (**Objects**, **Chat**
-with a dot when the current object has a pending approval card, and **3D**), moves the PC switcher bar under the top bar
-so it does not overlap the tabs, and respects iPhone safe areas (`viewport-fit=cover`). On iPad landscape (821 to
+with a dot when the current object has a pending approval card, and **3D**), and respects iPhone safe areas (`viewport-fit=cover`). On iPad landscape (821 to
 1099 px), Objects and Chat stay side by side and the **3D** button in the object's header opens the 3D panel as a
 full-screen sheet with a Close button. Touch targets are at least 44 × 44 px, inputs use 16 px text so iOS does not zoom
 on focus, hover-only actions and double-click-only controls are replaced with single-tap controls (tooltips are hidden),
@@ -673,7 +672,7 @@ and `visualViewport` keeps the chat composer in view above the on-screen keyboar
 
 ## Local model (small jobs, free and offline)
 
-Settings (bell menu) > **Local model**: **Download** once (about 2.6 GB, into `%LOCALAPPDATA%\PropPipeline\llm\`), then
+Settings (the gear) > **Local model**: **Download** once (about 2.6 GB, into `%LOCALAPPDATA%\PropPipeline\llm\`), then
 **Use it**. It is Qwen3.5-4B (Apache-2.0) run by llama.cpp's `llama-server` (MIT, the Vulkan build: NVIDIA, AMD and Intel
 cards); both downloads are pinned and checked against their SHA-256 (`app/localllm.py`). It does three small jobs:
 
