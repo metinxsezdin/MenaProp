@@ -1791,3 +1791,14 @@ body.msheet #vSeg{flex:1 1 0}
 body.msheet .vbar .vinfo,body.msheet .vbar .vfullmini{order:1}
 body.msheet #vSeg{flex:1 1 calc(100% - 92px)!important;min-width:0}   /* row 1: the selector + full screen + info; row 2 (bottom): the viewer buttons */
 body.msheet:not(.no3d) .view{bottom:calc(var(--peek-h,190px) + 2px)}
+/* the keyboard in the Android app (--kb-h from the app): the chat sheet sits on top of it */
+html.mpapp body.msheet .chat{bottom:var(--kb-h,0px)}
+html.mpapp.kbopen body.msheet .chat{padding-bottom:8px}
+/* phone fixes: the info button stays on the first row (an older rule gave it order 2, so the viewer buttons ended up in
+   the middle of the model); the top bar fits at any text size (the name is left out, the logo stays) */
+body.msheet .vbar > .vinfo{order:1!important}
+@media (max-width:820px){
+  body.msheet .topbar .brand{display:none}
+  body.msheet .topbar{gap:8px;min-width:0}
+  body.msheet .cpill{min-width:0;flex:0 1 auto}
+}

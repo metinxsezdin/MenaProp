@@ -2976,7 +2976,8 @@ const sheetMode = () => REMOTE && MSHEET.matches;
 let sheetSnapName = 'peek';
 function sheetHeights() {
   const top = document.querySelector('.cols') ? document.querySelector('.cols').getBoundingClientRect().top : 64;
-  const avail = innerHeight - top;
+  const kb = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--kb-h')) || 0;
+  const avail = innerHeight - top - kb;
   const comp = $('composer') ? $('composer').offsetHeight : 64;
   return {top, peek: Math.min(avail, comp + 120), half: Math.round(avail * 0.55), full: Math.max(comp + 120, avail - 6)};
 }
@@ -3094,6 +3095,8 @@ if (REMOTE) {
   const vp = document.querySelector('meta[name="viewport"]');
   const installed = matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches;
   if (vp && installed && !/viewport-fit/.test(vp.content)) vp.content += ', viewport-fit=cover';
+  // the keyboard shrinks the page (Chrome on Android otherwise lays the keyboard over fixed parts like the chat sheet)
+  if (vp && !/interactive-widget/.test(vp.content) && !/MenaPropApp/.test(navigator.userAgent)) vp.content += ', interactive-widget=resizes-content';   // the app tells --kb-h itself
   // narrow-screen bottom tab bar (Objects / Chat / 3D)
   const nav = document.createElement('nav');
   nav.id = 'remoteTabs';

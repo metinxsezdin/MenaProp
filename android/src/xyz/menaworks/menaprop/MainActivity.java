@@ -133,12 +133,16 @@ public class MainActivity extends Activity {
     void pushInsets() {
         if (insets == null || web == null) return;
         android.graphics.Insets i = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+        // the on-screen keyboard: drawn edge to edge, Android does not shrink the page for it, so the page is told its
+        // height (--kb-h) and moves the chat sheet above it
+        android.graphics.Insets k = insets.getInsets(WindowInsets.Type.ime());
         float d = getResources().getDisplayMetrics().density;
         String js = String.format(java.util.Locale.ROOT,
             "(function(){var s=document.documentElement.style;s.setProperty('--sai-top','%.1fpx');"
             + "s.setProperty('--sai-right','%.1fpx');s.setProperty('--sai-bottom','%.1fpx');s.setProperty('--sai-left','%.1fpx');"
-            + "document.documentElement.classList.add('mpapp');})()",
-            i.top / d, i.right / d, i.bottom / d, i.left / d);
+            + "s.setProperty('--kb-h','%.1fpx');document.documentElement.classList.add('mpapp');"
+            + "document.documentElement.classList.toggle('kbopen',%s);window.dispatchEvent(new Event('resize'));})()",
+            i.top / d, i.right / d, i.bottom / d, i.left / d, k.bottom / d, k.bottom > 0 ? "true" : "false");
         web.evaluateJavascript(js, null);
     }
 
