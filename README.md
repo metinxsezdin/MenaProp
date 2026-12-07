@@ -28,7 +28,7 @@ Built-in rules: the low-poly face limit is 500 to 50000 (5000 by default); the r
 | Substance 3D Painter | the bakes | found automatically; start it once by hand after installing |
 | Substance 3D Designer (incl. `sbsrender`) | the material | expected in `C:\Program Files\Adobe\Adobe Substance 3D Designer\`; elsewhere: set `PROP_SBSRENDER` to `sbsrender.exe`. Without it the app falls back to a Painter material with a warning, and the Material tab cannot rebuild |
 | ImageMagick | map packing, picture sheets | **Install** on the setup screen gets it (below); found on PATH or in `C:\Program Files\ImageMagick-*` |
-| Claude Code, signed in with a claude.ai subscription | runs the Tripo step and every chat | the app removes API keys from its environment, so the chats always use the subscription, never the API |
+| Claude Code, signed in with a claude.ai subscription | runs the Tripo step and every chat | the app removes API keys from its environment, so the chats use the subscription by default. Typing `/api on` in a chat keeps the `ANTHROPIC_API_KEY` of this PC's Windows user (the app never stores a key) and the chats then spend API credits; `/api off` goes back |
 | Git for Windows | Claude Code on Windows uses its Bash | |
 | Prism 2.1.4.3 | the library and publishing | found in `C:\Program Files\Prism Pipeline\v*` (the old `C:\Program Files\Prism2` is only a fallback) |
 | Unity with the Prism package (optional) | import and "Unity has vNNNN" status | `com.prism.unity` 0.3.0 (repo `prism_unity_plugin`, branch `prism-2.1.4.3`) |

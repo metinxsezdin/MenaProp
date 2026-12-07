@@ -177,11 +177,23 @@ hd_model_id="{hd_id}", high_url=<model_url>. If the call fails: ok=false and err
 
 
 
+API_KEY_MODE = [False]      # set by the server from settings.json 'api_key_mode' (the /api on|off chat command)
+
+
+def api_key_present():
+    return bool(os.environ.get('ANTHROPIC_API_KEY'))
+
+
 def subscription_env():
     """Environment for Claude Code processes: the user's claude.ai login only. API keys are removed, so a key that is
-    set on the machine one day can never make the app's chats bill the API."""
+    set on the machine one day can never make the app's chats bill the API. Only when the user turned API mode on
+    (/api on) is ANTHROPIC_API_KEY from the machine's environment kept, so the chats spend API credits; the key is
+    never stored by the app. The other variables (token, base url, Bedrock, Vertex) are always removed."""
     env = dict(os.environ)
+    keep = API_KEY_MODE[0]
     for k in ('ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL', 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX'):
+        if keep and k == 'ANTHROPIC_API_KEY':
+            continue
         env.pop(k, None)
     return env
 

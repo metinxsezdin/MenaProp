@@ -1798,6 +1798,9 @@ def settings_set(**kw):
         json.dump(s, f, ensure_ascii=False, indent=1)
 
 
+tripo_agent.API_KEY_MODE[0] = bool(settings_get().get('api_key_mode'))     # /api on: chats spend API credits
+
+
 def prism_python():
     # newest "Program Files\Prism Pipeline\v*" (the Prism 2.1.4+ installer), then the old Prism2 folder
     new = sorted(glob.glob(os.path.join(os.environ.get('ProgramFiles', r'C:\Program Files'), 'Prism Pipeline', 'v*')), reverse=True)
@@ -3412,12 +3415,27 @@ def slash_local(text, get, setv, note, clear):
         on = get('chat_mode') != 'plan'
         setv('chat_mode', 'plan' if on else None)
         note('Plan mode **%s**: Claude %s.' % ('on' if on else 'off', 'plans first and runs nothing' if on else 'runs tools directly'))
+    elif cmd == 'api':
+        a = arg.lower()
+        if a in ('on', 'off'):
+            settings_set(api_key_mode=(a == 'on'))
+            tripo_agent.API_KEY_MODE[0] = (a == 'on')
+        on, has = tripo_agent.API_KEY_MODE[0], tripo_agent.api_key_present()
+        if not on:
+            note('API mode **off**: all chats use your claude.ai login. Type `/api on` to spend API credits instead.')
+        elif has:
+            note('API mode **on**: every Claude chat of the app now spends API credits (ANTHROPIC_API_KEY of this PC). Type `/api off` to go back.')
+        else:
+            note('API mode **on**, but this PC has no ANTHROPIC_API_KEY environment variable, so Claude Code still uses your login. '
+                 'Set the variable for your Windows user, then restart MenaProp.')
     elif cmd in ('cost', 'usage'):
         u = get('chat_usage') or {}
-        note('This chat: %d messages, %d steps, %.1f min of Claude time. It runs on your claude.ai subscription, not the API.' % (
-            u.get('messages', 0), u.get('turns', 0), u.get('ms', 0) / 60000.0))
+        note('This chat: %d messages, %d steps, %.1f min of Claude time. It runs on %s.' % (
+            u.get('messages', 0), u.get('turns', 0), u.get('ms', 0) / 60000.0,
+            'API credits (API mode on)' if tripo_agent.API_KEY_MODE[0] and tripo_agent.api_key_present()
+            else 'your claude.ai subscription, not the API'))
     elif cmd == 'help':
-        note('App commands: /clear, /model, /effort, /plan, /usage, /help. To stop a reply, press the red button. Other / commands (skills, /compact, '
+        note('App commands: /clear, /model, /effort, /plan, /usage, /api, /help. To stop a reply, press the red button. Other / commands (skills, /compact, '
              '/context, your own commands) go to Claude Code as they are; a list appears when you start typing with /.')
     else:
         return False

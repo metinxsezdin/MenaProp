@@ -252,6 +252,35 @@ class SlashLocal(unittest.TestCase):
         self.assertTrue(self.run_cmd('/PLAN'))
         self.assertEqual(self.h['chat_mode'], 'plan')
 
+    def test_api_mode_keeps_or_removes_the_key(self):
+        from unittest import mock
+        with mock.patch.dict(os.environ, {'ANTHROPIC_API_KEY': 'k', 'ANTHROPIC_AUTH_TOKEN': 't'}):
+            self.assertNotIn('ANTHROPIC_API_KEY', tripo_agent.subscription_env())
+            try:
+                self.assertTrue(self.run_cmd('/api on'))
+                self.assertIn('API mode **on**', self.out[-1])
+                env = tripo_agent.subscription_env()
+                self.assertEqual(env['ANTHROPIC_API_KEY'], 'k')
+                self.assertNotIn('ANTHROPIC_AUTH_TOKEN', env)
+                self.assertTrue(server.settings_get()['api_key_mode'])
+                self.assertTrue(self.run_cmd('/api off'))
+                self.assertIn('API mode **off**', self.out[-1])
+                self.assertNotIn('ANTHROPIC_API_KEY', tripo_agent.subscription_env())
+            finally:
+                server.settings_set(api_key_mode=False)
+                tripo_agent.API_KEY_MODE[0] = False
+
+    def test_api_mode_without_a_key_says_so(self):
+        from unittest import mock
+        env = {k: v for k, v in os.environ.items() if k != 'ANTHROPIC_API_KEY'}
+        with mock.patch.dict(os.environ, env, clear=True):
+            try:
+                self.run_cmd('/api on')
+                self.assertIn('no ANTHROPIC_API_KEY', self.out[-1])
+            finally:
+                server.settings_set(api_key_mode=False)
+                tripo_agent.API_KEY_MODE[0] = False
+
     def test_usage_and_cost(self):
         self.assertTrue(self.run_cmd('/usage'))
         self.assertIn('0 messages, 0 steps, 0.0 min', self.out[-1])
