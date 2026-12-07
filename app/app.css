@@ -1722,3 +1722,14 @@ html.mpapp body.remote .dlg{padding-top:calc(24px + var(--sai-top,0px));padding-
 #apkBand .btn{text-decoration:none}
 #apkBand .link{color:#ffb593}
 #bellPop #apkLink{text-decoration:none}
+/* the 3D page on a phone, at any text size: the view selector on its own top row (scrolls sideways when the text is
+   large), the viewer's buttons a compact row at the bottom of the viewer; the tab bar opaque */
+@media (max-width:820px){
+  body.remote .vbar{flex-wrap:wrap;align-content:space-between;row-gap:8px}
+  body.remote .vbar .vtitle{display:none}
+  body.remote #vSeg{flex:1 1 100%;max-width:100%;min-width:0;overflow-x:auto;scrollbar-width:none;justify-content:flex-start}
+  body.remote #vSeg::-webkit-scrollbar{display:none}
+  body.remote #vSeg button{flex:none;min-height:36px!important;padding:0 12px;font-size:13px}
+  body.remote .vbar > button{min-height:36px!important;min-width:0!important;padding:0 12px;font-size:13px}
+  body.remote #remoteTabs{background:#fff!important;backdrop-filter:none}
+}

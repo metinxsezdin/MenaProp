@@ -2,6 +2,16 @@
  "about": "What's new, newest first. Shown once after an update (the versions newer than settings.json whatsnew_seen); the version number in the top bar and the bell open it again. A tip's target is a CSS selector the Show me button points at; how says where to find it when it is not on the screen.",
  "versions": [
   {
+   "version": "0.32.2",
+   "tips": [
+    {
+     "title": "3D page on a phone",
+     "text": "On a phone the view selector (Lit, Colour, Normal, Clay) has its own row at the top and the viewer's buttons a compact row at its bottom, also with a large text size; the tab bar is solid.",
+     "how": "Open an object's 3D tab on the phone."
+    }
+   ]
+  },
+  {
    "version": "0.32.1",
    "tips": [
     {
