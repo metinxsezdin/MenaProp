@@ -2990,6 +2990,19 @@ if (REMOTE) {
     + '<button type="button" data-rtab="view"><svg class="i" viewBox="0 0 24 24"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg><span>3D</span></button>';
   nav.addEventListener('click', e => { const b = e.target.closest('[data-rtab]'); if (b) setRemoteTab(b.dataset.rtab); });
   document.body.appendChild(nav);
+  // the page keeps clear of the tab bar by its real height (it grows with a large text size and the safe area)
+  const tabsH = () => document.documentElement.style.setProperty('--tabs-h', nav.offsetHeight + 'px');
+  if (window.ResizeObserver) new ResizeObserver(tabsH).observe(nav);
+  tabsH();
+  // a small full-screen button in the viewer itself (the big one is at the bottom of the panel)
+  const vb = document.querySelector('#stage .vbar');
+  if (vb) {
+    const fb = document.createElement('button');
+    fb.type = 'button'; fb.className = 'vfullmini'; fb.title = 'Full screen';
+    fb.innerHTML = '<svg class="i" viewBox="0 0 24 24"><path d="M15 3h6v6"/><path d="M9 21H3v-6"/><path d="M21 3l-7 7"/><path d="M3 21l7-7"/></svg>';
+    fb.onclick = () => { if (window.viewer) window.viewer.full(true); };
+    vb.appendChild(fb);
+  }
   // full-screen 3D sheet header (used on iPad landscape 821-1099px when .view.open is active)
   const sb = document.createElement('div');
   sb.id = 'viewSheetBar';

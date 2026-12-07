@@ -1733,3 +1733,17 @@ html.mpapp body.remote .dlg{padding-top:calc(24px + var(--sai-top,0px));padding-
   body.remote .vbar > button{min-height:36px!important;min-width:0!important;padding:0 12px;font-size:13px}
   body.remote #remoteTabs{background:#fff!important;backdrop-filter:none}
 }
+/* keep clear of the tab bar by its measured height (--tabs-h, set by app.js); also inside the Android app */
+@media (max-width:820px){
+  body.remote .app{padding-bottom:calc(var(--tabs-h,66px) + 8px)!important}
+}
+.vfullmini{display:none}
+@media (max-width:820px){
+  body.remote .vbar .vfullmini{display:inline-grid;place-items:center;width:36px;height:36px;padding:0!important;border-radius:12px}
+}
+@media (max-width:820px){
+  body.remote #vSeg{order:0;flex:1 1 calc(100% - 52px)}
+  body.remote .vbar .vfullmini{order:1;flex:none}
+  body.remote .vbar > :not(#vSeg):not(.vfullmini){order:2}
+}
+@media (max-width:820px){body.remote .vbar > .sp{display:none}body.remote .vbar{column-gap:6px}}
