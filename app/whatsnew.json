@@ -2,6 +2,16 @@
  "about": "What's new, newest first. Shown once after an update (the versions newer than settings.json whatsnew_seen); the version number in the top bar and the bell open it again. A tip's target is a CSS selector the Show me button points at; how says where to find it when it is not on the screen.",
  "versions": [
   {
+   "version": "0.33.5",
+   "tips": [
+    {
+     "title": "Settings page",
+     "text": "Settings (bell menu) shows API mode on/off. Toggle \"Use API credits\" to spend ANTHROPIC_API_KEY of this PC instead of your Max plan. The app never stores the key; it stays in your Windows environment only. /api command in a chat does the same.",
+     "how": "Bell menu, Settings…"
+    }
+   ]
+  },
+  {
    "version": "0.33.4",
    "tips": [
     {

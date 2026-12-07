@@ -5538,6 +5538,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, dict(update_public(), current=VERSION))
             if u.path == '/api/companion':            # this PC for paired devices through a Cloudflare Tunnel
                 return self._send(200, companion_act(d))
+            if u.path == '/api/settings':             # app settings: api_key_mode
+                api_mode = d.get('api_key_mode')
+                if api_mode is not None:
+                    settings_set(api_key_mode=bool(api_mode))
+                    tripo_agent.API_KEY_MODE[0] = bool(api_mode)
+                return self._send(200, {'api_key_mode': settings_get().get('api_key_mode', False),
+                                       'api_key_present': tripo_agent.api_key_present()})
             if u.path == '/api/whatsnew':             # the tips of the new versions; action "seen" once they were shown
                 return self._send(200, whatsnew_act(d))
             if u.path == '/api/clean':                # a clean prop image from a scene concept (Higgsfield, paid)

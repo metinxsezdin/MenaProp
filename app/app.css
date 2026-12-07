@@ -1572,6 +1572,12 @@ input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-
 .compdlg .cdevs div,.compdlg .cpc{display:flex;align-items:center;gap:8px;padding:4px 0}
 .compdlg .cdevs small{color:var(--muted);margin-right:auto}
 .compdlg .cpc i{width:8px;height:8px;border-radius:50%;background:#ccc}.compdlg .cpc i.on{background:#5aa463}
+.setdlg .nhead{display:flex;align-items:center;gap:10px}.setdlg .nhead .dt{margin:0;flex:none}.setdlg .setbody{display:flex;flex-direction:column;gap:12px;overflow:auto;min-height:0}
+.setdlg .cstep{display:flex;flex-direction:column;gap:6px;padding:12px 14px;border-radius:14px;background:var(--card);font-size:12.5px}
+.setdlg .cstep small{color:var(--muted);line-height:1.45}
+.setdlg .crow{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.setdlg .cswitch{display:flex;align-items:center;gap:6px;font-weight:600}
+.setdlg .cok{color:#4f7a50;font-weight:600}.setdlg .cwarn{color:#b4791f}
 #remoteBar{position:fixed;left:50%;bottom:calc(10px + env(safe-area-inset-bottom));z-index:90;transform:translateX(-50%);display:flex;align-items:center;gap:10px;padding:6px 12px;border-radius:99px;background:#1f1d1b;color:#fff;font-size:12px;box-shadow:0 8px 24px rgba(0,0,0,.2)}
 #remoteBar select{height:28px;border-radius:8px;border:0;font:inherit;font-size:12px}
 body.remote #newBtn,body.remote #compOpen,body.remote .sharerow,body.remote #winctl,body.remote .winrz,body.remote .wingrip,

@@ -3197,6 +3197,31 @@ async function companionDialog() {
   });
 }
 if ($('compOpen')) $('compOpen').onclick = () => { $('bellPop').hidden = true; companionDialog(); };
+function settingsDialog() {
+  const el = document.createElement('div');
+  el.className = 'dlg'; el.id = 'setDlg';
+  el.innerHTML = '<div class="dlgwin setdlg" role="dialog" aria-modal="true"><div class="nhead"><p class="dt">Settings</p><button class="rbtn" data-s="close" title="Close">×</button></div><div class="setbody"><div class="msg">Reading…</div></div></div>';
+  document.body.appendChild(el);
+  const body = el.querySelector('.setbody');
+  const close = () => { el.remove(); document.removeEventListener('keydown', key, true); };
+  const key = e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); } };
+  document.addEventListener('keydown', key, true);
+  const draw = (st) => {
+    const mode = st.api_key_mode, has = st.api_key_present;
+    body.innerHTML = `
+      <div class="cstep"><b>Claude chats: Max plan or API credits</b><small>By default, every chat in MenaProp uses your Max plan subscription. Turn on "Use API credits" and the chats will spend ANTHROPIC_API_KEY of this PC's Windows user (never stored by the app). /api command in a chat can also toggle this.</small>
+        <div class="crow"><label class="cswitch"><input type="checkbox" id="setApiMode"${mode ? ' checked' : ''}> Use API credits</label>${has ? '<span class="cok">Key found</span>' : '<span class="cwarn">No ANTHROPIC_API_KEY set</span>'}</div></div>`;
+  };
+  const load = async body2 => {
+    try { const r = await api('/api/settings', body2 || {}); draw(r); }
+    catch (err) { alert(err.message); }
+  };
+  await load();
+  el.addEventListener('mousedown', e => { if (e.target === el) close(); });
+  el.addEventListener('change', e => { if (e.target.id === 'setApiMode') load({api_key_mode: e.target.checked}); });
+  el.addEventListener('click', e => { if (e.target.closest('[data-s="close"]')) close(); });
+}
+if ($('settingsOpen')) $('settingsOpen').onclick = () => { $('bellPop').hidden = true; settingsDialog(); };
 // on a companion device: which PC this is, and the team's other open PCs to switch to
 // the Android app (android/, served at /MenaProp-Companion.apk): offered on an Android phone in the browser, not inside
 // the app itself; a band once (until closed) and a link in the bell menu
