@@ -90,7 +90,17 @@ def main():
     run(os.path.join(BT, 'apksigner.bat'), 'sign', '--ks', KEY, '--ks-key-alias', 'menaprop', '--ks-pass', 'env:MP_KS',
         '--key-pass', 'env:MP_KS', '--out', OUT, aligned, env=dict(env, MP_KS=pw))
     print(run(os.path.join(BT, 'apksigner.bat'), 'verify', '--print-certs', OUT, env=env).splitlines()[0])
-    print('built', OUT, os.path.getsize(OUT), 'bytes')
+    # the version file the app checks for an update (served with the APK at /MenaProp-Companion.json)
+    import hashlib
+    import json
+    import re
+    man = open(os.path.join(HERE, 'AndroidManifest.xml'), encoding='utf-8').read()
+    info = {'versionCode': int(re.search(r'versionCode="(\d+)"', man).group(1)),
+            'versionName': re.search(r'versionName="([^"]+)"', man).group(1),
+            'sha256': hashlib.sha256(open(OUT, 'rb').read()).hexdigest(), 'size': os.path.getsize(OUT)}
+    with open(OUT[:-4] + '.json', 'w', encoding='utf-8') as f:
+        json.dump(info, f, indent=1)
+    print('built', OUT, os.path.getsize(OUT), 'bytes, version', info['versionName'], '(%d)' % info['versionCode'])
 
 
 if __name__ == '__main__':

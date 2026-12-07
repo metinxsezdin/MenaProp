@@ -1107,6 +1107,12 @@ class Companion(Clean):
             self.assertEqual(self.req('GET', '/MenaProp-Companion.apk', access=False)[0], 403)  # still behind Access
             key = self.pair()
             self.assertTrue(self.req('GET', '/api/state', cookie=key)[1]['companion']['apk'])
+            self.assertEqual(self.req('GET', '/MenaProp-Companion.json')[0], 404)            # no version file yet
+            with open(os.path.join(folder, 'MenaProp-Companion.json'), 'w', encoding='utf-8') as f:
+                json.dump({'versionCode': 5, 'versionName': '1.4', 'sha256': 'a' * 64}, f)
+            st, info, _ = self.req('GET', '/MenaProp-Companion.json')
+            self.assertEqual((st, info['versionCode']), (200, 5))                           # what the app checks
+            self.assertEqual(self.req('GET', '/MenaProp-Companion.json', access=False)[0], 403)
 
     def test_pairing_codes_are_one_time_and_limited(self):
         self.assertEqual(self.req('POST', '/api/pair', {'code': '123456'})[0], 400)       # no code open

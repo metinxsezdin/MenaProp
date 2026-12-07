@@ -619,6 +619,14 @@ Three locks:
 the project drive (`companion_team.json`, written by the PC that set them; names only, no keys or tokens) and filled in
 by themselves, and the dialog suggests the next free address (`mp1` taken -> `mp2.<domain>`).
 
+**The Android app** (`android/`, built by `android/build_apk.py` without Gradle; the signing key stays in
+`%LOCALAPPDATA%\PropPipelinendroid`): the companion page in a WebView drawn under transparent bars, the navigation
+bar hidden, the middle 200 dp of the side edges kept from the back gesture, Back closing what is open first
+(`window.mpBack`), the keyboard height told to the page (`--kb-h`). It is served at `/MenaProp-Companion.apk` (the
+drive copy first, else the one shipped with the setup) with its version at `/MenaProp-Companion.json`; from 1.4 the app
+checks that file (every 6 hours, or long press Back, Check for update), downloads a newer APK through Access, checks its
+SHA-256 and hands it to Android's installer (one confirmation; Android never lets a sideloaded app update silently).
+
 **On a phone** (up to 820 px, body class `msheet`): the 3D view fills the screen under the top bar (the view selector,
 full screen and an **i** button for the Images / Prism / Details / Notes / Log panel, which opens as a sheet of its own);
 the chat is a sheet at the bottom with a drag handle (peek: the last message and the input; half; full; a tap on the

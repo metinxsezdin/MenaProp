@@ -5241,6 +5241,17 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == '/sw.js':
             self._send(200, remote.SW, 'text/javascript; charset=utf-8', {'Service-Worker-Allowed': '/'})
             return True
+        if u.path == '/MenaProp-Companion.json':       # its version: the Android app checks it for an update
+            p = companion_apk()
+            info = None
+            if p and os.path.isfile(p[:-4] + '.json'):
+                try:
+                    with open(p[:-4] + '.json', encoding='utf-8') as f:
+                        info = json.load(f)
+                except (OSError, ValueError):
+                    info = None
+            self._send(200 if info else 404, info or {'error': 'no version file'})
+            return True
         if u.path == '/MenaProp-Companion.apk':        # the Android app, for a phone that came in through Access
             p = companion_apk()
             if not p:

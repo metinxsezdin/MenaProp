@@ -72,6 +72,8 @@ public class MainActivity extends Activity {
             public void onPageFinished(WebView v, String url) {
                 pushInsets();
                 CookieManager.getInstance().flush();
+                String home = Uri.parse(homeUrl()).getHost();
+                if (home != null && home.equals(Uri.parse(url).getHost())) checkUpdate(false);   // signed in: look once
             }
         });
         web.setWebChromeClient(new WebChromeClient() {
@@ -146,6 +148,145 @@ public class MainActivity extends Activity {
         web.evaluateJavascript(js, null);
     }
 
+    // ---------------------------------------------------------------- updating itself (2026-12-07)
+    // The PC serves /MenaProp-Companion.json {versionCode, versionName, sha256} next to the APK. At most every 6 hours
+    // (or when asked) the app reads it with the WebView's Cloudflare Access cookie; when the PC has a newer version it
+    // asks, downloads the APK, checks its SHA-256 and hands it to Android's installer (Android asks once more: an app
+    // installed from outside the Play Store can never update without that tap).
+    static final String INSTALLED = "xyz.menaworks.menaprop.INSTALLED";
+    boolean checking, waitingForPermission;
+    org.json.JSONObject offered;
+
+    String origin() {
+        Uri u = Uri.parse(homeUrl());
+        return u.getScheme() + "://" + u.getHost();
+    }
+
+    java.net.HttpURLConnection open(String path) throws java.io.IOException {
+        java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(origin() + path).openConnection();
+        String cookie = CookieManager.getInstance().getCookie(origin());
+        if (cookie != null) c.setRequestProperty("Cookie", cookie);
+        c.setRequestProperty("User-Agent", "MenaPropApp/1 updater");
+        c.setConnectTimeout(15000);
+        c.setReadTimeout(60000);
+        c.setInstanceFollowRedirects(false);              // a redirect means the Access login: not now
+        return c;
+    }
+
+    long myVersion() {
+        try {
+            return getPackageManager().getPackageInfo(getPackageName(), 0).getLongVersionCode();
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    void checkUpdate(boolean asked) {
+        SharedPreferences p = getSharedPreferences("menaprop", MODE_PRIVATE);
+        if (checking || (!asked && System.currentTimeMillis() - p.getLong("checked", 0) < 6 * 3600 * 1000L)) return;
+        checking = true;
+        new Thread(() -> {
+            String msg = null;
+            try {
+                java.net.HttpURLConnection c = open("/MenaProp-Companion.json");
+                if (c.getResponseCode() != 200) throw new java.io.IOException("HTTP " + c.getResponseCode());
+                String body = new String(readAll(c.getInputStream()), java.nio.charset.StandardCharsets.UTF_8);
+                org.json.JSONObject info = new org.json.JSONObject(body);
+                p.edit().putLong("checked", System.currentTimeMillis()).apply();
+                if (info.getLong("versionCode") > myVersion()) {
+                    runOnUiThread(() -> offer(info));
+                } else if (asked) {
+                    msg = "MenaProp is up to date (" + info.optString("versionName") + ").";
+                }
+            } catch (Exception e) {
+                if (asked) msg = "Could not check for an update: " + e.getMessage();
+            } finally {
+                checking = false;
+            }
+            if (msg != null) {
+                final String m = msg;
+                runOnUiThread(() -> android.widget.Toast.makeText(this, m, android.widget.Toast.LENGTH_LONG).show());
+            }
+        }).start();
+    }
+
+    void offer(org.json.JSONObject info) {
+        new AlertDialog.Builder(this).setTitle("MenaProp " + info.optString("versionName") + " is out")
+            .setMessage("Download it from the PC and update the app now?")
+            .setPositiveButton("Update", (d, b) -> update(info))
+            .setNegativeButton("Later", null).show();
+    }
+
+    void update(org.json.JSONObject info) {
+        if (!getPackageManager().canRequestPackageInstalls()) {   // once: allow this app to install its own update
+            offered = info;
+            waitingForPermission = true;
+            android.widget.Toast.makeText(this, "Allow MenaProp to install apps, then come back.", android.widget.Toast.LENGTH_LONG).show();
+            startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())));
+            return;
+        }
+        android.widget.Toast.makeText(this, "Downloading the update…", android.widget.Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            try {
+                java.net.HttpURLConnection c = open("/MenaProp-Companion.apk");
+                if (c.getResponseCode() != 200) throw new java.io.IOException("HTTP " + c.getResponseCode());
+                byte[] apk = readAll(c.getInputStream());
+                java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
+                StringBuilder hex = new StringBuilder();
+                for (byte x : md.digest(apk)) hex.append(String.format(java.util.Locale.ROOT, "%02x", x));
+                if (!hex.toString().equalsIgnoreCase(info.optString("sha256"))) throw new java.io.IOException("the download is not the listed file");
+                android.content.pm.PackageInstaller pi = getPackageManager().getPackageInstaller();
+                android.content.pm.PackageInstaller.SessionParams sp = new android.content.pm.PackageInstaller.SessionParams(
+                    android.content.pm.PackageInstaller.SessionParams.MODE_FULL_INSTALL);
+                sp.setAppPackageName(getPackageName());
+                if (Build.VERSION.SDK_INT >= 31) sp.setRequireUserAction(android.content.pm.PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED);
+                int id = pi.createSession(sp);
+                try (android.content.pm.PackageInstaller.Session s = pi.openSession(id)) {
+                    try (java.io.OutputStream o = s.openWrite("menaprop.apk", 0, apk.length)) {
+                        o.write(apk);
+                        s.fsync(o);
+                    }
+                    Intent done = new Intent(this, MainActivity.class).setAction(INSTALLED);
+                    int flags = android.app.PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 31 ? android.app.PendingIntent.FLAG_MUTABLE : 0);
+                    s.commit(android.app.PendingIntent.getActivity(this, 0, done, flags).getIntentSender());
+                }
+            } catch (Exception e) {
+                runOnUiThread(() -> android.widget.Toast.makeText(this, "The update failed: " + e.getMessage(), android.widget.Toast.LENGTH_LONG).show());
+            }
+        }).start();
+    }
+
+    @Override
+    protected void onNewIntent(Intent i) {
+        super.onNewIntent(i);
+        if (!INSTALLED.equals(i.getAction())) return;
+        int st = i.getIntExtra(android.content.pm.PackageInstaller.EXTRA_STATUS, -999);
+        if (st == android.content.pm.PackageInstaller.STATUS_PENDING_USER_ACTION) {
+            Intent confirm = i.getParcelableExtra(Intent.EXTRA_INTENT);
+            if (confirm != null) startActivity(confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        } else if (st != android.content.pm.PackageInstaller.STATUS_SUCCESS) {
+            String m = i.getStringExtra(android.content.pm.PackageInstaller.EXTRA_STATUS_MESSAGE);
+            android.widget.Toast.makeText(this, "The update was not installed" + (m != null ? ": " + m : "."), android.widget.Toast.LENGTH_LONG).show();
+        }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (waitingForPermission && offered != null && getPackageManager().canRequestPackageInstalls()) {
+            waitingForPermission = false;
+            update(offered);
+        }
+    }
+
+    static byte[] readAll(java.io.InputStream in) throws java.io.IOException {
+        try (java.io.InputStream s = in; java.io.ByteArrayOutputStream b = new java.io.ByteArrayOutputStream()) {
+            byte[] buf = new byte[65536];
+            for (int n; (n = s.read(buf)) > 0; ) b.write(buf, 0, n);
+            return b.toByteArray();
+        }
+    }
+
     String homeUrl() {
         return getSharedPreferences("menaprop", MODE_PRIVATE).getString("url", DEFAULT_URL);
     }
@@ -192,7 +333,8 @@ public class MainActivity extends Activity {
                     ed.putString("url", u).apply();
                     web.loadUrl(u);
                 }
-            }).setNegativeButton("Cancel", null).show();
+            }).setNeutralButton("Check for update", (dlg, b) -> checkUpdate(true))
+            .setNegativeButton("Cancel", null).show();
     }
 
     @Override

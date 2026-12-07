@@ -37,6 +37,8 @@ $apk = Join-Path $root 'dist\MenaProp-Companion.apk'
 if (Test-Path $apk) {
     New-Item -ItemType Directory -Force (Join-Path $stage 'android') | Out-Null
     Copy-Item $apk (Join-Path $stage 'android')
+    $apkInfo = Join-Path $root 'dist\MenaProp-Companion.json'
+    if (Test-Path $apkInfo) { Copy-Item $apkInfo (Join-Path $stage 'android') }
 }
 # the prompts the app sends (clean prop image, ...)
 New-Item -ItemType Directory -Force (Join-Path $stage 'prompts') | Out-Null
@@ -82,6 +84,10 @@ if ($PublishTo) {
     if (-not (Test-Path $PublishTo)) { throw "PublishTo folder not found: $PublishTo" }
     Copy-Item $exe $PublishTo -Force
     Copy-Item (Join-Path $root 'dist\latest.json') $PublishTo -Force
-    if (Test-Path $apk) { Copy-Item $apk $PublishTo -Force }      # the newest Android app, for the phones
+    if (Test-Path $apk) {                                          # the newest Android app and its version, for the phones
+        Copy-Item $apk $PublishTo -Force
+        $apkInfo = Join-Path $root 'dist\MenaProp-Companion.json'
+        if (Test-Path $apkInfo) { Copy-Item $apkInfo $PublishTo -Force }
+    }
     "published to $PublishTo"
 }
