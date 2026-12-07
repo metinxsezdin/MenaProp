@@ -2284,7 +2284,8 @@ class EditByHand(Http):
     def test_state_in_public(self):
         j = self.finished()
         self.assertEqual(server.public(j)['edit'], {'mesh': False, 'paint': False, 'blender': {'file': False, 'new': False},
-                                                    'painter': {'file': False, 'new': False}, 'zbrush': {'file': False, 'new': False}})
+                                                    'painter': {'file': False, 'new': False}, 'zbrush': {'file': False, 'new': False},
+                                                    'nomad': {'file': False, 'new': False, 'linked': False}})
         p = server.edit_paths(j)
         self.assertEqual(p['blend'], os.path.join(j['out_dir'], 'edit', 'obj_low_edit.blend'))
         t = time.time() - 100

@@ -66,6 +66,7 @@ import deletes  # noqa: E402
 import trash  # noqa: E402
 import ben2  # noqa: E402
 import idmap  # noqa: E402
+import nomad  # noqa: E402
 import versions  # noqa: E402
 import parts  # noqa: E402
 import looks  # noqa: E402
@@ -1072,9 +1073,9 @@ def run_pipeline(j, high_url=None, material_only=False, edit_low=None, painter_p
 # made by a hidden Painter run) -> its three Unity maps replace the material.
 # j['edit']: 'mesh' / 'paint' while the low / the maps are the user's; '<file>_made' / '<file>_used': the edit file's
 # time when made / last used, so "Use edit" shows only after the user saved it.
-EDIT_TOOLS = ('blender', 'painter', 'zbrush')
+EDIT_TOOLS = ('blender', 'painter', 'zbrush', 'nomad')
 EDIT_ACTIONS = ('open', 'apply', 'revert')
-EDIT_KINDS = ('edit_prep', 'edit_mesh', 'edit_paint', 'edit_zbrush')
+EDIT_KINDS = ('edit_prep', 'edit_mesh', 'edit_paint', 'edit_zbrush', 'edit_nomad')
 EDIT_OPENING = set()             # job ids whose Blender file is being made right now
 DETACHED = getattr(subprocess, 'DETACHED_PROCESS', 0) | getattr(subprocess, 'CREATE_NEW_PROCESS_GROUP', 0)
 
@@ -1089,7 +1090,9 @@ def edit_paths(j):
             'spp': os.path.join(d, n + '_paint.spp'),
             # ZBrush (2026-12-06): the low as OBJ with its UVs goes in, the user's "MenaProp Save" writes zobj
             'zsrc': os.path.join(d, n + '_low_zb_src.obj'), 'zobj': os.path.join(d, n + '_low_zb.obj'),
-            'zjob': os.path.join(d, 'zbrush_open.json'), 'zdone': os.path.join(d, 'zbrush_opened.json')}
+            'zjob': os.path.join(d, 'zbrush_open.json'), 'zdone': os.path.join(d, 'zbrush_opened.json'),
+            # Nomad Sculpt (2026-12-08): the low as OBJ with its UVs goes to Nomad, the sculpt comes back as nobj
+            'nsrc': os.path.join(d, n + '_low_nomad_src.obj'), 'nobj': os.path.join(d, n + '_low_nomad.obj')}
 
 
 def mtime(p):
@@ -1107,6 +1110,9 @@ def edit_state(j):
         t = mtime(p[key])
         last = max(e.get(key + '_made') or 0, e.get(key + '_used') or 0)
         out[tool] = {'file': t is not None, 'new': bool(t and t > last + 1)}
+    # Nomad: the sculpt lives in Nomad, so "Use edit" shows while the object is there (and after a Send from Nomad)
+    t, last = mtime(p['nobj']), max(e.get('nobj_made') or 0, e.get('nobj_used') or 0)
+    out['nomad'] = {'file': t is not None, 'new': bool(j.get('nomad') or (t and t > last + 1)), 'linked': bool(j.get('nomad'))}
     return out
 
 
@@ -1142,7 +1148,8 @@ def edit_after_run(j, want):
             update(j, edit={k: v for k, v in e.items() if k != 'paint'})
         return
     update(j, edit={k: v for k, v in e.items() if k not in ('mesh', 'paint')})
-    edit_shelve(j, ['blend', 'spp', 'zsrc', 'zobj'])
+    edit_shelve(j, ['blend', 'spp', 'zsrc', 'zobj', 'nsrc', 'nobj'])
+    update(j, nomad=None)                  # the object in Nomad is the old low now
 
 
 def edit_launch(exe, path):
@@ -1226,7 +1233,7 @@ def edit_action(j, tool, action):
     cfg, p, e = config(), edit_paths(j), j.get('edit') or {}
     exe = cfg.get(tool) or ''
     if action == 'revert':
-        if tool in ('blender', 'zbrush'):
+        if tool in ('blender', 'zbrush', 'nomad'):
             if not e.get('mesh'):
                 raise ValueError('The low is the automatic one already.')
             schedule(j, 'pipeline', from_chat=False)
@@ -1237,6 +1244,16 @@ def edit_action(j, tool, action):
             schedule(j, 'material', from_chat=False)
             chat_note(j, 'Back to the Designer material.')
         return 'queued'
+    if tool == 'nomad':                    # Nomad runs on the iPad: Blender here only makes the OBJ
+        if action == 'open' and not os.path.isfile(cfg.get('blender') or ''):
+            raise ValueError('Blender not found on this computer (it prepares the low for Nomad).')
+        if action == 'apply' and not j.get('nomad') and not edit_state(j)['nomad']['new']:
+            raise ValueError('Open it in Nomad first.')
+        if j['id'] in EDIT_OPENING:
+            return 'opening'
+        EDIT_OPENING.add(j['id'])
+        threading.Thread(target=nomad_open_edit if action == 'open' else nomad_apply, args=(j,), daemon=True).start()
+        return 'opening'
     if not os.path.isfile(exe):
         raise ValueError('%s not found on this computer.' % {'blender': 'Blender', 'painter': 'Substance Painter', 'zbrush': 'ZBrush 2024 or newer'}[tool])
     if action == 'open' and tool == 'zbrush':
@@ -1320,8 +1337,8 @@ def run_edit(j, kind):
                 blender_export(j)
             run_pipeline(j, edit_low=p['fbx'])
             e = {k: v for k, v in (j.get('edit') or {}).items() if k != 'paint'}
-            update(j, edit=dict(e, mesh={'t': now_ms()}, blend_used=used))
-            edit_shelve(j, ['spp', 'zsrc', 'zobj'])     # a Painter copy and a ZBrush file hold the old low
+            update(j, edit=dict(e, mesh={'t': now_ms()}, blend_used=used), nomad=None)
+            edit_shelve(j, ['spp', 'zsrc', 'zobj', 'nsrc', 'nobj'])     # a Painter copy, ZBrush / Nomad files hold the old low
             text = 'Your mesh is in: new colour bake, Painter bake and material.'
         elif kind == 'edit_zbrush':
             update(j, status='pipeline', step='Reading your ZBrush edit')
@@ -1336,9 +1353,26 @@ def run_edit(j, kind):
             else:
                 run_pipeline(j, outside_low=p['zobj'])
             e = {k: v for k, v in (j.get('edit') or {}).items() if k != 'paint'}
-            update(j, edit=dict(e, mesh={'t': now_ms(), 'tool': 'zbrush'}, zobj_used=used))
-            edit_shelve(j, ['spp', 'blend'])    # a Painter copy and a Blender file hold the old low
+            update(j, edit=dict(e, mesh={'t': now_ms(), 'tool': 'zbrush'}, zobj_used=used), nomad=None)
+            edit_shelve(j, ['spp', 'blend', 'nsrc', 'nobj'])    # a Painter copy, Blender / Nomad files hold the old low
             text = 'Your ZBrush mesh is in: new colour bake, Painter bake and material.'
+        elif kind == 'edit_nomad':
+            update(j, status='pipeline', step='Reading your Nomad sculpt')
+            if not os.path.isfile(p['nobj']):
+                raise EditRefused('Nothing came back from Nomad: press "Use edit" again with Nomad open.')
+            used = mtime(p['nobj'])
+            with open(p['nobj'], 'rb') as f:
+                uv = b'\nvt ' in f.read()      # a remesh in Nomad drops the UVs: then it is unwrapped again
+            log(j, 'Nomad sculpt: %s' % ('with its UVs' if uv else 'no UVs (it is unwrapped again)'))
+            if uv:
+                run_pipeline(j, edit_low=p['nobj'])
+            else:
+                run_pipeline(j, outside_low=p['nobj'])
+            e = {k: v for k, v in (j.get('edit') or {}).items() if k != 'paint'}
+            # the object in Nomad is this low now: it stays linked for the next round
+            update(j, edit=dict(e, mesh={'t': now_ms(), 'tool': 'nomad'}, nobj_used=used))
+            edit_shelve(j, ['spp', 'blend', 'zsrc', 'zobj', 'nsrc'])
+            text = 'Your Nomad sculpt is in: new colour bake, Painter bake and material.'
         else:
             if painter_open():
                 raise EditRefused(PAINTER_OPEN)
@@ -1364,12 +1398,168 @@ def run_edit(j, kind):
         chat_note(j, 'The run failed: %s' % str(ex)[:300])
 
 
+# ------------------------------------------------------------------ Nomad Sculpt (app/nomad.py, 2026-12-08)
+# "Open in Nomad" sends the low (OBJ with its UVs, made by Blender like the ZBrush one) and its base colour to Nomad
+# Sculpt on the iPad over the local network; "Use edit" asks Nomad for the object's current mesh (or takes the one the
+# user sent with Send in Nomad's Link menu) and runs the rest again like a ZBrush edit. j['nomad']: {mesh_id,
+# geometry_id} while the object is in Nomad. settings.json 'nomad': {host (typed address, '' = search), token (the
+# pairing token, DPAPI-encrypted)}.
+NOMAD_MAX_FACES = 300000            # a game low; more means Nomad's resolution was raised (multires / dyntopo)
+
+
+def nomad_settings():
+    return settings_get().get('nomad') or {}
+
+
+def nomad_token(token=None):
+    """Nomad's pairing token, kept encrypted for this Windows user (DPAPI); set with token=..., read without."""
+    if token is not None:
+        enc = base64.b64encode(higgsfield_mcp._dpapi(token.encode('utf-8'), True)).decode() if token else ''
+        settings_set(nomad=dict(nomad_settings(), token=enc))
+        return token
+    enc = nomad_settings().get('token') or ''
+    try:
+        return higgsfield_mcp._dpapi(base64.b64decode(enc), False).decode('utf-8') if enc else ''
+    except Exception:  # noqa: BLE001  another Windows user or a broken value: Nomad asks for approval again
+        return ''
+
+
+def nomad_job(mesh_id, name=''):
+    """The object linked to this Nomad object (by id, else by name among the linked ones)."""
+    with LOCK:
+        linked = [j for j in JOBS if j.get('nomad')]
+    return (next((j for j in linked if j['nomad'].get('mesh_id') == mesh_id), None)
+            or next((j for j in linked if name and j['name'] == name), None))
+
+
+def nomad_take(j, mesh):
+    """A mesh from Nomad -> edit/<name>_low_nomad.obj. NomadError when it cannot be a low."""
+    faces = len(mesh['faces'])
+    if faces > NOMAD_MAX_FACES:
+        raise nomad.NomadError('The mesh from Nomad has %s faces; a low-poly needs far fewer. Lower its resolution in Nomad '
+                               '(Multires: pick a lower level, or Decimate) and press Use edit again.' % format(faces, ','))
+    p = edit_paths(j)
+    os.makedirs(p['dir'], exist_ok=True)
+    nomad.write_obj(p['nobj'], mesh, j['name'])
+    log(j, 'From Nomad: edit/%s (%d faces, %s)' % (os.path.basename(p['nobj']), faces, 'with UVs' if mesh.get('uv') is not None else 'no UVs'))
+    return faces
+
+
+def nomad_pairing(j):
+    return lambda: chat_note(j, 'Nomad asks to approve this PC: on the iPad, accept MenaProp in Nomad\'s Link menu (once).')
+
+
+def nomad_push(j):
+    """The low (made into edit/<name>_low_nomad_src.obj when the low is newer) and its base colour to Nomad."""
+    p = edit_paths(j)
+    low = os.path.join(j['out_dir'], '%s_low.fbx' % j['name'])
+    os.makedirs(p['dir'], exist_ok=True)
+    if not os.path.isfile(p['nsrc']) or os.path.getmtime(p['nsrc']) < os.path.getmtime(low):
+        r = subprocess.run([config().get('blender') or '', '--background', '--factory-startup', '--python',
+                            os.path.join(ROOT, 'zbrush', 'hd_to_obj.py'), '--', low, p['nsrc'], '--uv'],
+                           capture_output=True, text=True, encoding='utf-8', errors='replace', creationflags=NOWIN, timeout=600)
+        if not os.path.isfile(p['nsrc']) or not re.search(r'^OBJ \d+', r.stdout or '', re.M):
+            raise RuntimeError('the low could not be prepared for Nomad: %s' % (r.stdout + r.stderr).strip()[-200:])
+    mesh = nomad.read_obj(p['nsrc'])
+    link = j.get('nomad') or {}
+    gid = link.get('geometry_id') or uuid.uuid4().hex
+    albedo = os.path.join(j['out_dir'], 'substance', '%s_AlbedoTransparency.png' % j['name'])
+    mid = NOMAD.push(mesh, j['name'], link.get('mesh_id') or uuid.uuid4().hex, gid, albedo, note=nomad_pairing(j))
+    update(j, nomad={'mesh_id': mid, 'geometry_id': gid, 't': now_ms()},
+           edit=dict(j.get('edit') or {}, nobj_made=mtime(p['nobj']) or 0))
+    log(j, 'Sent to Nomad: %d faces%s' % (len(mesh['faces']), ' with the base colour' if os.path.isfile(albedo) else ''))
+    return len(mesh['faces'])
+
+
+def nomad_open_edit(j):
+    """Thread: "Open in Nomad"."""
+    try:
+        nomad_push(j)
+        chat_note(j, 'The low is in Nomad on the iPad. Sculpt it there, then press "Use edit" here (or Send in Nomad\'s Link menu).')
+    except nomad.NomadError as e:
+        chat_note(j, str(e))
+    except Exception as e:  # noqa: BLE001  the click must always get an answer in the chat
+        chat_note(j, 'Could not send to Nomad: %s' % str(e)[:300])
+    finally:
+        EDIT_OPENING.discard(j['id'])
+
+
+def nomad_apply(j):
+    """Thread: "Use edit": the object's mesh from Nomad (or the one sent from Nomad earlier), then the edit run."""
+    try:
+        link, mesh = j.get('nomad') or {}, None
+        try:
+            if not link:
+                raise nomad.NomadError('Open it in Nomad first.')
+            mesh = NOMAD.fetch(link['mesh_id'], j['name'], note=nomad_pairing(j))
+        except nomad.NomadError:
+            e, t = j.get('edit') or {}, mtime(edit_paths(j)['nobj'])
+            if not t or t <= max(e.get('nobj_used') or 0, e.get('nobj_made') or 0) + 1:
+                raise                          # no unused Send from Nomad to fall back on
+            log(j, 'Nomad not reachable: the mesh sent from Nomad earlier is used')
+        if mesh is not None:
+            nomad_take(j, mesh)                # a refusal here (too many faces) never falls back to an older file
+        schedule(j, 'edit_nomad', from_chat=False)
+        chat_note(j, 'Using your Nomad sculpt: new colour bake, Painter bake and material.')
+    except nomad.NomadError as e:
+        chat_note(j, str(e))
+    except Exception as e:  # noqa: BLE001
+        chat_note(j, 'Could not take the sculpt from Nomad: %s' % str(e)[:300])
+    finally:
+        EDIT_OPENING.discard(j['id'])
+
+
+def nomad_received(mesh_id, name, mesh):
+    """Nomad's Send (its Link menu): the mesh of a linked object is kept for "Use edit"; nothing runs by itself."""
+    j = nomad_job(mesh_id, name)
+    if not j:
+        return
+    try:
+        faces = nomad_take(j, mesh)
+        chat_note(j, 'Nomad sent the sculpt (%s faces). Press "Use edit" to bake it.' % format(faces, ','))
+    except nomad.NomadError as e:
+        chat_note(j, str(e))
+
+
+def nomad_requested(mesh_id):
+    """Nomad's Get: the linked object's low again."""
+    j = nomad_job(mesh_id) if mesh_id else None
+    if j and j['id'] not in EDIT_OPENING:
+        EDIT_OPENING.add(j['id'])
+        nomad_open_edit(j)
+
+
+NOMAD = nomad.Link(nomad_token, nomad_token, host=lambda: nomad_settings().get('host') or '',
+                   on_mesh=nomad_received, on_request=nomad_requested, log=lambda s: print(s, flush=True))
+
+
+def nomad_act(req):
+    """POST /api/nomad: {action: status} / {action: set, host} (the typed address, '' = search the network) /
+    {action: forget} (pair again)."""
+    a = (req or {}).get('action') or 'status'
+    if a == 'set':
+        host = str(req.get('host') or '').strip()[:100]
+        if host and not re.fullmatch(r'[A-Za-z0-9.\-]+(:\d{1,5})?', host):
+            raise ValueError('Type the address Nomad shows, e.g. 192.168.1.20')
+        settings_set(nomad=dict(nomad_settings(), host=host))
+        NOMAD.start()
+    elif a == 'forget':
+        nomad_token('')
+    elif a != 'status':
+        raise ValueError('action must be status, set or forget')
+    return nomad_public()
+
+
+def nomad_public():
+    return dict(NOMAD.status(), host=nomad_settings().get('host') or '', paired=bool(nomad_settings().get('token')))
+
+
 # ------------------------------------------------------------------ version history (app/versions.py)
 # Every change that finishes leaves a copy of the result in <run>/versions/vNNN/; the History tab views one in 3D and
 # brings one back. The label says what changed, "by" who asked for it: you (the app's own buttons), claude (the
 # object's chat) or app (automatic).
 VLABEL = {'material': 'Material changed', 'pipeline': 'Made again (no credits)', 'paid': 'New model or texture (paid)',
-          'edit_mesh': 'Mesh edited in Blender', 'edit_zbrush': 'Mesh edited in ZBrush', 'edit_paint': 'Painted in Painter', None: 'First result', '': 'First result'}
+          'edit_mesh': 'Mesh edited in Blender', 'edit_zbrush': 'Mesh edited in ZBrush', 'edit_nomad': 'Sculpted in Nomad', 'edit_paint': 'Painted in Painter', None: 'First result', '': 'First result'}
 
 
 def version_state(j):
@@ -3244,7 +3434,7 @@ def chat_note(j, text):
 
 def schedule(j, kind, from_chat=True):
     """Queue a free/paid run of this job; if it is running now, run it right after (one follow-up, the bigger wins)."""
-    rank = {'prism': 0, 'edit_prep': 0, 'material': 1, 'edit_paint': 1, 'pipeline': 2, 'edit_mesh': 2, 'edit_zbrush': 2, 'paid': 3}
+    rank = {'prism': 0, 'edit_prep': 0, 'material': 1, 'edit_paint': 1, 'pipeline': 2, 'edit_mesh': 2, 'edit_zbrush': 2, 'edit_nomad': 2, 'paid': 3}
     if kind != 'prism':
         partial_guard(j)
     first_run = False
@@ -5623,6 +5813,7 @@ class Handler(BaseHTTPRequestHandler):
                                                'chat_ctx': MASTER.get('chat_ctx')},
                                     'ctx_warn': chat.CTX_WARN,
                                     'api_key_set': bool(settings_get().get('anthropic_key')),
+                                    'nomad': nomad_public(),
                                     'local_llm': local_on(),
                                     'claude': dict(chat.INFO, models=chat.MODELS, model_labels=chat.LABELS, efforts=chat.EFFORTS),
                                     'higgsfield_direct': higgsfield_mcp.connected(),
@@ -5761,6 +5952,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, dict(update_public(), current=VERSION))
             if u.path == '/api/companion':            # this PC for paired devices through a Cloudflare Tunnel
                 return self._send(200, companion_act(d))
+            if u.path == '/api/nomad':                # Nomad Sculpt's address on the network (app/nomad.py)
+                return self._send(200, nomad_act(d))
             if u.path == '/api/settings':             # Settings page: the API key (this PC only, never through the tunnel)
                 return self._send(200, app_settings(d))
             if u.path == '/api/whatsnew':             # the tips of the new versions; action "seen" once they were shown

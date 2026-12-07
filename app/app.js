@@ -982,7 +982,7 @@ $('shareSw').onchange = async () => {
   try { shareDraw(await api('/api/share', {on})); } catch (err) { $('shareSw').checked = !on; alert(err.message); }
 };
 // Export: the Unity FBX and its three maps into a folder the user picks (the way out for people without Prism)
-let PRISM = true, EXPORT_FOLDER = '', ZBRUSH = false;
+let PRISM = true, EXPORT_FOLDER = '', ZBRUSH = false, NOMAD = null;
 async function exportTo(j) {
   let folder;
   try { const a = window.pywebview && window.pywebview.api; if (a && a.pick_folder) folder = await a.pick_folder(); } catch (e) { /* typing the path still works */ }
@@ -2625,13 +2625,22 @@ function renderEdit(j) {
   const ed = j && j.edit, on = !!(ed && j.status === 'done' && j.files && j.files.glb);
   let h = '';
   if (on) {
-    const tool = (t, label) => `<button data-edit="${t}:open">${label}</button>` + (ed[t] && ed[t].new ? `<button class="pri" data-edit="${t}:apply" title="Take the saved ${label.slice(8)} file back and run the rest again (free)">Use edit</button>` : '');
+    const tool = (t, label) => `<button data-edit="${t}:open"${t === 'nomad' && ed.nomad && ed.nomad.linked ? ' title="Send the low to Nomad again (it replaces the one there)"' : ''}>${label}</button>` + (ed[t] && ed[t].new ? `<button class="pri" data-edit="${t}:apply" title="${t === 'nomad' ? 'Take the sculpt back from Nomad' : `Take the saved ${label.slice(8)} file back`} and run the rest again (free)">Use edit</button>` : '');
     const st = (show, text, t, tip) => show ? `<span class="st">${text} <button class="link" data-edit="${t}:revert" title="${tip}">reset</button></span>` : '';
-    h = `<span class="lbl">Edit by hand</span>${tool('blender', 'Open in Blender')}${ZBRUSH ? tool('zbrush', 'Open in ZBrush') : ''}${tool('painter', 'Open in Painter')}`
+    const nm = NOMAD || {}, ntip = {on: 'Nomad connected', pairing: 'Approve MenaProp in Nomad\'s Link menu on the iPad', searching: 'Looking for Nomad on the network', connecting: 'Connecting to Nomad', lost: 'Nomad not reachable'}[nm.state] || '';
+    h = `<span class="lbl">Edit by hand</span>${tool('blender', 'Open in Blender')}${ZBRUSH ? tool('zbrush', 'Open in ZBrush') : ''}${tool('nomad', 'Open in Nomad')}`
+      + `<button class="link nmaddr" data-nomad="host" title="Nomad Sculpt on the iPad, same Wi-Fi as this PC${ntip ? ' · ' + ntip : ''}${nm.host ? ' · address ' + esc(nm.host) : ' · found by itself'}"><i class="nmdot ${esc(nm.state || 'off')}"></i>${nm.host ? esc(nm.host) : 'iPad address'}</button>`
+      + `${tool('painter', 'Open in Painter')}`
       + st(ed.mesh, 'Your mesh', 'blender', 'Back to the automatic low (free re-run)') + st(ed.paint, 'Hand-painted', 'painter', 'Back to the Designer material');
   }
   if (keys.edit !== h) { $('vedit').innerHTML = h; $('vedit').hidden = !h; keys.edit = h; }
 }
+document.querySelector('.view').addEventListener('click', async e => {
+  if (!e.target.closest('[data-nomad="host"]')) return;
+  const v = await uiPrompt('Nomad Sculpt\'s address\n\nMenaProp finds Nomad by itself when the iPad is on the same Wi-Fi and Link is on in Nomad\'s Link menu. If it is not found, type the address Nomad shows there (e.g. 192.168.1.20). Leave empty to search again.', (NOMAD && NOMAD.host) || '', '192.168.1.20', 'Save');
+  if (v === null) return;
+  try { NOMAD = await api('/api/nomad', {action: 'set', host: v.trim()}); keys.edit = null; refresh(); } catch (err) { alert(err.message); }
+});
 document.querySelector('.view').addEventListener('click', async e => {
   const b = e.target.closest('[data-edit]'), j = current(); if (!b || !j) return;
   const [tool, action] = b.dataset.edit.split(':');
@@ -3448,7 +3457,7 @@ async function refresh() {
   try {
     const st = await api('/api/state');
     $('ver').textContent = 'v' + st.version;
-    JOBS = st.jobs; loaded = true; MATP = st.material_params || {}; if (st.prices && JSON.stringify(st.prices) !== JSON.stringify(PRICES)) { PRICES = st.prices; setMode(mode); } renderSpend(st.costs_month || {}); renderCredits(st.credits); APP_NOTES = st.app_notes || []; archSet(st.archived); APP_NOTES_SHARED = !!st.app_notes_shared; renderAppNotes(); MASTER = st.master || MASTER; if (st.unity) UNITY = st.unity; if (PRISM !== (st.prism_available !== false)) { PRISM = st.prism_available !== false; keys = {}; } EXPORT_FOLDER = st.export_folder || ''; ZBRUSH = !!st.zbrush; shareDraw(st.share || {}); if (st.claude) CLAUDE = st.claude; API_KEY_SET = !!st.api_key_set; LOCAL_LLM = !!st.local_llm; CTX_WARN = st.ctx_warn || CTX_WARN; hfDirect(!!st.higgsfield_direct); chips(st); remoteBar(st.companion);
+    JOBS = st.jobs; loaded = true; MATP = st.material_params || {}; if (st.prices && JSON.stringify(st.prices) !== JSON.stringify(PRICES)) { PRICES = st.prices; setMode(mode); } renderSpend(st.costs_month || {}); renderCredits(st.credits); APP_NOTES = st.app_notes || []; archSet(st.archived); APP_NOTES_SHARED = !!st.app_notes_shared; renderAppNotes(); MASTER = st.master || MASTER; if (st.unity) UNITY = st.unity; if (PRISM !== (st.prism_available !== false)) { PRISM = st.prism_available !== false; keys = {}; } EXPORT_FOLDER = st.export_folder || ''; ZBRUSH = !!st.zbrush; if (st.nomad && JSON.stringify(st.nomad) !== JSON.stringify(NOMAD)) { NOMAD = st.nomad; keys.edit = null; } shareDraw(st.share || {}); if (st.claude) CLAUDE = st.claude; API_KEY_SET = !!st.api_key_set; LOCAL_LLM = !!st.local_llm; CTX_WARN = st.ctx_warn || CTX_WARN; hfDirect(!!st.higgsfield_direct); chips(st); remoteBar(st.companion);
     if (HUNYUAN !== !!st.hunyuan || HUNYUAN_MODEL !== st.hunyuan_model) { HUNYUAN = !!st.hunyuan; HUNYUAN_MODEL = st.hunyuan_model || ''; setMode(mode); }
     if (st.prism_lib && st.prism_lib.rev !== PLIB.rev) loadLibrary(false);
     if (sel !== 'new' && sel !== 'master' && !/^(asset|cmp):/.test(sel || '') && !current()) sel = JOBS.length ? 'master' : 'new';
