@@ -523,6 +523,19 @@ def ray_distance(pair, lo=0.01, hi=0.10):
     return round(min(max(p95 * 1.3, lo), hi), 4)
 
 
+def model_sheet(cfg, out, name, low_fbx):
+    """The low from three sides, shaded and as wire: <out>/shots/<name>_sheet.jpg."""
+    shots = os.path.join(out, 'shots'); os.makedirs(shots, exist_ok=True)
+    p = os.path.join(shots, name)
+    blender(cfg, 'shots_lowpoly.py', low_fbx, p)
+    magick(p + '_front.png', p + '_side.png', p + '_top.png', '+append', p + '_r1.png')
+    magick(p + '_front_wire.png', p + '_side_wire.png', p + '_top_wire.png', '+append', p + '_r2.png')
+    magick(p + '_r1.png', p + '_r2.png', '-append', '-resize', '1800x', '-quality', '88', p + '_sheet.jpg')
+    for t in ('_r1.png', '_r2.png'):
+        os.remove(p + t)
+    return p + '_sheet.jpg'
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--name', required=True)
@@ -556,12 +569,17 @@ def main():
     ap.add_argument('--outside-low', action='store_true',
                     help='the --low-file was not made from this high (a Tripo candidate, a file from the Tripo website): '
                          'fit it onto the high, unwrap it if it has no UVs, bake the colour from the high')
+    ap.add_argument('--follow', nargs=2, action='append', default=[], metavar=('BEFORE', 'AFTER'),
+                    help='with --edited-low / --outside-low: the low before and after a sculpt; the high moves with it '
+                         '(repeat for several sculpts, in order)')
+    ap.add_argument('--moved-low', help='the last run\'s low with moved vertices (same UVs, tripo/move_low.py): it becomes '
+                                        'the low, the maps stay, nothing is baked')
     ap.add_argument('--painter-project', help='the user\'s painted .spp: its Unity maps replace the material (reuses the last run)')
     ap.add_argument('--painter-prep', help='make the user\'s Painter copy at this .spp path (never replaces one) and stop')
     a = ap.parse_args()
     if not re.fullmatch(r'[A-Za-z0-9_]{1,60}', a.name):
         raise SystemExit('name must be letters, digits or _')
-    if not (a.high_url or a.high_file or a.material_only or a.painter_project or a.painter_prep):
+    if not (a.high_url or a.high_file or a.material_only or a.painter_project or a.painter_prep or a.moved_low):
         raise SystemExit('give the high model (url or file)')
     if (a.edited_low or a.outside_low) and not a.low_file:
         raise SystemExit('--edited-low / --outside-low need --low-file')
@@ -581,7 +599,7 @@ def main():
         say('DONE painter copy')
         return
     summary = {'name': a.name, 'out_dir': out, 'ok': False, 'steps': {}}
-    if a.material_only or a.painter_project:        # keep the earlier steps' record
+    if a.material_only or a.painter_project or a.moved_low:        # keep the earlier steps' record
         try:
             summary['steps'] = json.load(open(os.path.join(out, 'summary.json'), encoding='utf-8')).get('steps', {})
         except (OSError, ValueError):
@@ -602,6 +620,17 @@ def main():
                 raise SystemExit('material-only needs Substance Designer (sbsrender) and designer/prop_material.sbsar')
             auto = designer_material(sbsrender, sub, a.name, pair['basecolor'], a.size_log2, params)
             done('material', kind='designer', params=params, auto=auto)
+        elif a.moved_low:
+            # a sculpt that kept the low's UVs: the new shape under the maps of the last run
+            pair = json.load(open(os.path.join(out, 'pair.json'), encoding='utf-8'))
+            sub = os.path.join(out, 'substance')
+            low_fbx = os.path.join(out, a.name + '_low.fbx')
+            if not os.path.isfile(a.moved_low):
+                raise SystemExit('the moved low is not there: %s' % a.moved_low)
+            say('using your sculpt with the maps it has (no bake)')
+            shutil.copyfile(a.moved_low, low_fbx)
+            pair['low_fbx'] = low_fbx
+            done('sheet', file=model_sheet(cfg, out, a.name, low_fbx))
         elif a.painter_project:
             # the user's painted Painter project gives the three Unity maps; the Designer material is skipped. The hidden
             # Painter works in <run>/edit/painter_run (painter_job moves that folder's old files into attempts/), not in
@@ -639,6 +668,7 @@ def main():
                 low = download(a.low_url, src, a.name + '_low_src') if a.low_url else os.path.abspath(a.low_file)
             done('models', high=os.path.basename(high), low=os.path.basename(low))
 
+            follow = [x for b, c in a.follow for x in ('--follow', os.path.abspath(b), os.path.abspath(c))]
             # 2 low from the high (decimate + UV + colour bake) or align a separate low + fbx + base colour
             if from_high:
                 say('making the low from the high: decimate to %d tris, UV, base colour bake (Blender)' % a.face_limit)
@@ -648,11 +678,11 @@ def main():
             elif a.edited_low:
                 say('using your edited low: its UVs kept, base colour baked from the high (Blender)')
                 blender(cfg, 'prepare_pair.py', high, low, out, a.name, '--edited-low',
-                        '--tex', str(bake_tex(a.size_log2)), *(['--no-align'] if a.no_align else []))
+                        '--tex', str(bake_tex(a.size_log2)), *(['--no-align'] if a.no_align else []), *follow)
             elif a.outside_low:
                 say('using the picked low: fitted onto the high, base colour baked from the high (Blender)')
                 blender(cfg, 'prepare_pair.py', high, low, out, a.name, '--outside-low',
-                        '--tex', str(bake_tex(a.size_log2)), *(['--no-align'] if a.no_align else []))
+                        '--tex', str(bake_tex(a.size_log2)), *(['--no-align'] if a.no_align else []), *follow)
             else:
                 say('aligning the low onto the high (Blender)')
                 blender(cfg, 'prepare_pair.py', high, low, out, a.name, *(['--no-align'] if a.no_align else []))
@@ -684,16 +714,7 @@ def main():
                 say('WARNING ' + w)
 
             # 3 model picture
-            shots = os.path.join(out, 'shots'); os.makedirs(shots, exist_ok=True)
-            blender(cfg, 'shots_lowpoly.py', pair['low_fbx'], os.path.join(shots, a.name))
-            p = os.path.join(shots, a.name)
-            magick(p + '_front.png', p + '_side.png', p + '_top.png', '+append', p + '_r1.png')
-            magick(p + '_front_wire.png', p + '_side_wire.png', p + '_top_wire.png', '+append', p + '_r2.png')
-            sheet = p + '_sheet.jpg'
-            magick(p + '_r1.png', p + '_r2.png', '-append', '-resize', '1800x', '-quality', '88', sheet)
-            for t in ('_r1.png', '_r2.png'):
-                os.remove(p + t)
-            done('sheet', file=sheet)
+            done('sheet', file=model_sheet(cfg, out, a.name, pair['low_fbx']))
 
             # 4 Substance Painter (bake; with the Designer material Painter only bakes and exports the mesh maps)
             plan = {}

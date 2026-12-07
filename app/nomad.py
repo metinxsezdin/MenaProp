@@ -3,12 +3,12 @@ mesh back, over Nomad Link (github.com/stephomi/nomad-link, PROTOCOL.md, protoco
 
 Nomad is the server (TCP 48312 on the local network) and MenaProp a client: it finds Nomad by UDP broadcast and Bonjour
 (the way the MIT examples' transport.py does), or at an address the user typed. The first connection waits for the
-user's approval in Nomad's Link menu; the pairing token Nomad then gives is kept (encrypted by the caller) so later
+user's approval in Nomad; the pairing token Nomad then gives is kept (encrypted by the caller) so later
 connections are silent.
 
 What travels: positions, tris/quads and UVs (OBJ files on our side, Y up like Nomad), the base colour texture with the
 mesh. Coming back: Nomad's mesh_full of the linked object (asked with request_mesh, or sent by the user with Send in
-Nomad's Link menu), written as an OBJ. Live edits (mesh_delta, live_sync) are not followed: the app takes the finished
+Nomad's Link tab), written as an OBJ. Live edits (mesh_delta, live_sync) are not followed: the app takes the finished
 sculpt. numpy only."""
 import hashlib
 import json
@@ -27,7 +27,7 @@ PORT = 48312
 PROTOCOL = 1
 VERSION = '1.0.0'
 CLIENT = 'MenaProp'
-# Nomad's Link menu shows Send / Get to a peer that answers selection transfers
+# Nomad's Link tab shows Send / Get to a peer that answers selection transfers
 CAPABILITIES = ['selection_transfer', 'session_config']
 DISCOVERY = b'NOMAD_LINK_DISCOVER 1'
 MDNS = ('224.0.0.251', 5353)
@@ -195,6 +195,7 @@ def write_obj(path, mesh, name='mesh'):
     with open(tmp, 'w', encoding='utf-8', newline='\n') as f:
         f.write('# MenaProp: from Nomad Sculpt\no %s\n' % (''.join(c if c.isalnum() or c in '_-' else '_' for c in name) or 'mesh'))
         f.write(''.join('v %.6f %.6f %.6f\n' % tuple(p) for p in mesh['positions'].tolist()))
+        f.write('s 1\n')                              # smooth: without it Blender reads every face as flat
         uv, fuv = mesh.get('uv'), mesh.get('face_uv')
         if uv is not None:
             f.write(''.join('vt %.6f %.6f\n' % tuple(t) for t in uv.tolist()))
@@ -269,6 +270,39 @@ def from_full(h, binary):
     return {'positions': pos, 'faces': faces, 'uv': uv, 'face_uv': fuv if uv is not None else None}
 
 
+def match(before, after):
+    """Where the sculpt moved each vertex of the mesh that was sent: (positions in before's order, same) or None when
+    they cannot be told apart from a new mesh (a remesh). same = after has just these vertices (no subdivision).
+    The same faces in the same order are the same mesh; otherwise a vertex is found again by its UV, so a Nomad that
+    orders vertices its own way, triangulates or subdivides still matches."""
+    n = len(before['positions'])
+    if len(after['positions']) == n and before['faces'].shape == after['faces'].shape and (before['faces'] == after['faces']).all():
+        return after['positions'], True
+    if before.get('uv') is None or after.get('uv') is None:
+        return None
+    at = {}                                             # uv on a fine grid -> the vertex there (-1: more than one)
+    ok = after['faces'] >= 0
+    grid = np.rint(after['uv'] * 1e5).astype('i8')
+    for (u, v), i in zip(grid[after['face_uv'][ok]].tolist(), after['faces'][ok].tolist()):
+        if at.setdefault((u, v), i) != i:
+            at[(u, v)] = -1
+    ok = before['faces'] >= 0
+    grid = np.rint(before['uv'] * 1e5).astype('i8')
+    to = [-1] * n
+    for (u, v), i in zip(grid[before['face_uv'][ok]].tolist(), before['faces'][ok].tolist()):
+        if to[i] < 0:
+            near = {at[k] for k in ((u + a, v + b) for a in (0, -1, 1) for b in (0, -1, 1)) if k in at}
+            if len(near) == 1:
+                to[i] = near.pop()
+    used = np.unique(before['faces'][before['faces'] >= 0])
+    to = np.array(to)
+    if (to[used] < 0).any() or len(np.unique(to[used])) != len(used):
+        return None
+    pos = before['positions'].copy()
+    pos[used] = after['positions'][to[used]]
+    return pos, len(after['positions']) == n
+
+
 def color_material(texture_id, name):
     """The base colour texture on the object in Nomad (no transparency from its alpha, a matte look to sculpt on)."""
     return {'roughness': 0.6, 'metalness': 0.0, 'use_color_opacity_auto': False, 'use_color_opacity_value': False,
@@ -338,8 +372,9 @@ class Link:
             if self.state == 'on':
                 return
             if self.state == 'pairing':
-                raise NomadError('Nomad is waiting for your approval: open its Link menu on the iPad and accept MenaProp, then try again.')
-            raise NomadError('Nomad was not found on the network%s. Open Nomad on the iPad, turn on Link in its Link menu, and keep the iPad on the same Wi-Fi as this PC (or type the address Nomad shows).' % (
+                raise NomadError('Nomad is waiting for your approval: accept MenaProp in Nomad on the iPad, then try again.')
+            raise NomadError('Nomad was not found on the network%s. In Nomad on the iPad open Files, the Link tab, and set Mode to Host; keep the iPad on the same Wi-Fi as this PC. '
+                             'Still not found: type the iPad\'s address (iPad Settings, Wi-Fi, (i), IP Address) with the small button next to Open in Nomad.' % (
                 ' (%s)' % self.error if self.error else ''))
 
     def send(self, header, binary=b''):

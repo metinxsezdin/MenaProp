@@ -17,7 +17,7 @@
       el.innerHTML = `<div class="dlgwin${o.kind ? ' ' + o.kind : ''}" role="dialog" aria-modal="true">
         <p class="dt">${esc(parts[0])}</p>${parts.length > 1 ? `<p class="dd2">${esc(parts.slice(1).join('\n\n'))}</p>` : ''}
         ${o.input ? `<input class="di" value="${esc(o.value || '')}" placeholder="${esc(o.hint || '')}" autocomplete="off" spellcheck="false">` : ''}
-        <div class="db">${o.cancel ? `<button type="button" class="hbtn" data-x="no">${esc(o.cancel)}</button>` : ''}<button type="button" class="cta" data-x="yes">${esc(o.ok || 'OK')}</button></div></div>`;
+        <div class="db${o.alt ? ' three' : ''}">${o.cancel ? `<button type="button" class="hbtn" data-x="no">${esc(o.cancel)}</button>` : ''}${o.alt ? `<button type="button" class="hbtn" data-x="alt">${esc(o.alt)}</button>` : ''}<button type="button" class="cta" data-x="yes">${esc(o.ok || 'OK')}</button></div></div>`;
       document.body.appendChild(el);
       const inp = el.querySelector('.di');
       const end = yes => { el.classList.add('out'); document.removeEventListener('keydown', key, true); setTimeout(() => el.remove(), 160); done(o.input ? (yes ? inp.value : null) : yes); };
@@ -27,7 +27,7 @@
       };
       document.addEventListener('keydown', key, true);
       el.addEventListener('mousedown', e => { if (e.target === el && o.cancel) end(false); });
-      el.addEventListener('click', e => { const b = e.target.closest('[data-x]'); if (b) end(b.dataset.x === 'yes'); });
+      el.addEventListener('click', e => { const b = e.target.closest('[data-x]'); if (b) end(b.dataset.x === 'alt' ? 'alt' : b.dataset.x === 'yes'); });
       (inp || el.querySelector('.cta')).focus(); if (inp) inp.select();
     });
     const p = chain.then(run, run);
@@ -35,6 +35,7 @@
     return p;
   }
   window.uiConfirm = (text, ok) => dialog({text, ok: ok || 'Continue', cancel: 'Cancel'});
+  window.uiChoice = (text, ok, alt) => dialog({text, ok, alt, cancel: 'Cancel'});      // true (ok) | 'alt' | false
   window.uiPrompt = (text, value, hint, ok) => dialog({text, input: true, value, hint, ok: ok || 'Save', cancel: 'Cancel'});
   window.uiAlert = text => dialog({text, ok: 'OK', kind: 'warn'});
   window.alert = text => { window.uiAlert(text); };

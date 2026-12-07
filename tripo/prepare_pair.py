@@ -31,6 +31,11 @@
 # A low-poly that was not made from this high: a Tripo candidate (Smart Mesh, Tripo's retopology) or a file the user
 # downloaded from the Tripo website. It is always fitted onto the high (it comes in its own space), keeps its UVs when
 # it has them (otherwise it is unwrapped here), and gets the high's colour baked onto it like an edited low.
+#
+# FOLLOW (2026-12-08): [--follow <before.obj> <after.obj>]...  with an edited / outside low
+# The low was sculpted (Nomad): before and after are the same mesh before and after the sculpt. The high moves with it:
+# every high vertex takes the move of the nearest point on "before". Without this the bake projects the sculpted low
+# onto the old shape. Several pairs are applied in order (one sculpt after another).
 import json, math, os, sys
 import bpy, bmesh
 import numpy as np
@@ -157,6 +162,52 @@ def only(obj, *more):
     bpy.context.view_layer.objects.active = obj
 
 
+def follow(high, before_src, after_src):
+    """Move the high with a sculpt of its low; returns the largest move of the low in % of the size."""
+    b, a = import_model(before_src, "before"), import_model(after_src, "after")
+    bv, av = verts(b), verts(a)
+    if len(bv) != len(av):
+        raise SystemExit("PAIR ERROR the sculpt's before and after meshes do not match")
+    off = av - bv
+    size = float(np.linalg.norm(bv.max(0) - bv.min(0))) or 1.0
+    most = float(np.linalg.norm(off, axis=1).max()) / size * 100
+    b.data.calc_loop_triangles()
+    tris = np.empty(len(b.data.loop_triangles) * 3, np.int32)
+    b.data.loop_triangles.foreach_get("vertices", tris)
+    tris = tris.reshape(-1, 3)
+    if most > 1e-4:
+        tree = BVHTree.FromPolygons([Vector(v) for v in bv], tris.tolist())
+        pts = verts(high)
+        nor = np.empty(len(pts) * 3, np.float32)
+        high.data.vertex_normals.foreach_get("vector", nor)
+        nor = nor.reshape(-1, 3)
+        hit, idx = np.empty((len(pts), 3)), np.empty(len(pts), np.int64)
+        for i, p in enumerate(pts):
+            v, n = Vector(p), Vector(nor[i])
+            co, fn, k, d = tree.find_nearest(v)
+            if fn.dot(n) < 0:                       # a thin part: the nearest face is on its other side
+                same = [c for c in tree.find_nearest_range(v, max(d * 4, size * 0.02)) if c[1].dot(n) > 0.2]
+                if same:
+                    co, fn, k, d = min(same, key=lambda c: c[3])
+            hit[i], idx[i] = co, k
+        t = tris[idx]
+        p0, e1, e2 = bv[t[:, 0]], bv[t[:, 1]] - bv[t[:, 0]], bv[t[:, 2]] - bv[t[:, 0]]
+        w = hit - p0
+        d11, d12, d22 = (e1 * e1).sum(1), (e1 * e2).sum(1), (e2 * e2).sum(1)
+        dw1, dw2 = (w * e1).sum(1), (w * e2).sum(1)
+        den = d11 * d22 - d12 * d12
+        ok = den > 1e-20
+        den = np.where(ok, den, 1.0)
+        u = np.clip(np.where(ok, (d22 * dw1 - d12 * dw2) / den, 0), 0, 1)
+        v = np.clip(np.where(ok, (d11 * dw2 - d12 * dw1) / den, 0), 0, 1)
+        s = np.maximum(u + v, 1.0)
+        u, v = u / s, v / s
+        set_verts(high, pts + off[t[:, 0]] * (1 - u - v)[:, None] + off[t[:, 1]] * u[:, None] + off[t[:, 2]] * v[:, None])
+    for o in (b, a):
+        bpy.data.objects.remove(o, do_unlink=True)
+    return round(most, 3)
+
+
 def high_has_texture(obj):
     for slot in obj.material_slots:
         m = slot.material
@@ -245,6 +296,13 @@ if from_high:
     bake_basecolor(high, low, basecolor)
 else:
     low = import_model(low_src, "low")
+follows = [args[i + 1:i + 3] for i, x in enumerate(args) if x == "--follow"] if edited or outside else []
+if follows:
+    report["follow_pct"] = [follow(high, b, a) for b, a in follows]
+    hv = verts(high)
+    lo_h, hi_h = hv.min(0), hv.max(0)
+    report["diag"] = diag = float(np.linalg.norm(hi_h - lo_h))
+    say("the high follows the sculpt: largest move %s%% of the size" % report["follow_pct"])
 
 # ---- base colour from the low's material (glb: packed image; fbx: embedded or next to the file)
 if edited and not (low.data.polygons and low.data.uv_layers):

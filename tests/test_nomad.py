@@ -112,6 +112,40 @@ class Meshes(unittest.TestCase):
         self.assertIsNone(back['uv'])
 
 
+class Match(unittest.TestCase):
+    """The sculpted mesh against the one that was sent."""
+
+    def setUp(self):
+        self.low = nomad.read_obj(obj_file(CUBE.rsplit('f ', 1)[0]))         # a quad and a triangle over 5 points
+        self.up = self.low['positions'] + np.array([0, 0.5, 0], 'f4')
+
+    def test_same_order(self):
+        pos, same = nomad.match(self.low, dict(self.low, positions=self.up))
+        self.assertTrue(same)
+        np.testing.assert_allclose(pos, self.up)
+
+    def test_points_in_another_order_are_found_by_their_uv(self):
+        order = np.array([3, 0, 4, 1, 2])                                    # new index -> old index
+        back = np.argsort(order)
+        faces = np.where(self.low['faces'] >= 0, back[self.low['faces']], -1).astype('<i4')
+        pos, same = nomad.match(self.low, dict(self.low, positions=self.up[order], faces=faces))
+        self.assertTrue(same)
+        np.testing.assert_allclose(pos, self.up)
+
+    def test_more_points_still_tell_the_move(self):
+        more = dict(self.low, positions=np.vstack([self.up, [[9, 9, 9]]]).astype('<f4'),
+                    faces=np.vstack([self.low['faces'], [[0, 1, 5, -1]]]).astype('<i4'),
+                    uv=np.vstack([self.low['uv'], [[0.9, 0.1]]]).astype('<f4'),
+                    face_uv=np.vstack([self.low['face_uv'], [[0, 1, len(self.low['uv']), -1]]]).astype('<i4'))
+        pos, same = nomad.match(self.low, more)
+        self.assertFalse(same)                                               # the maps fit, but it is another low
+        np.testing.assert_allclose(pos, self.up)
+
+    def test_a_remesh_does_not_match(self):
+        self.assertIsNone(nomad.match(self.low, dict(self.low, faces=self.low['faces'][:1], uv=None, face_uv=None)))
+        self.assertIsNone(nomad.match(self.low, dict(self.low, faces=self.low['faces'][::-1].copy(), uv=self.low['uv'] * 0.5)))
+
+
 class FakeNomad:
     """A stand-in Nomad on localhost: pairs on the first hello, acks meshes, answers request_mesh for ids it knows,
     and answers request_selection with what `selection` holds."""
@@ -296,14 +330,33 @@ class AppNomad(AppTest):
             server.nomad_open_edit(j)
         self.assertEqual(self.notes(j)[-1], 'Nomad was not found on the network.')
 
-    def test_use_edit_takes_the_mesh_and_queues_the_run(self):
+    def sent(self, j, text=CUBE):
+        """The low as it was sent to Nomad (newer than the low: Blender does not make it again)."""
+        p = server.edit_paths(j)
+        os.makedirs(p['dir'], exist_ok=True)
+        with open(p['nsrc'], 'w') as f:
+            f.write(text)
+        t = os.path.getmtime(os.path.join(j['out_dir'], 'obj_low.fbx')) + 5
+        os.utime(p['nsrc'], (t, t))
+        return p, nomad.read_obj(p['nsrc'])
+
+    def test_use_edit_keeps_the_maps_or_bakes(self):
         j = self.hd_job(nomad={'mesh_id': 'nomad-xyz', 'geometry_id': 'g'})
-        self.link.fetch.return_value = nomad.read_obj(obj_file())
+        p, low = self.sent(j)
+        self.link.fetch.return_value = dict(low, positions=low['positions'] + 0.1)
+        for bake, kind in ((False, 'edit_nomad_keep'), (True, 'edit_nomad')):
+            with mock.patch.object(server, 'schedule', return_value=True) as sch:
+                server.nomad_apply(j, bake)
+            self.assertEqual(sch.call_args[0][1], kind)
+        self.assertEqual(self.link.fetch.call_args[0][:2], ('nomad-xyz', 'obj'))
+        self.assertTrue(os.path.isfile(p['nobj']))
+        self.link.fetch.return_value = dict(low, faces=low['faces'][:2], uv=None, face_uv=None)          # remeshed there
         with mock.patch.object(server, 'schedule', return_value=True) as sch:
             server.nomad_apply(j)
-        self.assertEqual(self.link.fetch.call_args[0][:2], ('nomad-xyz', 'obj'))
-        self.assertEqual(sch.call_args[0][1], 'edit_nomad')
-        self.assertTrue(os.path.isfile(server.edit_paths(j)['nobj']))
+            sch.assert_not_called()                                          # never a bake the user did not choose
+            self.assertEqual(self.notes(j)[-1], server.NOMAD_NEEDS_BAKE)
+            server.nomad_apply(j, True)
+            self.assertEqual(sch.call_args[0][1], 'edit_nomad')
         big = {'positions': np.zeros((3, 3), '<f4'), 'faces': np.zeros((server.NOMAD_MAX_FACES + 1, 4), '<i4'), 'uv': None, 'face_uv': None}
         self.link.fetch.return_value = big
         with mock.patch.object(server, 'schedule', return_value=True) as sch:
@@ -313,6 +366,7 @@ class AppNomad(AppTest):
 
     def test_a_send_from_nomad_is_kept_for_use_edit(self):
         j = self.hd_job(nomad={'mesh_id': 'nomad-xyz', 'geometry_id': 'g'}, edit={'nobj_made': 0})
+        self.sent(j)
         with server.LOCK:
             server.JOBS.insert(0, j)
         self.addCleanup(lambda: j in server.JOBS and server.JOBS.remove(j))
@@ -321,20 +375,68 @@ class AppNomad(AppTest):
         self.link.fetch.side_effect = nomad.NomadError('lost')              # Nomad gone: the sent mesh is used
         with mock.patch.object(server, 'schedule', return_value=True) as sch:
             server.nomad_apply(j)
-        self.assertEqual(sch.call_args[0][1], 'edit_nomad')
+        self.assertEqual(sch.call_args[0][1], 'edit_nomad_keep')
 
-    def test_run_edit_uses_the_sculpt(self):
-        j = self.hd_job(nomad={'mesh_id': 'n', 'geometry_id': 'g'}, edit={'nobj_made': 0})
-        p = server.edit_paths(j)
-        os.makedirs(p['dir'], exist_ok=True)
-        with open(p['nobj'], 'w') as f:
-            f.write('v 0 0 0\nvt 0.5 0.5\nf 1/1 1/1 1/1\n')
-        with mock.patch.object(server, 'run_pipeline') as rp, mock.patch.object(server, 'version_snapshot', create=True):
-            server.run_edit(j, 'edit_nomad')
-        self.assertEqual(rp.call_args[1], {'edit_low': p['nobj']})
+    def run_sculpt(self, j, kind, mesh):
+        nomad.write_obj(server.edit_paths(j)['nobj'], mesh, 'obj')
+        with mock.patch.object(server, 'run_pipeline') as rp, mock.patch.object(server, 'version_snapshot', create=True), \
+                mock.patch.object(server, 'nomad_low', return_value='moved.fbx'):
+            server.run_edit(j, kind)
+        return rp.call_args
+
+    def test_run_edit_moves_the_low_and_the_hd_follows(self):
+        j = self.hd_job(nomad={'mesh_id': 'n', 'geometry_id': 'g'}, edit={'nobj_made': 0, 'paint': {'t': 1}})
+        p, low = self.sent(j)
+        up = dict(low, positions=low['positions'] + np.array([0, 0.1, 0], 'f4'))
+        self.assertEqual(self.run_sculpt(j, 'edit_nomad_keep', up)[1], {'moved_low': 'moved.fbx'})
+        self.assertTrue(j['edit']['paint'])                                  # the painted maps stay with the maps
+        first = j['edit']['follow']
+        self.assertEqual(len(first), 1)                                      # remembered for a later bake
         self.assertEqual(j['edit']['mesh']['tool'], 'nomad')
         self.assertTrue(j['nomad'])                                          # still linked for the next round
-        self.assertEqual(server.VLABEL['edit_nomad'], 'Sculpted in Nomad')
+        # the next sculpt, baked: one move from the low before the first to the low after the second
+        nomad.write_obj(p['nsrc'], up, 'obj')
+        up2 = dict(low, positions=low['positions'] + np.array([0, 0.3, 0], 'f4'))
+        kw = self.run_sculpt(j, 'edit_nomad', up2)[1]
+        self.assertEqual(kw['edit_low'], 'moved.fbx')
+        self.assertEqual(len(kw['follow']), 1)
+        self.assertEqual(kw['follow'][0][0], first[0][0])
+        self.assertNotEqual(kw['follow'][0][1], first[0][1])                 # the first version's file is not written over
+        end = nomad.read_obj(os.path.join(p['dir'], kw['follow'][0][1]))
+        np.testing.assert_allclose(end['positions'], up2['positions'], atol=1e-5)
+        self.assertNotIn('paint', j['edit'])
+        # remeshed in Nomad: unwrapped again, the HD goes as far as the last sculpt, and the chat says so
+        kw = self.run_sculpt(j, 'edit_nomad', {'positions': low['positions'], 'faces': low['faces'][:2], 'uv': None, 'face_uv': None})[1]
+        self.assertEqual((kw['outside_low'], len(kw['follow'])), (p['nobj'], 1))
+        self.assertIn('could not follow', j['chat'][-1]['text'])
+
+    def test_a_remesh_is_never_taken_without_a_bake(self):
+        j = self.hd_job(nomad={'mesh_id': 'n', 'geometry_id': 'g'}, edit={'nobj_made': 0})
+        _, low = self.sent(j)
+        self.assertIsNone(self.run_sculpt(j, 'edit_nomad_keep', dict(low, faces=low['faces'][:2], uv=None, face_uv=None)))
+        self.assertEqual(j['status'], 'done')
+        self.assertNotIn('mesh', j['edit'])
+
+    def test_every_later_edit_bakes_from_the_hd_that_followed(self):
+        j = self.hd_job(edit={'follow': [['b.obj', 'a.obj']]})
+        p, _ = self.sent(j)
+        src = os.path.join(j['out_dir'], 'source')
+        os.makedirs(src, exist_ok=True)
+        open(os.path.join(src, 'obj_high_src.glb'), 'wb').close()
+        with self.assertRaises(server.EditRefused):                          # its files are gone: no bake from the old shape
+            server.run_pipeline(j, edit_low='E.fbx')
+        for f in ('a.obj', 'b.obj'):
+            open(os.path.join(p['dir'], f), 'wb').close()
+        with mock.patch.object(server.subprocess, 'Popen', return_value=test_app.PipeProc()) as po:
+            server.run_pipeline(j, edit_low='E.fbx')
+            cmd = po.call_args[0][0]
+            self.assertEqual(cmd[cmd.index('--follow') + 1:][:2], [os.path.join(p['dir'], 'b.obj'), os.path.join(p['dir'], 'a.obj')])
+            server.run_pipeline(j, moved_low='M.fbx')
+            cmd = po.call_args[0][0]
+            self.assertIn('--moved-low', cmd)
+            self.assertNotIn('--follow', cmd)
+        server.edit_after_run(j, 'pipeline')
+        self.assertNotIn('follow', j['edit'])
 
     def test_an_automatic_run_unlinks_it(self):
         j = self.hd_job(nomad={'mesh_id': 'n', 'geometry_id': 'g'}, edit={'nobj_made': 0})

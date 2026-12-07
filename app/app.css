@@ -276,8 +276,11 @@ details.set{margin-top:14px} details.set summary{cursor:pointer;color:var(--mute
 .vedit .st{margin-left:4px;color:var(--ink)} .vedit .link{font-size:12px}
 .view.full .vedit{display:none}
 /* Nomad Sculpt: the iPad's address and a dot for the link (green connected, amber waiting/approval, grey off) */
-.vedit .nmaddr{display:inline-flex;align-items:center;gap:4px;margin-right:4px;color:var(--muted)}
-.nmdot{width:7px;height:7px;border-radius:50%;background:#c9c5bd;display:inline-block}
+.vedit .nmgrp{display:inline-flex;white-space:nowrap}
+.vedit .nmgrp button[data-edit]{display:inline-flex;align-items:center;gap:6px;border-top-right-radius:0;border-bottom-right-radius:0}
+.vedit .nmgrp .nmaddr{display:inline-flex;align-items:center;justify-content:center;width:28px;padding:0;margin-left:-1px;color:var(--muted);border-top-left-radius:0;border-bottom-left-radius:0}
+.vedit .nmgrp .nmaddr:hover{color:var(--ink)}
+.nmdot{width:7px;height:7px;border-radius:50%;background:#c9c5bd;display:inline-block;flex:none}
 .nmdot.on{background:var(--ok)} .nmdot.pairing,.nmdot.searching,.nmdot.connecting{background:#d99a2b} .nmdot.lost{background:#c4553a}
 .gal{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .gal figure{margin:0;border-radius:10px;overflow:hidden;background:var(--soft);cursor:zoom-in}

@@ -2625,19 +2625,22 @@ function renderEdit(j) {
   const ed = j && j.edit, on = !!(ed && j.status === 'done' && j.files && j.files.glb);
   let h = '';
   if (on) {
-    const tool = (t, label) => `<button data-edit="${t}:open"${t === 'nomad' && ed.nomad && ed.nomad.linked ? ' title="Send the low to Nomad again (it replaces the one there)"' : ''}>${label}</button>` + (ed[t] && ed[t].new ? `<button class="pri" data-edit="${t}:apply" title="${t === 'nomad' ? 'Take the sculpt back from Nomad' : `Take the saved ${label.slice(8)} file back`} and run the rest again (free)">Use edit</button>` : '');
+    const tool = (t, label) => `<button data-edit="${t}:open">${label}</button>` + (ed[t] && ed[t].new ? `<button class="pri" data-edit="${t}:apply" title="Take the saved ${label.slice(8)} file back and run the rest again (free)">Use edit</button>` : '');
     const st = (show, text, t, tip) => show ? `<span class="st">${text} <button class="link" data-edit="${t}:revert" title="${tip}">reset</button></span>` : '';
-    const nm = NOMAD || {}, ntip = {on: 'Nomad connected', pairing: 'Approve MenaProp in Nomad\'s Link menu on the iPad', searching: 'Looking for Nomad on the network', connecting: 'Connecting to Nomad', lost: 'Nomad not reachable'}[nm.state] || '';
-    h = `<span class="lbl">Edit by hand</span>${tool('blender', 'Open in Blender')}${ZBRUSH ? tool('zbrush', 'Open in ZBrush') : ''}${tool('nomad', 'Open in Nomad')}`
-      + `<button class="link nmaddr" data-nomad="host" title="Nomad Sculpt on the iPad, same Wi-Fi as this PC${ntip ? ' · ' + ntip : ''}${nm.host ? ' · address ' + esc(nm.host) : ' · found by itself'}"><i class="nmdot ${esc(nm.state || 'off')}"></i>${nm.host ? esc(nm.host) : 'iPad address'}</button>`
-      + `${tool('painter', 'Open in Painter')}`
+    // Nomad: one split button at the end, the link's dot inside it, its iPad address behind the small part on its right
+    const nm = NOMAD || {}, ntip = {on: 'Nomad connected', pairing: 'Approve MenaProp in Nomad on the iPad', searching: 'Looking for Nomad on the network', connecting: 'Connecting to Nomad', lost: 'Nomad not reachable'}[nm.state] || 'Nomad Sculpt on the iPad (same Wi-Fi)';
+    const linked = ed.nomad && ed.nomad.linked;
+    const nomadBtn = `<span class="nmgrp"><button data-edit="nomad:open" title="${linked ? 'Send the low to Nomad again (it replaces the one there)' : 'Send the low with its colour to Nomad Sculpt on the iPad'} · ${ntip}"><i class="nmdot ${esc(nm.state || 'off')}"></i>Open in Nomad</button>`
+      + `<button class="nmaddr" data-nomad="host" title="The iPad's address: ${nm.host ? esc(nm.host) : 'found by itself'} (click to change)" aria-label="The iPad's address"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 12.5a10 10 0 0 1 14 0M8.5 16a5 5 0 0 1 7 0M12 19.5h.01"/></svg></button></span>`
+      + (ed.nomad && ed.nomad.new ? '<button class="pri" data-edit="nomad:apply" title="Take the sculpt back from Nomad: with the maps it has, or baked again (free)">Use edit</button>' : '');
+    h = `<span class="lbl">Edit by hand</span>${tool('blender', 'Open in Blender')}${ZBRUSH ? tool('zbrush', 'Open in ZBrush') : ''}${tool('painter', 'Open in Painter')}${nomadBtn}`
       + st(ed.mesh, 'Your mesh', 'blender', 'Back to the automatic low (free re-run)') + st(ed.paint, 'Hand-painted', 'painter', 'Back to the Designer material');
   }
   if (keys.edit !== h) { $('vedit').innerHTML = h; $('vedit').hidden = !h; keys.edit = h; }
 }
 document.querySelector('.view').addEventListener('click', async e => {
   if (!e.target.closest('[data-nomad="host"]')) return;
-  const v = await uiPrompt('Nomad Sculpt\'s address\n\nMenaProp finds Nomad by itself when the iPad is on the same Wi-Fi and Link is on in Nomad\'s Link menu. If it is not found, type the address Nomad shows there (e.g. 192.168.1.20). Leave empty to search again.', (NOMAD && NOMAD.host) || '', '192.168.1.20', 'Save');
+  const v = await uiPrompt('The iPad\'s address\n\nMenaProp finds Nomad by itself when the iPad is on the same Wi-Fi and Nomad hosts a link (Files, Link tab, Mode: Host). If it is not found, type the iPad\'s address: on the iPad, Settings, Wi-Fi, the (i) next to the network, IP Address (e.g. 192.168.1.20). Leave empty to search again.', (NOMAD && NOMAD.host) || '', '192.168.1.20', 'Save');
   if (v === null) return;
   try { NOMAD = await api('/api/nomad', {action: 'set', host: v.trim()}); keys.edit = null; refresh(); } catch (err) { alert(err.message); }
 });
@@ -2645,8 +2648,14 @@ document.querySelector('.view').addEventListener('click', async e => {
   const b = e.target.closest('[data-edit]'), j = current(); if (!b || !j) return;
   const [tool, action] = b.dataset.edit.split(':');
   if (action === 'revert' && tool === 'blender' && !await uiConfirm('Back to the automatic low? Your Blender file moves to edit/old.')) return;
+  let bake = false;
+  if (tool === 'nomad' && action === 'apply') {
+    const c = await uiChoice('Use the sculpt from Nomad\n\nKeep the maps: the new shape with the textures it has. About half a minute; good for changes of shape.\n\nBake again: the HD model follows your sculpt, then colour, Painter bake and material are made again. A few minutes. Needed after a remesh in Nomad.', 'Keep the maps', 'Bake again');
+    if (!c) return;
+    bake = c === 'alt';
+  }
   b.disabled = true;
-  try { await api(`/api/jobs/${j.id}/edit`, {tool, action}); keys.edit = null; stick = true; refresh(); }
+  try { await api(`/api/jobs/${j.id}/edit`, {tool, action, bake}); keys.edit = null; stick = true; refresh(); }
   catch (err) { alert(err.message); b.disabled = false; }
 });
 

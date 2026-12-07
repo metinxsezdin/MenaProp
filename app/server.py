@@ -964,9 +964,12 @@ def smart_material_file():
     return None
 
 
-def run_pipeline(j, high_url=None, material_only=False, edit_low=None, painter_project=None, painter_prep=None, outside_low=None):
+def run_pipeline(j, high_url=None, material_only=False, edit_low=None, painter_project=None, painter_prep=None, outside_low=None,
+                 moved_low=None, follow=None):
     """edit_low / painter_project / painter_prep: the manual fix loop (see edit_paths). outside_low: a low without UVs
-    (a ZBrush edit after ZRemesher), fitted and unwrapped like a picked candidate."""
+    (a ZBrush edit after ZRemesher), fitted and unwrapped like a picked candidate. moved_low: the low with a sculpt's
+    positions under the maps it has. follow: the sculpts the HD follows before an edit_low / outside_low bake (default:
+    the ones this object has)."""
     s = j['settings']
     update(j, status='pipeline', step='Rebuilding the material' if material_only else 'Preparing the models')
     head = [sys.executable, '--run-prop'] if FROZEN else [sys.executable, '-I', os.path.join(ROOT, 'run_prop.py')]
@@ -974,7 +977,7 @@ def run_pipeline(j, high_url=None, material_only=False, edit_low=None, painter_p
                   '--size-log2', str(s['sizeLog2']), '--face-limit', str(s['faceLimit'])]
     if j.get('material'):
         cmd += ['--material-params', json.dumps(j['material'])]
-    if not material_only and not painter_prep and not painter_project:     # which material the full run makes
+    if not material_only and not painter_prep and not painter_project and not moved_low:     # which material the full run makes
         if s.get('material') == 'auto':                # Claude looks at the object and writes the material
             plan = j.get('material_plan')
             # a plan made without a picture is made again once one exists, unless the user said yes to it already
@@ -999,7 +1002,7 @@ def run_pipeline(j, high_url=None, material_only=False, edit_low=None, painter_p
         else:                                  # objects made before 2026-12-06 keep the Designer material they had
             cmd += ['--material', 'designer']
     src = os.path.join(j['out_dir'], 'source')
-    pick = None if (material_only or painter_prep or painter_project or edit_low or outside_low) else low_pick(j)
+    pick = None if (material_only or painter_prep or painter_project or edit_low or outside_low or moved_low) else low_pick(j)
     if material_only:
         cmd += ['--material-only']
         keep_before(j)
@@ -1007,6 +1010,9 @@ def run_pipeline(j, high_url=None, material_only=False, edit_low=None, painter_p
         cmd += ['--painter-prep', painter_prep]
     elif painter_project:                  # the user's painted project gives the maps (no Designer this time)
         cmd += ['--painter-project', painter_project]
+        keep_before(j)
+    elif moved_low:                        # the sculpted low, nothing baked
+        cmd += ['--moved-low', moved_low]
         keep_before(j)
     elif high_url:                         # the low is made from the high in Blender
         cmd += ['--high-url', high_url]
@@ -1023,13 +1029,17 @@ def run_pipeline(j, high_url=None, material_only=False, edit_low=None, painter_p
     elif outside_low:                      # the user's ZBrush edit without UVs: fitted and unwrapped
         cmd += ['--low-file', outside_low, '--outside-low']
         keep_before(j)
+    if edit_low or outside_low:            # an HD that does not follow the sculpted low would bake the old shape
+        d = edit_paths(j)['dir']
+        for b, a in (edit_follow(j) if follow is None else follow):
+            cmd += ['--follow', os.path.join(d, b), os.path.join(d, a)]
     elif pick:                             # a picked Tripo candidate / imported file is the low
         cmd += ['--low-file', pick, '--outside-low']
     steps = [('aligning', 'Blender: aligning the low to the high'), ('making the low', 'Blender: making the low from the HD + colour bake'),
              ('Substance Painter', 'Substance Painter: bake + material + export'),
              ('Painter started', 'Substance Painter is running (hidden)'), ('result: OK', 'Render and maps are being prepared'),
 
-             ('downloaded', 'Models downloaded'), ('your edited low', 'Blender: your mesh + colour bake'),
+             ('downloaded', 'Models downloaded'), ('your edited low', 'Blender: your mesh + colour bake'), ('using your sculpt', 'Blender: your sculpt with its maps'),
              ('using the picked low', 'Blender: fitting the picked low + colour bake'),
              ('preparing your copy', 'Painter: preparing your copy'), ('your Painter project', 'Painter: exporting your paint')]
     failed = None
@@ -1075,7 +1085,7 @@ def run_pipeline(j, high_url=None, material_only=False, edit_low=None, painter_p
 # time when made / last used, so "Use edit" shows only after the user saved it.
 EDIT_TOOLS = ('blender', 'painter', 'zbrush', 'nomad')
 EDIT_ACTIONS = ('open', 'apply', 'revert')
-EDIT_KINDS = ('edit_prep', 'edit_mesh', 'edit_paint', 'edit_zbrush', 'edit_nomad')
+EDIT_KINDS = ('edit_prep', 'edit_mesh', 'edit_paint', 'edit_zbrush', 'edit_nomad', 'edit_nomad_keep')
 EDIT_OPENING = set()             # job ids whose Blender file is being made right now
 DETACHED = getattr(subprocess, 'DETACHED_PROCESS', 0) | getattr(subprocess, 'CREATE_NEW_PROCESS_GROUP', 0)
 
@@ -1147,7 +1157,7 @@ def edit_after_run(j, want):
         if e.get('paint'):
             update(j, edit={k: v for k, v in e.items() if k != 'paint'})
         return
-    update(j, edit={k: v for k, v in e.items() if k not in ('mesh', 'paint')})
+    update(j, edit={k: v for k, v in e.items() if k not in ('mesh', 'paint', 'follow')})
     edit_shelve(j, ['blend', 'spp', 'zsrc', 'zobj', 'nsrc', 'nobj'])
     update(j, nomad=None)                  # the object in Nomad is the old low now
 
@@ -1221,8 +1231,9 @@ def zbrush_open_edit(j, exe):
         EDIT_OPENING.discard(j['id'])
 
 
-def edit_action(j, tool, action):
-    """POST /api/jobs/<id>/edit. Returns a short text for the UI (or raises ValueError)."""
+def edit_action(j, tool, action, bake=False):
+    """POST /api/jobs/<id>/edit. Returns a short text for the UI (or raises ValueError). bake (Nomad's apply): bake
+    again with the HD following the sculpt; without it the maps stay."""
     if tool not in EDIT_TOOLS or action not in EDIT_ACTIONS:
         raise ValueError('tool must be blender, painter or zbrush; action open, apply or revert.')
     partial_guard(j)
@@ -1252,7 +1263,8 @@ def edit_action(j, tool, action):
         if j['id'] in EDIT_OPENING:
             return 'opening'
         EDIT_OPENING.add(j['id'])
-        threading.Thread(target=nomad_open_edit if action == 'open' else nomad_apply, args=(j,), daemon=True).start()
+        threading.Thread(target=nomad_open_edit if action == 'open' else nomad_apply,
+                         args=(j,) if action == 'open' else (j, bool(bake)), daemon=True).start()
         return 'opening'
     if not os.path.isfile(exe):
         raise ValueError('%s not found on this computer.' % {'blender': 'Blender', 'painter': 'Substance Painter', 'zbrush': 'ZBrush 2024 or newer'}[tool])
@@ -1356,23 +1368,32 @@ def run_edit(j, kind):
             update(j, edit=dict(e, mesh={'t': now_ms(), 'tool': 'zbrush'}, zobj_used=used), nomad=None)
             edit_shelve(j, ['spp', 'blend', 'nsrc', 'nobj'])    # a Painter copy, Blender / Nomad files hold the old low
             text = 'Your ZBrush mesh is in: new colour bake, Painter bake and material.'
-        elif kind == 'edit_nomad':
+        elif kind in ('edit_nomad', 'edit_nomad_keep'):
             update(j, status='pipeline', step='Reading your Nomad sculpt')
             if not os.path.isfile(p['nobj']):
                 raise EditRefused('Nothing came back from Nomad: press "Use edit" again with Nomad open.')
-            used = mtime(p['nobj'])
-            with open(p['nobj'], 'rb') as f:
-                uv = b'\nvt ' in f.read()      # a remesh in Nomad drops the UVs: then it is unwrapped again
-            log(j, 'Nomad sculpt: %s' % ('with its UVs' if uv else 'no UVs (it is unwrapped again)'))
-            if uv:
-                run_pipeline(j, edit_low=p['nobj'])
-            else:
-                run_pipeline(j, outside_low=p['nobj'])
-            e = {k: v for k, v in (j.get('edit') or {}).items() if k != 'paint'}
+            bake, used = kind == 'edit_nomad', mtime(p['nobj'])
+            mesh, before, pos, same = nomad_match(j)
+            if not bake and not same:
+                raise EditRefused(NOMAD_NEEDS_BAKE)
+            chain = edit_follow(j)
+            if pos is not None:
+                chain = nomad_follow(j, chain, before, pos)
+            low = nomad_low(j, chain[-1]) if same else p['nobj']
+            if not bake:
+                run_pipeline(j, moved_low=low)
+            elif mesh.get('uv') is not None or same:
+                run_pipeline(j, edit_low=low, follow=chain)
+            else:                              # a remesh in Nomad drops the UVs: it is unwrapped again
+                run_pipeline(j, outside_low=low, follow=chain)
+            e = {k: v for k, v in (j.get('edit') or {}).items() if k != 'paint' or not bake}
             # the object in Nomad is this low now: it stays linked for the next round
-            update(j, edit=dict(e, mesh={'t': now_ms(), 'tool': 'nomad'}, nobj_used=used))
-            edit_shelve(j, ['spp', 'blend', 'zsrc', 'zobj', 'nsrc'])
-            text = 'Your Nomad sculpt is in: new colour bake, Painter bake and material.'
+            update(j, edit=dict(e, mesh={'t': now_ms(), 'tool': 'nomad'}, nobj_used=used, follow=chain))
+            edit_shelve(j, (['spp'] if bake else []) + ['blend', 'zsrc', 'zobj'])   # they hold the old low
+            text = ('Your Nomad sculpt is in with the maps it had (no bake).' if not bake else
+                    'Your Nomad sculpt is in: new colour bake, Painter bake and material.' + (
+                        ' The HD model followed the sculpt.' if pos is not None else
+                        ' It was remeshed in Nomad, so the HD model could not follow it: where you changed the shape, look at the baked detail.'))
         else:
             if painter_open():
                 raise EditRefused(PAINTER_OPEN)
@@ -1401,7 +1422,7 @@ def run_edit(j, kind):
 # ------------------------------------------------------------------ Nomad Sculpt (app/nomad.py, 2026-12-08)
 # "Open in Nomad" sends the low (OBJ with its UVs, made by Blender like the ZBrush one) and its base colour to Nomad
 # Sculpt on the iPad over the local network; "Use edit" asks Nomad for the object's current mesh (or takes the one the
-# user sent with Send in Nomad's Link menu) and runs the rest again like a ZBrush edit. j['nomad']: {mesh_id,
+# user sent with Send in Nomad's Link tab) and runs the rest again like a ZBrush edit. j['nomad']: {mesh_id,
 # geometry_id} while the object is in Nomad. settings.json 'nomad': {host (typed address, '' = search), token (the
 # pairing token, DPAPI-encrypted)}.
 NOMAD_MAX_FACES = 300000            # a game low; more means Nomad's resolution was raised (multires / dyntopo)
@@ -1446,11 +1467,11 @@ def nomad_take(j, mesh):
 
 
 def nomad_pairing(j):
-    return lambda: chat_note(j, 'Nomad asks to approve this PC: on the iPad, accept MenaProp in Nomad\'s Link menu (once).')
+    return lambda: chat_note(j, 'Nomad asks to approve this PC: on the iPad, accept MenaProp in Nomad (once).')
 
 
-def nomad_push(j):
-    """The low (made into edit/<name>_low_nomad_src.obj when the low is newer) and its base colour to Nomad."""
+def nomad_src(j):
+    """The current low as a mesh (edit/<name>_low_nomad_src.obj, made by Blender when the low is newer)."""
     p = edit_paths(j)
     low = os.path.join(j['out_dir'], '%s_low.fbx' % j['name'])
     os.makedirs(p['dir'], exist_ok=True)
@@ -1459,8 +1480,72 @@ def nomad_push(j):
                             os.path.join(ROOT, 'zbrush', 'hd_to_obj.py'), '--', low, p['nsrc'], '--uv'],
                            capture_output=True, text=True, encoding='utf-8', errors='replace', creationflags=NOWIN, timeout=600)
         if not os.path.isfile(p['nsrc']) or not re.search(r'^OBJ \d+', r.stdout or '', re.M):
-            raise RuntimeError('the low could not be prepared for Nomad: %s' % (r.stdout + r.stderr).strip()[-200:])
-    mesh = nomad.read_obj(p['nsrc'])
+            raise EditRefused('the low could not be prepared for Nomad: %s' % (r.stdout + r.stderr).strip()[-200:])
+    return nomad.read_obj(p['nsrc'])
+
+
+NOMAD_NEEDS_BAKE = ('The mesh from Nomad is not the low with moved points any more (remeshed or subdivided there), so the maps it has '
+                    'do not fit. Press "Use edit" again and choose Bake again.')
+
+
+def nomad_match(j):
+    """The mesh from Nomad against the low: (mesh, the low before, its sculpted positions or None, same vertices)."""
+    mesh, before = nomad.read_obj(edit_paths(j)['nobj']), nomad_src(j)
+    m = nomad.match(before, mesh)
+    return (mesh, before) + (m if m else (None, False))
+
+
+def edit_follow(j):
+    """[[before, after], ...] file names in edit/: the sculpts the HD model must follow before a bake (it is the model
+    from Tripo, unchanged). Emptied by an automatic run."""
+    d = edit_paths(j)['dir']
+    chain = (j.get('edit') or {}).get('follow') or []
+    if any(not os.path.isfile(os.path.join(d, f)) for pair in chain for f in pair):
+        raise EditRefused('The earlier Nomad sculpt\'s files are not in this object\'s edit folder, so a bake would use the wrong shape. '
+                          'Bring back a version from before the sculpt, or make the low again.')
+    return [list(pair) for pair in chain]
+
+
+def nomad_follow(j, chain, before, pos):
+    """The chain with this sculpt. One right after another is one move: the last pair gets a new end (new files each
+    time, so the versions in the history keep theirs)."""
+    d, tag = edit_paths(j)['dir'], '%d_%s' % (now_ms(), secrets.token_hex(2))
+    after = 'follow_%s_after.obj' % tag
+    nomad.write_obj(os.path.join(d, after), dict(before, positions=pos), j['name'])
+    if chain:
+        last = nomad.read_obj(os.path.join(d, chain[-1][1]))
+        size = float(max(before['positions'].max(0) - before['positions'].min(0))) or 1.0
+        if last['faces'].shape == before['faces'].shape and (last['faces'] == before['faces']).all() and \
+                abs(last['positions'] - before['positions']).max() < size * 1e-3:
+            return chain[:-1] + [[chain[-1][0], after]]
+    first = 'follow_%s_before.obj' % tag
+    nomad.write_obj(os.path.join(d, first), before, j['name'])
+    return chain + [[first, after]]
+
+
+def nomad_low(j, pair):
+    """The current low with the sculpted positions -> edit/<name>_low_nomad.fbx (tripo/move_low.py): its UVs, shading
+    and material stay."""
+    p = edit_paths(j)
+    fbx = os.path.join(p['dir'], '%s_low_nomad.fbx' % j['name'])
+    if os.path.isfile(fbx):
+        os.remove(fbx)
+    r = subprocess.run([config().get('blender') or '', '--background', '--factory-startup', '--python',
+                        os.path.join(ROOT, 'tripo', 'move_low.py'), '--', os.path.join(j['out_dir'], '%s_low.fbx' % j['name']),
+                        p['nsrc'], os.path.join(p['dir'], pair[1]), fbx],
+                       capture_output=True, text=True, encoding='utf-8', errors='replace', creationflags=NOWIN, timeout=600)
+    m = re.search(r'^MOVED (\d+) ([\d.]+)', r.stdout or '', re.M)
+    if not m or not os.path.isfile(fbx):
+        e = re.search(r'MOVE ERROR (.*)', r.stdout + r.stderr)
+        raise EditRefused('The sculpt could not be put on the low: %s' % (e.group(1) if e else (r.stdout + r.stderr).strip()[-200:]))
+    log(j, 'Nomad sculpt: %s points moved, at most %s%% of the size' % m.groups())
+    return fbx
+
+
+def nomad_push(j):
+    """The low (made into edit/<name>_low_nomad_src.obj when the low is newer) and its base colour to Nomad."""
+    p = edit_paths(j)
+    mesh = nomad_src(j)
     link = j.get('nomad') or {}
     gid = link.get('geometry_id') or uuid.uuid4().hex
     albedo = os.path.join(j['out_dir'], 'substance', '%s_AlbedoTransparency.png' % j['name'])
@@ -1475,7 +1560,7 @@ def nomad_open_edit(j):
     """Thread: "Open in Nomad"."""
     try:
         nomad_push(j)
-        chat_note(j, 'The low is in Nomad on the iPad. Sculpt it there, then press "Use edit" here (or Send in Nomad\'s Link menu).')
+        chat_note(j, 'The low is in Nomad on the iPad. Sculpt it there, then press "Use edit" here (or Send in Nomad\'s Link tab).')
     except nomad.NomadError as e:
         chat_note(j, str(e))
     except Exception as e:  # noqa: BLE001  the click must always get an answer in the chat
@@ -1484,8 +1569,9 @@ def nomad_open_edit(j):
         EDIT_OPENING.discard(j['id'])
 
 
-def nomad_apply(j):
-    """Thread: "Use edit": the object's mesh from Nomad (or the one sent from Nomad earlier), then the edit run."""
+def nomad_apply(j, bake=False):
+    """Thread: "Use edit": the object's mesh from Nomad (or the one sent from Nomad earlier), then the edit run: with
+    the maps it has, or (bake) baked again."""
     try:
         link, mesh = j.get('nomad') or {}, None
         try:
@@ -1499,8 +1585,11 @@ def nomad_apply(j):
             log(j, 'Nomad not reachable: the mesh sent from Nomad earlier is used')
         if mesh is not None:
             nomad_take(j, mesh)                # a refusal here (too many faces) never falls back to an older file
-        schedule(j, 'edit_nomad', from_chat=False)
-        chat_note(j, 'Using your Nomad sculpt: new colour bake, Painter bake and material.')
+        if not bake and not nomad_match(j)[3]:
+            raise nomad.NomadError(NOMAD_NEEDS_BAKE)
+        schedule(j, 'edit_nomad' if bake else 'edit_nomad_keep', from_chat=False)
+        chat_note(j, 'Using your Nomad sculpt: the HD model follows it, then new colour bake, Painter bake and material.' if bake else
+                  'Using your Nomad sculpt with the maps it has (no bake).')
     except nomad.NomadError as e:
         chat_note(j, str(e))
     except Exception as e:  # noqa: BLE001
@@ -1510,13 +1599,13 @@ def nomad_apply(j):
 
 
 def nomad_received(mesh_id, name, mesh):
-    """Nomad's Send (its Link menu): the mesh of a linked object is kept for "Use edit"; nothing runs by itself."""
+    """Nomad's Send (its Link tab): the mesh of a linked object is kept for "Use edit"; nothing runs by itself."""
     j = nomad_job(mesh_id, name)
     if not j:
         return
     try:
         faces = nomad_take(j, mesh)
-        chat_note(j, 'Nomad sent the sculpt (%s faces). Press "Use edit" to bake it.' % format(faces, ','))
+        chat_note(j, 'Nomad sent the sculpt (%s faces). Press "Use edit" to take it.' % format(faces, ','))
     except nomad.NomadError as e:
         chat_note(j, str(e))
 
@@ -1540,7 +1629,7 @@ def nomad_act(req):
     if a == 'set':
         host = str(req.get('host') or '').strip()[:100]
         if host and not re.fullmatch(r'[A-Za-z0-9.\-]+(:\d{1,5})?', host):
-            raise ValueError('Type the address Nomad shows, e.g. 192.168.1.20')
+            raise ValueError('Type the iPad\'s address, e.g. 192.168.1.20')
         settings_set(nomad=dict(nomad_settings(), host=host))
         NOMAD.start()
     elif a == 'forget':
@@ -1559,7 +1648,7 @@ def nomad_public():
 # brings one back. The label says what changed, "by" who asked for it: you (the app's own buttons), claude (the
 # object's chat) or app (automatic).
 VLABEL = {'material': 'Material changed', 'pipeline': 'Made again (no credits)', 'paid': 'New model or texture (paid)',
-          'edit_mesh': 'Mesh edited in Blender', 'edit_zbrush': 'Mesh edited in ZBrush', 'edit_nomad': 'Sculpted in Nomad', 'edit_paint': 'Painted in Painter', None: 'First result', '': 'First result'}
+          'edit_mesh': 'Mesh edited in Blender', 'edit_zbrush': 'Mesh edited in ZBrush', 'edit_nomad': 'Sculpted in Nomad', 'edit_nomad_keep': 'Sculpted in Nomad (no bake)', 'edit_paint': 'Painted in Painter', None: 'First result', '': 'First result'}
 
 
 def version_state(j):
@@ -1951,7 +2040,7 @@ def versions_act(j, d):
                 summ = json.load(f)
         except (OSError, ValueError):
             pass
-        update(j, settings=s, material=st.get('material') or {}, material_plan=st.get('material_plan'), edit=st.get('edit'),
+        update(j, settings=s, material=st.get('material') or {}, material_plan=st.get('material_plan'), edit=st.get('edit'), nomad=None,
                summary=summ, finished=now_ms(), versions_n=n)
         log(j, 'Back to version v%03d (%s)' % (n, v.get('label')))
         chat_note(j, 'Back to version v%03d: %s.' % (n, v.get('label')))
@@ -3434,7 +3523,7 @@ def chat_note(j, text):
 
 def schedule(j, kind, from_chat=True):
     """Queue a free/paid run of this job; if it is running now, run it right after (one follow-up, the bigger wins)."""
-    rank = {'prism': 0, 'edit_prep': 0, 'material': 1, 'edit_paint': 1, 'pipeline': 2, 'edit_mesh': 2, 'edit_zbrush': 2, 'edit_nomad': 2, 'paid': 3}
+    rank = {'prism': 0, 'edit_prep': 0, 'material': 1, 'edit_paint': 1, 'pipeline': 2, 'edit_mesh': 2, 'edit_zbrush': 2, 'edit_nomad': 2, 'edit_nomad_keep': 2, 'paid': 3}
     if kind != 'prism':
         partial_guard(j)
     first_run = False
@@ -6046,7 +6135,7 @@ class Handler(BaseHTTPRequestHandler):
                     unity_start(j)
                     return self._send(200, {'ok': True})
                 if act == 'edit':                     # manual fix loop: {tool: blender|painter, action: open|apply|revert}
-                    return self._send(200, {'ok': True, 'state': edit_action(j, d.get('tool'), d.get('action'))})
+                    return self._send(200, {'ok': True, 'state': edit_action(j, d.get('tool'), d.get('action'), bool(d.get('bake')))})
                 if act == 'material' and d.get('engine') in ('painter', 'auto'):   # Claude decides / nc's Painter material
                     partial_guard(j)
                     redecide = d.get('engine') == 'auto' and (d.get('redecide') or not j.get('material_plan'))

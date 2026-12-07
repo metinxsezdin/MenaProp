@@ -2,13 +2,29 @@
  "about": "What's new, newest first. Shown once after an update (the versions newer than settings.json whatsnew_seen); the version number in the top bar and the bell open it again. A tip's target is a CSS selector the Show me button points at; how says where to find it when it is not on the screen.",
  "versions": [
   {
+   "version": "0.35.1",
+   "tips": [
+    {
+     "title": "Nomad: keep the maps, or bake again",
+     "text": "Use edit now asks. Keep the maps: the new shape with the textures it has, no bake (about half a minute). Bake again: the HD model follows your sculpt first, so the detail lands in the right place, then colour, Painter bake and material are made again. The low also keeps its smooth shading (0.35.0 brought it back faceted). After a remesh in Nomad a bake is needed, and the HD cannot follow it.",
+     "target": "#vedit",
+     "how": "Details tab, Edit by hand: Open in Nomad, sculpt, then Use edit."
+    },
+    {
+     "title": "Nomad's button",
+     "text": "Open in Nomad is at the end of the row with the connection's dot in it; the iPad's address is behind the small Wi-Fi button attached to it.",
+     "how": "In Nomad: Files, the Link tab, Mode: Host."
+    }
+   ]
+  },
+  {
    "version": "0.35.0",
    "tips": [
     {
      "title": "Sculpt in Nomad on the iPad",
-     "text": "Open in Nomad sends the low-poly with its base colour to Nomad Sculpt on the iPad (same Wi-Fi). Sculpt there, then Use edit takes it back and runs the colour bake, Painter bake and material again, free. The first time, accept MenaProp in Nomad's Link menu. Send in Nomad's Link menu works too.",
+     "text": "Open in Nomad sends the low-poly with its base colour to Nomad Sculpt on the iPad (same Wi-Fi). Sculpt there, then Use edit takes it back and runs the colour bake, Painter bake and material again, free. In Nomad: Files, the Link tab, Mode: Host; the first time, accept MenaProp there.",
      "target": "#vedit",
-     "how": "Open an object, Details tab, Edit by hand: Open in Nomad. If Nomad is not found, click the address next to it and type the one Nomad shows."
+     "how": "Open an object, Details tab, Edit by hand: Open in Nomad. If Nomad is not found, click the small Wi-Fi button next to it and type the iPad's address (iPad Settings, Wi-Fi, (i), IP Address)."
     }
    ]
   },
