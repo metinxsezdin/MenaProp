@@ -2,6 +2,16 @@
  "about": "What's new, newest first. Shown once after an update (the versions newer than settings.json whatsnew_seen); the version number in the top bar and the bell open it again. A tip's target is a CSS selector the Show me button points at; how says where to find it when it is not on the screen.",
  "versions": [
   {
+   "version": "0.36.1",
+   "tips": [
+    {
+     "title": "A Nomad sculpt travels with its object",
+     "text": "When another computer takes over an object that was sculpted in Nomad, a bake there now follows the sculpt too. Before, it used the HD model in its old shape.",
+     "how": "Nothing to do; update MenaProp on both computers."
+    }
+   ]
+  },
+  {
    "version": "0.36.0",
    "tips": [
     {

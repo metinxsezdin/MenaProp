@@ -328,6 +328,26 @@ class BringTests(unittest.TestCase):
     def has(self, rel):
         return os.path.isfile(os.path.join(self.there, rel))
 
+    def test_a_nomad_sculpt_is_still_followed_on_the_other_computer(self):
+        os.makedirs(os.path.join(self.home['out_dir'], 'edit'))
+        for f in ('b.obj', 'a.obj'):
+            self.write(self.home['out_dir'], 'edit/' + f, f)
+        self.home.update(edit={'mesh': {'t': 1, 'tool': 'nomad'}, 'follow': [['b.obj', 'a.obj']]}, updated=3000)
+        with mock.patch.object(shared, 'me', lambda: 'PC-A / x'):
+            shared.push(self.home, self.drive)
+            shared.backup(self.home, self.sdir, 3000)
+        self.b['nomad'] = {'mesh_id': 'old'}
+        server.share_take(self.b, shared.read(self.sdir), self.sdir, False)
+        self.assertIsNone(self.b['nomad'])
+        server.takeover_ask(self.b)
+        self.assertEqual(self.b['home'], shared.me())
+        self.assertEqual(server.edit_follow(self.b), [['b.obj', 'a.obj']])                   # with its files: a bake here is right
+        # an older MenaProp writes a record without it: what is known here stays
+        rec = {k: v for k, v in shared.read(self.sdir).items() if k != 'edit'}
+        self.b['home'] = 'PC-A / x'
+        server.share_take(self.b, rec, self.sdir, False)
+        self.assertEqual(self.b['edit']['follow'], [['b.obj', 'a.obj']])
+
     def test_looking_at_the_size_and_saying_no_changes_nothing(self):
         """The bug: the copy started first and its size was told afterwards; the object was here and the menu item gone."""
         p = server.takeover_act(self.b, {'action': 'plan'})

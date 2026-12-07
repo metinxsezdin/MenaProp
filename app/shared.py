@@ -25,7 +25,7 @@ import versions
 
 RECORD = ('id', 'name', 'mode', 'status', 'step', 'error', 'created', 'updated', 'finished', 'settings', 'provider',
           'prism_asset', 'image', 'chat', 'chat_session', 'chat_rev', 'threads', 'chat_model', 'chat_effort', 'chat_mode', 'chat_billing', 'chat_usage',
-          'material', 'summary', 'prism', 'costs', 'tripo', 'hunyuan', 'export', 'candidates', 'picked', 'low_pick', 'final', 'rig', 'notes', 'material_plan')
+          'material', 'summary', 'prism', 'costs', 'tripo', 'hunyuan', 'export', 'candidates', 'picked', 'low_pick', 'final', 'rig', 'notes', 'material_plan', 'edit')
 BUSY_FRESH_S = 15 * 60           # a busy mark older than this is from a computer that was switched off mid-work
 OUT = '{OUT}'                    # stands for the object's own folder inside a record
 # a synced drive makes copies like "low (1).fbx" or "object (conflicted copy).json" when two computers write at once

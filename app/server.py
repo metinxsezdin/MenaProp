@@ -5286,9 +5286,10 @@ def share_take(j, rec, sdir, new):
             j[k] = src[k]
     j['home'] = rec.get('home') or rec.get('writer') or '?'
     if new or away(j):
-        for k in ('settings', 'summary', 'error', 'finished', 'image', 'provider', 'prism_asset', 'tripo', 'hunyuan', 'log'):
-            if k in src:
+        for k in ('settings', 'summary', 'error', 'finished', 'image', 'provider', 'prism_asset', 'tripo', 'hunyuan', 'log', 'edit'):
+            if k in src:                     # edit: what was changed by hand there, e.g. the sculpts its HD must follow
                 j[k] = src[k]
+        j['nomad'] = None                    # what this computer sent to Nomad is an older low by now
         shared.pull_files(sdir, j['out_dir'])
         has = os.path.isfile(os.path.join(j['out_dir'], '%s_low.fbx' % j['name']))
         j['status'] = ('done' if has else 'canceled') if running else rec.get('status') or 'done'
