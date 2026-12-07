@@ -1747,3 +1747,47 @@ html.mpapp body.remote .dlg{padding-top:calc(24px + var(--sai-top,0px));padding-
   body.remote .vbar > :not(#vSeg):not(.vfullmini){order:2}
 }
 @media (max-width:820px){body.remote .vbar > .sp{display:none}body.remote .vbar{column-gap:6px}}
+/* ---- phone layout (body.msheet, set by app.js on a companion page up to 820 px): 3D full, chat sheet, objects drawer */
+.shandle,.vinfo,#drawerShade{display:none}
+body.msheet #remoteTabs,body.msheet [data-act="view3d"],body.msheet #vFull{display:none!important}
+body.msheet .app{padding-bottom:0!important}
+body.msheet .cols{display:block!important}
+body.msheet .view{display:flex!important;position:fixed;left:0;right:0;top:var(--top-h,64px);bottom:0;z-index:20;
+  padding:0 8px;border:0;border-radius:0;background:transparent;flex-direction:column}
+body.msheet .view .stage{flex:1 1 auto;height:auto!important;min-height:0;border-radius:18px}
+body.msheet .vbar .vinfo{display:inline-grid;place-items:center;width:36px;height:36px;padding:0!important;border-radius:12px;order:1;flex:none}
+body.msheet.info .vbar .vinfo{background:#1f1d1b;color:#fff}
+body.msheet #vSeg{flex:1 1 calc(100% - 96px)}
+/* the chat sheet */
+body.msheet .chat{display:flex!important;flex-direction:column;position:fixed;left:0;right:0;bottom:0;top:auto;height:var(--sheet-h,190px);
+  z-index:40;margin:0;border-radius:22px 22px 0 0;box-shadow:0 -10px 34px rgba(0,0,0,.14);transition:height .24s cubic-bezier(.2,.8,.2,1),transform .24s;
+  padding:0 12px calc(10px + var(--sai-bottom,env(safe-area-inset-bottom,0px)))}
+body.msheet.dragging .chat{transition:none}
+body.msheet .chat .shandle{display:block;flex:none;height:26px;margin:0 -12px;cursor:grab;touch-action:none}
+.shandle i{display:block;width:42px;height:5px;margin:10px auto 0;border-radius:3px;background:#cdc9c3}
+body.msheet .chat .cardhead{flex:none}
+body.msheet .chat #thread{flex:1 1 auto;min-height:0}
+body.msheet.info .chat{transform:translateY(110%)}
+body.msheet.no3d .view{display:none!important}
+body.msheet.no3d .chat{top:var(--top-h,64px);height:auto;border-radius:22px 22px 0 0}
+body.msheet.no3d .chat .shandle{display:none}
+/* the panel sheet (Images, Prism, Details, Notes, Log) over the 3D */
+body.msheet .view .vcard{position:fixed;left:0;right:0;bottom:0;height:64vh;z-index:42;margin:0;border-radius:22px 22px 0 0;
+  box-shadow:0 -10px 34px rgba(0,0,0,.16);transform:translateY(105%);transition:transform .26s cubic-bezier(.2,.8,.2,1);
+  padding-bottom:calc(10px + var(--sai-bottom,env(safe-area-inset-bottom,0px)))}
+body.msheet.info .view .vcard{transform:none}
+body.msheet .vcard .infohandle{display:block;flex:none;height:26px;cursor:pointer}
+/* the objects drawer */
+body.msheet .side{display:flex!important;position:fixed;top:0;bottom:0;left:0;width:min(86vw,360px);z-index:70;margin:0;border-radius:0 22px 22px 0;
+  padding-top:calc(12px + var(--sai-top,env(safe-area-inset-top,0px)));padding-bottom:calc(12px + var(--sai-bottom,env(safe-area-inset-bottom,0px)));
+  transform:translateX(-105%);transition:transform .26s cubic-bezier(.2,.8,.2,1);box-shadow:10px 0 40px rgba(0,0,0,.18)}
+body.msheet.drawer .side{transform:none}
+body.msheet.drawer #drawerShade{display:block;position:fixed;inset:0;z-index:65;background:rgba(20,16,12,.32);animation:fadein .2s}
+body.msheet #menuBtn{display:inline-grid!important}
+body.msheet .view{bottom:calc(var(--peek-h,190px) - 14px)}          /* the 3D (and its buttons) above the collapsed sheet */
+body.msheet.no3d .view{bottom:0}
+body.msheet.peek .chat .cardhead{display:none}                       /* collapsed: the last message and the input only */
+body.msheet #vSeg{flex:1 1 0}
+body.msheet .vbar .vinfo,body.msheet .vbar .vfullmini{order:1}
+body.msheet #vSeg{flex:1 1 calc(100% - 92px)!important;min-width:0}   /* row 1: the selector + full screen + info; row 2 (bottom): the viewer buttons */
+body.msheet:not(.no3d) .view{bottom:calc(var(--peek-h,190px) + 2px)}

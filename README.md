@@ -619,6 +619,12 @@ Three locks:
 the project drive (`companion_team.json`, written by the PC that set them; names only, no keys or tokens) and filled in
 by themselves, and the dialog suggests the next free address (`mp1` taken -> `mp2.<domain>`).
 
+**On a phone** (up to 820 px, body class `msheet`): the 3D view fills the screen under the top bar (the view selector,
+full screen and an **i** button for the Images / Prism / Details / Notes / Log panel, which opens as a sheet of its own);
+the chat is a sheet at the bottom with a drag handle (peek: the last message and the input; half; full; a tap on the
+handle toggles, a flick snaps); the objects are a drawer from the left (the menu button or a swipe from the left edge).
+The main chat and asset pages have no 3D, so their sheet is full. iPads in landscape keep the columns.
+
 The open PCs are listed on the project drive (`companion_pcs.json`, every 5 minutes); a companion page shows a bar at
 the bottom with the PC it is on and the other open ones to switch to. The page can be added to the iPad's home screen
 (a web app manifest). Tests: `tests/test_new_tools.py` class Companion.

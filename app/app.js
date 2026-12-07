@@ -2953,6 +2953,13 @@ setTimeout(() => whatsNew(false), 1500);
 // On a paired device (window.MP_REMOTE): follow and approve only; the team's open PCs can be switched to.
 function setRemoteTab(tab) {
   if (!REMOTE) return;
+  if (sheetMode()) {
+    drawer(tab === 'side');
+    if (tab === 'view') sheetSnap('peek');
+    sheetSync();
+    window.dispatchEvent(new Event('resize'));
+    return;
+  }
   document.body.dataset.rtab = tab;
   document.querySelectorAll('#remoteTabs [data-rtab]').forEach(b => b.classList.toggle('on', b.dataset.rtab === tab));
   if (tab === 'view') {
@@ -2961,8 +2968,103 @@ function setRemoteTab(tab) {
   }
   if (tab === 'chat' && stick) { const th = $('thread'); if (th) th.scrollTop = th.scrollHeight; }
 }
+// ---------------- phone layout (2026-12-07): the 3D view fills the screen, the chat is a sheet dragged up from the
+// bottom (peek: the last message and the input; half; full), the objects are a drawer from the left (the menu button or
+// a swipe from the left edge), the panel (Images, Prism, Details, Notes, Log) a sheet of its own (the i button)
+const MSHEET = matchMedia('(max-width: 820px)');
+const sheetMode = () => REMOTE && MSHEET.matches;
+let sheetSnapName = 'peek';
+function sheetHeights() {
+  const top = document.querySelector('.cols') ? document.querySelector('.cols').getBoundingClientRect().top : 64;
+  const avail = innerHeight - top;
+  const comp = $('composer') ? $('composer').offsetHeight : 64;
+  return {top, peek: Math.min(avail, comp + 120), half: Math.round(avail * 0.55), full: Math.max(comp + 120, avail - 6)};
+}
+function sheetApply(h) { document.documentElement.style.setProperty('--sheet-h', Math.round(h) + 'px'); }
+function sheetSnap(name) {
+  sheetSnapName = name;
+  const hs = sheetHeights();
+  document.documentElement.style.setProperty('--top-h', Math.round(hs.top) + 'px');
+  document.documentElement.style.setProperty('--peek-h', Math.round(hs.peek) + 'px');   // the 3D view ends above it
+  document.body.classList.toggle('peek', name === 'peek');
+  sheetApply(hs[name]);
+  window.dispatchEvent(new Event('resize'));
+  if (name !== 'peek') { const th = $('thread'); if (th && stick) th.scrollTop = th.scrollHeight; }
+}
+function sheetSync() {
+  if (!sheetMode()) { document.body.classList.remove('msheet', 'drawer', 'info', 'no3d'); return; }
+  document.body.classList.add('msheet');
+  const obj = !!current() && sel !== 'master' && !/^(asset|cmp):/.test(sel || '') && sel !== 'new';
+  document.body.classList.toggle('no3d', !obj);
+  if (!obj) document.body.classList.remove('info');
+  sheetSnap(sheetSnapName);
+}
+function drawer(open) { document.body.classList.toggle('drawer', !!open); }
+if (REMOTE) {
+  const chatEl = document.querySelector('.chat');
+  const handle = document.createElement('div');
+  handle.className = 'shandle'; handle.innerHTML = '<i></i>'; handle.title = 'Drag up for the chat';
+  chatEl.prepend(handle);
+  let drag = null;
+  handle.addEventListener('pointerdown', e => {
+    handle.setPointerCapture(e.pointerId);
+    drag = {y: e.clientY, h: chatEl.getBoundingClientRect().height, t: Date.now()};
+    document.body.classList.add('dragging');
+  });
+  handle.addEventListener('pointermove', e => {
+    if (!drag) return;
+    const hs = sheetHeights();
+    sheetApply(Math.max(hs.peek, Math.min(hs.full, drag.h - (e.clientY - drag.y))));
+  });
+  const release = e => {
+    if (!drag) return;
+    const dy = e.clientY - drag.y, v = dy / Math.max(1, Date.now() - drag.t), hs = sheetHeights();
+    const h = drag.h - dy;
+    document.body.classList.remove('dragging');
+    drag = null;
+    if (Math.abs(dy) < 6) { sheetSnap(sheetSnapName === 'peek' ? 'half' : 'peek'); return; }          // a tap toggles
+    if (v < -0.6) { sheetSnap(h > hs.half ? 'full' : 'half'); return; }                               // a quick flick
+    if (v > 0.6) { sheetSnap(h < hs.half ? 'peek' : 'half'); return; }
+    const near = ['peek', 'half', 'full'].sort((a, b) => Math.abs(hs[a] - h) - Math.abs(hs[b] - h))[0];
+    sheetSnap(near);
+  };
+  handle.addEventListener('pointerup', release);
+  handle.addEventListener('pointercancel', release);
+  $('ta').addEventListener('focus', () => { if (sheetMode() && sheetSnapName === 'peek') sheetSnap('half'); });
+  // the objects drawer: the menu button, a swipe from the left edge, the shade closes it
+  const shade = document.createElement('div');
+  shade.id = 'drawerShade'; shade.addEventListener('click', () => drawer(false));
+  document.body.appendChild(shade);
+  let edge = null;
+  document.addEventListener('touchstart', e => { const t = e.touches[0]; edge = sheetMode() && t.clientX < 18 ? {x: t.clientX, y: t.clientY} : null; }, {passive: true});
+  document.addEventListener('touchmove', e => {
+    if (!edge) return;
+    const t = e.touches[0];
+    if (t.clientX - edge.x > 60 && Math.abs(t.clientY - edge.y) < 50) { drawer(true); edge = null; }
+  }, {passive: true});
+  // the panel sheet (Images, Prism, Details, Notes, Log): an i button next to the full screen one
+  const vb = document.querySelector('#stage .vbar');
+  if (vb) {
+    const ib = document.createElement('button');
+    ib.type = 'button'; ib.className = 'vinfo'; ib.title = 'Images, Prism, details, notes, log';
+    ib.innerHTML = '<svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 8h.01"/></svg>';
+    ib.onclick = () => document.body.classList.toggle('info');
+    vb.appendChild(ib);
+  }
+  const vcard = document.querySelector('#view .vcard');
+  if (vcard) {
+    const ih = document.createElement('div');
+    ih.className = 'shandle infohandle'; ih.innerHTML = '<i></i>'; ih.title = 'Close';
+    ih.onclick = () => document.body.classList.remove('info');
+    vcard.prepend(ih);
+  }
+  MSHEET.addEventListener('change', sheetSync);
+  window.addEventListener('resize', () => { if (sheetMode()) sheetSnap(sheetSnapName); });
+  setTimeout(sheetSync, 0);
+}
 function remoteSync() {
   if (!REMOTE) return;
+  if (sheetMode()) sheetSync();
   const j = current();
   const ask = !!(j && (j.chat || []).some(m => m.role === 'confirm' && m.state === 'pending'));
   const dot = $('rtabAsk'); if (dot) dot.hidden = !ask;
@@ -3168,7 +3270,7 @@ function segDraw() { document.querySelectorAll('#vSeg [data-v]').forEach(b => b.
 $('vSeg').onclick = e => { const b = e.target.closest('[data-v]'); if (!b) return; $('vMode').value = b.dataset.v; $('vMode').dispatchEvent(new Event('change', {bubbles: true})); segDraw(); };
 segDraw();
 // top bar: library on / off, search, status pop-up
-$('menuBtn').onclick = () => document.querySelector('.app').classList.toggle('noside');
+$('menuBtn').onclick = () => { if (sheetMode()) { drawer(!document.body.classList.contains('drawer')); return; } document.querySelector('.app').classList.toggle('noside'); };
 $('bellBtn').onclick = e => { e.stopPropagation(); $('bellPop').hidden = !$('bellPop').hidden; };
 document.addEventListener('click', e => { if (!e.target.closest('.bellwrap')) $('bellPop').hidden = true; });
 // the search in the top bar: every object and asset by name or path, from anywhere in the app (Ctrl K)
