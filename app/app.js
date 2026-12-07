@@ -65,6 +65,8 @@ function ago(ms) {
 // ---------------- left: the Prism project as the library (asset folders > assets), with this app's objects on their assets
 let PLIB = {project: null, tree: null, loading: false, error: null, rev: -1}, PPROJ = null, UNITY = {project: '', ok: false, imports: {}};
 let API_KEY_SET = false;           // an Anthropic API key is saved in Settings (the key itself never reaches the page)
+let LOCAL_LLM = false;             // the local model is downloaded and on (Settings): small jobs use it
+let CTX_WARN = 120000;             // a conversation over this many tokens shows its size in colour (server chat.CTX_WARN)
 const store = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) || d; } catch (e) { return d; } };
 const closedFolders = new Set(store('mp.closed', [])), pins = new Set(store('mp.pins', []));
 let recent = store('mp.recent', []), lFilter = 'all', lGrid = localStorage.getItem('mp.grid') === '1';
@@ -1077,6 +1079,12 @@ function composerState(h, busy) {
   $('cApi').textContent = api ? 'API credits' : 'Max plan';
   $('cApi').classList.toggle('api', api);
   $('cApi').classList.toggle('nokey', api && !API_KEY_SET);
+  // how big this conversation is now: every message re-reads all of it (server.py ctx_check)
+  const ctx = h === MASTER ? h.chat_ctx : ((h.threads || []).find(t => t.id === activeTh(h)) || {}).ctx;
+  const big = ctx && ctx >= CTX_WARN;
+  $('cInfo').textContent = ctx ? `${Math.round(ctx / 1000)}k tokens` : '';
+  $('cInfo').title = ctx ? `This conversation is about ${Math.round(ctx / 1000)}k tokens; every message re-reads all of it.${big ? ' /compact shrinks it to a summary, /clear starts fresh.' : ''}` : '';
+  $('cInfo').classList.toggle('big', !!big);
 }
 async function chatSet(body) { try { await api(chatUrl('chatset'), body); refresh(); } catch (err) { alert(err.message); } }
 $('cModel').onchange = () => chatSet({model: $('cModel').value});
@@ -1324,6 +1332,12 @@ function openPrism(j) {
     <p class="err" id="pErr" style="text-align:left"></p></div>`;
   loadPrismProjects(false);
   stick = true; setTimeout(() => { $('thread').scrollTop = $('thread').scrollHeight; $('pComment').focus(); }, 30);
+  if (LOCAL_LLM) {                                   // a draft from the chat, only into an empty box
+    const box = $('pComment'); box.placeholder = 'Writing a draft from the chat…';
+    api(`/api/jobs/${j.id}/prismnote`, {}).then(r => {
+      if ($('pComment') === box && !box.value && r.comment) { box.value = r.comment; box.select(); }
+    }).catch(() => {}).finally(() => { if ($('pComment') === box) box.placeholder = 'e.g. first version, less oxide'; });
+  }
 }
 async function sendPrism(j, b) {
   const body = {project: $('pProject').value, asset_path: $('pAsset').value.trim(), product: $('pProduct').value.trim(), comment: $('pComment').value.trim(), lods: $('pLods').checked};
@@ -2202,6 +2216,7 @@ async function noteClick(e) {
   const comp = e.target.closest('.ncomp');
   const kb = e.target.closest('[data-nkind]');
   if (kb && comp) {
+    comp.dataset.kindPicked = '1';                   // the user chose the kind: the local model leaves it alone
     comp.querySelectorAll('[data-nkind]').forEach(b => b.classList.toggle('on', b === kb));
     noteDraftSet(comp.dataset.scope, comp.dataset.id, comp.querySelector('textarea').value, kb.dataset.nkind);
     return;
@@ -2221,7 +2236,9 @@ async function noteClick(e) {
       if (!text.trim()) { ta.focus(); return; }
       ta.value = '';                                   // cleared first: the list redraw keeps whatever is in the box
       noteDraftClear(scope, id);
-      try { await noteAct(scope, {action: 'add', text, kind: kindVal}); }
+      const auto = scope === 'app' && LOCAL_LLM && comp.dataset.kindPicked !== '1';   // left on the default: sort it
+      delete comp.dataset.kindPicked;
+      try { await noteAct(scope, {action: 'add', text, kind: kindVal, ...(auto ? {auto_kind: true} : {})}); if (auto) setTimeout(refresh, 4000); }
       catch (err) {
         noteDraftSet(scope, id, text, kind ? kind.nkind : '');
         const t2 = document.querySelector(`.ncomp[data-scope="${scope}"] textarea`); if (t2 && !t2.value) t2.value = text;
@@ -3214,25 +3231,41 @@ async function settingsDialog() {
   el.innerHTML = '<div class="dlgwin setdlg" role="dialog" aria-modal="true"><div class="nhead"><p class="dt">Settings</p><button class="rbtn" data-s="close" title="Close">×</button></div><div class="setbody"><div class="msg">Reading…</div></div></div>';
   document.body.appendChild(el);
   const body = el.querySelector('.setbody');
-  const close = () => { el.remove(); document.removeEventListener('keydown', key, true); };
+  let tick = null;
+  const close = () => { clearInterval(tick); el.remove(); document.removeEventListener('keydown', key, true); };
   const key = e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); } };
   document.addEventListener('keydown', key, true);
+  const localStep = L => {
+    const ins = L.install || {}, busy = ins.state === 'running';
+    const where = L.running ? (L.gpu ? 'running on the graphics card' : 'running on the processor (Blender or Painter is open)') : 'starts when needed';
+    const act = busy ? `<span>${esc(ins.detail || 'Downloading…')}</span>`
+      : !L.installed ? `<button class="btn pri" data-s="lget">Download (${Math.round(L.size_mb / 1024 * 10) / 10} GB)</button>${ins.state === 'failed' ? `<span class="cbad">${esc(ins.detail || '')}</span>` : ''}`
+      : `<label class="cswitch"><input type="checkbox" id="setLocal"${L.enabled ? ' checked' : ''}> Use it</label><span class="${L.enabled ? 'cok' : ''}">${L.enabled ? esc(where) : 'Off'}</span><button class="btn" data-s="ldel">Remove</button>`;
+    return `<div class="cstep"><b>Local model (${esc(L.model)})</b><small>A small model that runs on this PC, free and offline, for small jobs: names a new conversation tab after its first answer, sorts a new app note you leave on Bug, drafts the Prism version note. The chats stay on Claude. While Blender or Painter is open it runs on the processor, so it takes nothing from a bake.</small>
+        <div class="crow">${act}</div>${L.error && L.enabled ? `<small class="cbad">${esc(L.error)}</small>` : ''}</div>`;
+  };
   const draw = st => {
     API_KEY_SET = !!st.key_set;
-    body.innerHTML = `
+    const L = st.local || {};
+    clearInterval(tick); tick = null;
+    if ((L.install || {}).state === 'running') tick = setInterval(() => load(), 1500);
+    body.innerHTML = localStep(L) + `
       <div class="cstep"><b>Anthropic API key</b><small>Chats use your Max plan. A chat you switch to <b>API credits</b> (the button under its message box, or /api on) spends this key instead; the other chats stay on the Max plan. Make the key in the Claude Console, in the organisation that has the credits. It is kept encrypted on this PC for your Windows user and never shown again.</small>
         <div class="crow"><input id="setKey" type="password" placeholder="${st.key_set ? 'Saved · paste a new one to change it' : 'sk-ant-…'}" autocomplete="off" spellcheck="false"><button class="btn" data-s="save">Save</button>${st.key_set ? '<button class="btn" data-s="remove">Remove</button>' : ''}</div>
         <div class="crow">${st.key_set ? '<span class="cok">A key is saved</span>' : '<span class="cwarn">No key saved</span>'}</div></div>`;
   };
   const load = async body2 => {
-    try { const r = await api('/api/settings', body2 || {}); draw(r); if (body2) refresh(); }
-    catch (err) { alert(err.message); }
+    try { const r = await api('/api/settings', body2 || {}); if (document.body.contains(el)) draw(r); if (body2) refresh(); }
+    catch (err) { clearInterval(tick); alert(err.message); }
   };
   await load();
   el.addEventListener('mousedown', e => { if (e.target === el) close(); });
+  el.addEventListener('change', e => { if (e.target.id === 'setLocal') load({local: e.target.checked ? 'on' : 'off'}); });
   el.addEventListener('click', async e => {
     const b = e.target.closest('[data-s]'); if (!b) return;
     if (b.dataset.s === 'close') close();
+    else if (b.dataset.s === 'lget') load({local: 'install'});
+    else if (b.dataset.s === 'ldel' && await uiConfirm('Remove the local model?\n\nIts files (about 2.7 GB) are deleted from this PC. Download it again any time.', 'Remove')) load({local: 'remove'});
     else if (b.dataset.s === 'save') { const v = $('setKey').value.trim(); if (v) load({key: v}); }
     else if (b.dataset.s === 'remove' && await uiConfirm('Remove the API key?\n\nChats set to API credits stop until a key is saved again or they are switched back to Max.', 'Remove')) load({key: ''});
   });
@@ -3361,7 +3394,7 @@ async function refresh() {
   try {
     const st = await api('/api/state');
     $('ver').textContent = 'v' + st.version;
-    JOBS = st.jobs; loaded = true; MATP = st.material_params || {}; if (st.prices && JSON.stringify(st.prices) !== JSON.stringify(PRICES)) { PRICES = st.prices; setMode(mode); } renderSpend(st.costs_month || {}); renderCredits(st.credits); APP_NOTES = st.app_notes || []; archSet(st.archived); APP_NOTES_SHARED = !!st.app_notes_shared; renderAppNotes(); MASTER = st.master || MASTER; if (st.unity) UNITY = st.unity; if (PRISM !== (st.prism_available !== false)) { PRISM = st.prism_available !== false; keys = {}; } EXPORT_FOLDER = st.export_folder || ''; ZBRUSH = !!st.zbrush; shareDraw(st.share || {}); if (st.claude) CLAUDE = st.claude; API_KEY_SET = !!st.api_key_set; hfDirect(!!st.higgsfield_direct); chips(st); remoteBar(st.companion);
+    JOBS = st.jobs; loaded = true; MATP = st.material_params || {}; if (st.prices && JSON.stringify(st.prices) !== JSON.stringify(PRICES)) { PRICES = st.prices; setMode(mode); } renderSpend(st.costs_month || {}); renderCredits(st.credits); APP_NOTES = st.app_notes || []; archSet(st.archived); APP_NOTES_SHARED = !!st.app_notes_shared; renderAppNotes(); MASTER = st.master || MASTER; if (st.unity) UNITY = st.unity; if (PRISM !== (st.prism_available !== false)) { PRISM = st.prism_available !== false; keys = {}; } EXPORT_FOLDER = st.export_folder || ''; ZBRUSH = !!st.zbrush; shareDraw(st.share || {}); if (st.claude) CLAUDE = st.claude; API_KEY_SET = !!st.api_key_set; LOCAL_LLM = !!st.local_llm; CTX_WARN = st.ctx_warn || CTX_WARN; hfDirect(!!st.higgsfield_direct); chips(st); remoteBar(st.companion);
     if (HUNYUAN !== !!st.hunyuan || HUNYUAN_MODEL !== st.hunyuan_model) { HUNYUAN = !!st.hunyuan; HUNYUAN_MODEL = st.hunyuan_model || ''; setMode(mode); }
     if (st.prism_lib && st.prism_lib.rev !== PLIB.rev) loadLibrary(false);
     if (sel !== 'new' && sel !== 'master' && !/^(asset|cmp):/.test(sel || '') && !current()) sel = JOBS.length ? 'master' : 'new';

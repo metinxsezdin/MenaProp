@@ -646,6 +646,21 @@ full-screen sheet with a Close button. Touch targets are at least 44 × 44 px, i
 on focus, hover-only actions and double-click-only controls are replaced with single-tap controls (tooltips are hidden),
 and `visualViewport` keeps the chat composer in view above the on-screen keyboard.
 
+## Local model (small jobs, free and offline)
+
+Settings (bell menu) > **Local model**: **Download** once (about 2.6 GB, into `%LOCALAPPDATA%\PropPipeline\llm\`), then
+**Use it**. It is Qwen3.5-4B (Apache-2.0) run by llama.cpp's `llama-server` (MIT, the Vulkan build: NVIDIA, AMD and Intel
+cards); both downloads are pinned and checked against their SHA-256 (`app/localllm.py`). It does three small jobs:
+
+- names a **new conversation tab** after its first answer (a name you typed, or a rename, always wins);
+- sorts a **new app note** into Bug / Idea / Note when you leave the kind as it was (a kind you click always wins);
+- drafts the **Prism version note** in an empty Version note box (edit it before Send).
+
+The chats stay on Claude. The server starts on the first job, listens on 127.0.0.1 only and stops after 5 minutes
+without work. While **Blender or Substance Painter** runs it starts on the processor only, so it takes nothing from a
+bake (about 8 s per answer there; under a second on the graphics card). Off, or without the files, nothing changes:
+the tabs keep "Conversation 2", the notes keep the kind you set, the box stays empty. **Remove** deletes the files.
+
 ## The window
 
 The frameless window resizes from all four edges and all four corners (disabled while maximised; minimum size 900 × 620,

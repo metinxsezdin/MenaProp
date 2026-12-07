@@ -294,14 +294,51 @@ class SlashLocal(unittest.TestCase):
     def test_settings_keeps_the_key_secret(self):
         try:
             r = server.app_settings({'key': self.KEY})
-            self.assertEqual(r, {'key_set': True})                       # the key never goes back to the page
+            self.assertTrue(r['key_set'])
+            self.assertNotIn(self.KEY, json.dumps(r))                    # the key never goes back to the page
             self.assertNotIn(self.KEY, json.dumps(server.settings_get()))  # encrypted on disk
             self.assertEqual(server.anthropic_key(), self.KEY)
             with self.assertRaises(ValueError):
                 server.app_settings({'key': 'not a key'})
-            self.assertEqual(server.app_settings({'key': ''}), {'key_set': False})
+            self.assertFalse(server.app_settings({'key': ''})['key_set'])
         finally:
             server.anthropic_key('')
+
+    def test_only_the_pipeline_mcp_servers_stay(self):
+        seen = [{'name': n, 'status': 'connected'} for n in (
+            'claude.ai Higgsfield', 'claude.ai PubMed', 'claude.ai Claude Docs', 'tripo', 'prism', 'unity-mcp', 'pencil',
+            'plugin:cloudflare:cloudflare', 'unreal-mcp')]
+        denied = chat.mcp_denied(seen)
+        self.assertEqual(set(denied), {'mcp__claude_ai_PubMed', 'mcp__claude_ai_Claude_Docs', 'mcp__pencil',
+                                       'mcp__plugin_cloudflare_cloudflare', 'mcp__unreal-mcp'})
+        self.assertEqual(chat.mcp_denied([]), ())                     # nothing known yet: nothing extra denied
+
+    def test_servers_seen_once_stay_denied(self):
+        listing = ('Checking MCP server health…\n\n'
+                   'claude.ai PubMed: https://pubmed.mcp.claude.com/mcp - √ Connected\n'
+                   'claude.ai Higgsfield: https://mcp.higgsfield.ai/mcp - √ Connected\n'
+                   'unity-mcp: C:\\Users\\x\\.unity/relay\\relay_win.exe --mcp - - Not checked (folder not trusted)\n'
+                   'tripo: https://msapi.tripo3d.ai/mcp (HTTP) - √ Connected\n'
+                   'pencil: C:\\Program Files\\Pen\\mcp.exe --app desktop - - Not checked\n')
+        self.assertEqual(chat.mcp_list_names(listing),
+                         ['claude.ai PubMed', 'claude.ai Higgsfield', 'unity-mcp', 'tripo', 'pencil'])
+        with mock.patch.dict(chat.INFO, {'mcp_servers': [], 'mcp_seen': []}), \
+                mock.patch.object(chat, 'INFO_FILE', os.path.join(_TMP, 'claude_info_test.json')):
+            chat.mcp_seen_add(chat.mcp_list_names(listing))
+            self.assertEqual(set(chat.mcp_denied()), {'mcp__claude_ai_PubMed', 'mcp__pencil'})   # a session that saw none
+
+    def test_long_conversation_is_said_once(self):
+        said = []
+        self.assertEqual(server.ctx_check(None, {'ctx': 50000}, said.append), 50000)
+        self.assertEqual(said, [])
+        self.assertEqual(server.ctx_check(50000, {'ctx': chat.CTX_WARN + 1}, said.append), chat.CTX_WARN + 1)
+        self.assertEqual(len(said), 1)
+        self.assertIn('/compact', said[0])
+        server.ctx_check(chat.CTX_WARN + 1, {'ctx': chat.CTX_WARN + 9000}, said.append)    # still big: not again
+        self.assertEqual(len(said), 1)
+        self.assertIsNone(server.ctx_check(chat.CTX_WARN + 9000, {'ctx': None}, said.append))   # after /compact
+        server.ctx_check(None, {'ctx': chat.CTX_WARN + 1}, said.append)                     # big again later: once more
+        self.assertEqual(len(said), 2)
 
     def test_settings_not_allowed_through_the_tunnel(self):
         self.assertFalse(server.remote.allowed('POST', '/api/settings'))

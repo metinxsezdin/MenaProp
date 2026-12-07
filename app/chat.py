@@ -398,7 +398,7 @@ def run_master_turn(text, jobs, material_params, runs_dir, session, on_progress,
 
 
 # What the installed Claude Code offers (from the init event of the last turn): slash commands, model, MCP servers.
-INFO = {'slash_commands': [], 'model': None, 'mcp_servers': [], 'version': None}
+INFO = {'slash_commands': [], 'model': None, 'mcp_servers': [], 'version': None, 'mcp_seen': []}
 INFO_FILE = os.path.join(os.environ.get('LOCALAPPDATA', os.path.expanduser('~')), 'PropPipeline', 'app', 'claude_info.json')
 try:                                           # remembered between launches, so the slash menu is full at once
     with open(INFO_FILE, encoding='utf-8') as _f:
@@ -460,13 +460,57 @@ do not try Gemini again in this turn: do the work yourself, and tell the user in
 available.""" % (agy.replace('\\', '/'), AGY_MODEL)
 
 
+# MCP servers in the chats (2026-12-07): only these stay; every other server this user has (claude.ai connectors such
+# as PubMed, other tools' servers) is denied as a whole, so its tool names do not ride along in every call. Measured:
+# with tool search on, an unused server still adds its tool names (~1-11k tokens per call, depending on which servers
+# finished connecting first). Names as Claude Code writes them in tool names (mcp__<name>__<tool>).
+CHAT_MCP = ('tripo', 'claude_ai_Higgsfield', 'prism', 'unity-mcp')
+CTX_WARN = 120000                  # a conversation this big gets a /compact hint (Lantern_1 reached 148k in 13 messages)
+
+
+def mcp_name(server):
+    """Claude Code's form of a server name in tool names ('claude.ai Higgsfield' -> 'claude_ai_Higgsfield')."""
+    return re.sub(r'[^A-Za-z0-9_-]', '_', str(server or ''))
+
+
+def mcp_denied(servers=None):
+    """mcp__<server> for every server ever seen (INFO['mcp_seen']: kept across sessions, since a session reports only the
+    servers that answered while it started) that the chats do not need."""
+    names = {mcp_name(s.get('name')) for s in (INFO.get('mcp_servers') if servers is None else servers) or [] if s.get('name')}
+    if servers is None:
+        names |= set(INFO.get('mcp_seen') or [])
+    return tuple('mcp__' + n for n in sorted(names - set(CHAT_MCP)) if n)
+
+
+def mcp_seen_add(names):
+    """Remember server names (from a session's init event or `claude mcp list`)."""
+    new = sorted(set(INFO.get('mcp_seen') or []) | {mcp_name(n) for n in names if n})
+    if new != INFO.get('mcp_seen'):
+        INFO['mcp_seen'] = new
+        try:
+            with open(INFO_FILE, 'w', encoding='utf-8') as f:
+                json.dump(INFO, f)
+        except OSError:
+            pass
+
+
+def mcp_list_names(text):
+    """Server names from `claude mcp list` (lines 'name: url-or-command - status')."""
+    return [m.group(1).strip() for m in re.finditer(r'(?m)^(.+?): \S.* - ', text or '')]
+
+
+def _ctx(usage):
+    u = usage or {}
+    return (u.get('input_tokens') or 0) + (u.get('cache_creation_input_tokens') or 0) + (u.get('cache_read_input_tokens') or 0)
+
+
 def _claude(exe, msg, system, schema, cwd, session, on_progress, opts, timeout_s):
     """Run one headless Claude Code turn with the full tool set (see FULL_TOOLS_RULES).
     opts: model, effort, mode, raw (no state/schema: slash commands), on_proc, on_tool. Returns (output dict, session id, meta)."""
     opts = opts or {}
     mode = opts.get('mode') if opts.get('mode') in MODES else 'bypassPermissions'
     cmd = [exe, '-p', msg, '--output-format', 'stream-json', '--verbose', '--permission-mode', mode,
-           '--disallowedTools', ','.join(PAID_TOOLS + tuple(opts.get('disallow') or ())),
+           '--disallowedTools', ','.join(PAID_TOOLS + mcp_denied() + tuple(opts.get('disallow') or ())),
            '--append-system-prompt', system + FULL_TOOLS_RULES + gemini_rules(machine.find_agy(), machine.agy_quota())]
     if not opts.get('raw'):
         cmd += ['--json-schema', json.dumps(schema)]
@@ -483,7 +527,7 @@ def _claude(exe, msg, system, schema, cwd, session, on_progress, opts, timeout_s
         opts['on_proc'](p)
     timer = threading.Timer(timeout_s, p.kill)
     timer.start()
-    result, texts, compacted = None, [], False
+    result, texts, compacted, ctx = None, [], False, 0
     try:
         for line in p.stdout:
             try:
@@ -494,13 +538,17 @@ def _claude(exe, msg, system, schema, cwd, session, on_progress, opts, timeout_s
             if e.get('type') == 'system' and e.get('subtype') == 'init':
                 INFO.update(slash_commands=e.get('slash_commands') or INFO['slash_commands'], model=e.get('model'),
                             mcp_servers=[{'name': m.get('name'), 'status': m.get('status')} for m in e.get('mcp_servers') or []],
-                            version=e.get('claude_code_version'))
+                            version=e.get('claude_code_version'),
+                            mcp_seen=sorted(set(INFO.get('mcp_seen') or []) |
+                                            {mcp_name(m.get('name')) for m in e.get('mcp_servers') or [] if m.get('name')} |
+                                            {t.split('__')[1] for t in e.get('tools') or [] if t.startswith('mcp__') and t.count('__') >= 2}))
                 try:
                     with open(INFO_FILE, 'w', encoding='utf-8') as f:
                         json.dump(INFO, f)
                 except OSError:
                     pass
             elif e.get('type') == 'assistant':
+                ctx = _ctx(e.get('message', {}).get('usage')) or ctx          # the conversation's size at the last call
                 for c in e.get('message', {}).get('content', []):
                     if c.get('type') == 'tool_use':
                         name = c.get('name') or ''
@@ -521,9 +569,10 @@ def _claude(exe, msg, system, schema, cwd, session, on_progress, opts, timeout_s
             raise RuntimeError('stopped')
         raise RuntimeError('Claude did not reply (%s)' % (p.stderr.read() or '').strip()[-200:])
     if compacted and opts.get('raw'):          # /compact has no text of its own
-        return {'reply': 'Conversation compacted: older messages are now a summary.'}, session, {'ms': result.get('duration_ms') or 0, 'turns': 0, 'model': INFO.get('model')}
+        return {'reply': 'Conversation compacted: older messages are now a summary.'}, session, {
+            'ms': result.get('duration_ms') or 0, 'turns': 0, 'model': INFO.get('model'), 'ctx': None}
     meta = {'ms': result.get('duration_ms') or 0,
-            'turns': result.get('num_turns') or 0, 'model': INFO.get('model')}
+            'turns': result.get('num_turns') or 0, 'model': INFO.get('model'), 'ctx': ctx or None}
     out = result.get('structured_output')
     if not isinstance(out, dict):
         text = result.get('result') or '\n\n'.join(texts)

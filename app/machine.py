@@ -732,6 +732,11 @@ def tripo_state():
     p = _claude(['mcp', 'list'], 90)
     if p is None:
         return 'unknown'
+    try:                                       # every server of this user, so the chats can leave out the ones they
+        import chat                            # do not need (chat.mcp_denied), also those that connect late
+        chat.mcp_seen_add(chat.mcp_list_names(p.stdout))
+    except Exception:  # noqa: BLE001  a check of Tripo must not fail on this
+        pass
     line = next((l for l in p.stdout.splitlines() if l.lower().startswith('tripo')), '')
     return 'connected' if 'Connected' in line or '✓' in line or '√' in line else ('needs-login' if line else 'missing')
 

@@ -2,6 +2,29 @@
  "about": "What's new, newest first. Shown once after an update (the versions newer than settings.json whatsnew_seen); the version number in the top bar and the bell open it again. A tip's target is a CSS selector the Show me button points at; how says where to find it when it is not on the screen.",
  "versions": [
   {
+   "version": "0.33.8",
+   "tips": [
+    {
+     "title": "Local model for small jobs",
+     "text": "Settings (bell menu) > Local model: download it once (about 2.6 GB), then turn it on. It runs on this PC, free and offline: it names a new conversation tab after its first answer, sorts a new app note you leave on Bug, and drafts the Prism version note. The chats stay on Claude. While Blender or Painter is open it runs on the processor, so it takes nothing from a bake.",
+     "target": "#bellBtn",
+     "how": "Bell menu, Settings…, Local model."
+    },
+    {
+     "title": "Lighter chats",
+     "text": "The chats now carry only the MCP servers MenaProp needs (Tripo, Higgsfield, Prism, Unity), so every message is a few thousand tokens smaller. Under the message box you see how big the conversation is; past 120k tokens it turns orange and the chat suggests /compact or /clear once.",
+     "target": "#cInfo",
+     "how": "Under the message box, on the right."
+    },
+    {
+     "title": "More models",
+     "text": "The model menu has Opus plan (Opus while planning, Sonnet to run) and Default (your account's default). /model also takes a full model name and the 1M context form, e.g. sonnet[1m].",
+     "target": "#cModel",
+     "how": "The model menu under the message box."
+    }
+   ]
+  },
+  {
    "version": "0.33.7",
    "tips": [
     {

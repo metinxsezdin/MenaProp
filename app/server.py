@@ -51,6 +51,8 @@ import hunyuan3d  # noqa: E402
 import higgsfield_mcp  # noqa: E402
 import notes_plan  # noqa: E402
 import remote  # noqa: E402
+import localllm  # noqa: E402
+import localjobs  # noqa: E402
 import unity_agent  # noqa: E402
 import machine  # noqa: E402
 import shared  # noqa: E402
@@ -1813,13 +1815,57 @@ def anthropic_key(key=None):
 
 
 def app_settings(d):
-    """Settings page: save or remove the API key. Answers only whether a key is saved."""
+    """Settings page: the API key (save / remove; only whether one is saved goes back) and the local model
+    (local: install | on | off | remove)."""
     if 'key' in d:
         k = str(d.get('key') or '').strip()
         if k and not re.fullmatch(r'sk-ant-[A-Za-z0-9_\-]{20,250}', k):
             raise ValueError('That does not look like an Anthropic API key (it starts with sk-ant-).')
         anthropic_key(k)
-    return {'key_set': bool(anthropic_key())}
+    a = d.get('local')
+    if a == 'install':
+        localllm.install()
+        settings_set(local_llm=True)
+    elif a in ('on', 'off'):
+        settings_set(local_llm=a == 'on')
+        if a == 'off':
+            localllm.stop()
+    elif a == 'remove':
+        settings_set(local_llm=False)
+        localllm.remove()
+    elif a is not None:
+        raise ValueError('unknown local model action')
+    return {'key_set': bool(anthropic_key()), 'local': localllm.public(settings_get().get('local_llm'))}
+
+
+# ---- the local model's small jobs (app/localllm.py, app/localjobs.py): each in the background, never blocking
+def local_on():
+    return bool(settings_get().get('local_llm')) and localllm.installed()
+
+
+def local_title(j, th):
+    """Name a conversation (tab) after its first answer, unless the user named it meanwhile."""
+    title = localjobs.tab_title([m for m in thread_messages(j, th) if m.get('role') in ('user', 'assistant')])
+    ts = list(j.get('threads') or [])
+    if title and any(x['id'] == th and x.get('auto_title') for x in ts):
+        update(j, threads=[dict(x, title=title, auto_title=False) if x['id'] == th else x for x in ts])
+
+
+def local_note_kind(nid, text, kind):
+    """Sort a new app note the user did not sort; a kind the user set later wins."""
+    k = localjobs.note_kind(text)
+    cur = next((n for n in app_notes(force=True) if n.get('id') == nid), None)
+    if k and cur and cur.get('kind') == kind and k != kind:
+        NOTES_CACHE.update(t=time.time(), path=app_notes_path(),
+                           notes=notes.change(app_notes_path(), {'action': 'edit', 'id': nid, 'text': cur['text'], 'kind': k},
+                                              shared.me()))
+
+
+def local_comment(j):
+    """A Prism version note drafted from the object's chat (the Send to Prism form asks for it)."""
+    if not local_on():
+        return {'comment': None}
+    return {'comment': localjobs.publish_comment([m for m in j.get('chat') or [] if m.get('role') in ('user', 'assistant')])}
 
 
 def prism_python():
@@ -2986,7 +3032,8 @@ THREAD_MAX = 12
 
 
 def threads_of(j):
-    return [{'id': 'main', 'title': 'Main', 'session': j.get('chat_session'), 'rev': j.get('chat_rev')}] + list(j.get('threads') or [])
+    return [{'id': 'main', 'title': 'Main', 'session': j.get('chat_session'), 'rev': j.get('chat_rev'),
+             'ctx': j.get('chat_ctx')}] + list(j.get('threads') or [])
 
 
 def thread_get(j, th):
@@ -2997,9 +3044,9 @@ def thread_get(j, th):
 
 
 def thread_set(j, th, **kw):
-    """session / rev of a conversation (Main keeps the old fields chat_session / chat_rev)."""
+    """session / rev / ctx of a conversation (Main keeps the old fields chat_session / chat_rev / chat_ctx)."""
     if (th or 'main') == 'main':
-        update(j, **{{'session': 'chat_session', 'rev': 'chat_rev'}[k]: v for k, v in kw.items()})
+        update(j, **{{'session': 'chat_session', 'rev': 'chat_rev', 'ctx': 'chat_ctx'}[k]: v for k, v in kw.items()})
         return
     ts = [dict(x, **kw) if x['id'] == th else x for x in j.get('threads') or []]
     update(j, threads=ts)
@@ -3113,6 +3160,8 @@ def threads_act(j, d):
             raise ValueError('An object can have %d conversations at most; delete one first.' % THREAD_MAX)
         t = {'id': 't' + uuid.uuid4().hex[:6], 'title': title or 'Conversation %d' % (len(ts) + 2), 'session': None,
              'rev': None, 't': now_ms()}
+        if not title:
+            t['auto_title'] = True                # the local model may name it after its first answer (local_title)
         update(j, threads=ts + [t])
         return {'ok': True, 'id': t['id'], 'threads': [{'id': x['id'], 'title': x['title']} for x in threads_of(j)]}
     th = str(d.get('id') or '')
@@ -3124,7 +3173,7 @@ def threads_act(j, d):
             raise ValueError('Give it a name.')
         if th == 'main':
             raise ValueError('Main keeps its name.')
-        update(j, threads=[dict(x, title=title) if x['id'] == th else x for x in ts])
+        update(j, threads=[dict(x, title=title, auto_title=False) if x['id'] == th else x for x in ts])
     elif a == 'delete':
         if j['id'] in CHAT_BUSY and THREAD_TURN.get(j['id']) == th:
             raise ValueError('Claude is replying in it; stop it first.')
@@ -3147,7 +3196,7 @@ def thread_clear(j, th):
             j['chat'] = [m for m in j.get('chat') or [] if m.get('th') or m.get('role') not in ('user', 'assistant', 'note')]
         else:
             j['chat'] = [m for m in j.get('chat') or [] if m.get('th') != th]
-    thread_set(j, th, session=None, rev=None)
+    thread_set(j, th, session=None, rev=None, ctx=None)
     if (th or 'main') == 'main':
         update(j, chat_usage=None)
     transcript_write(j, th)
@@ -3406,6 +3455,16 @@ def chat_options(holder, key, on_tool, raw):
             'on_proc': lambda p: CHAT_PROCS.__setitem__(key, p), 'stopped': lambda: key in CHAT_STOPPED}
 
 
+def ctx_check(before, meta, note):
+    """After a turn: the conversation's size now (meta ctx; None after /compact). Says once, when it first goes over
+    chat.CTX_WARN, that /compact (or /clear) would make every next message cheaper. Returns the size to keep."""
+    now = meta.get('ctx')
+    if now and now >= chat.CTX_WARN and not (before and before >= chat.CTX_WARN):
+        note('This conversation is long now (about %dk tokens): every message re-reads all of it. Type /compact to '
+             'shrink it to a summary (Claude keeps the gist), or /clear to start fresh.' % (now // 1000))
+    return now
+
+
 def usage_add(holder, meta):
     u = dict(holder.get('chat_usage') or {'ms': 0, 'turns': 0, 'messages': 0})
     u.pop('cost', None)              # no money figure: the chats run on the claude.ai subscription, not the API
@@ -3572,9 +3631,12 @@ def chat_turn(j, text, full=None, model=None, th='main'):
                     'you can look at the results and answer, but material changes, reruns and new models cannot run here: '
                     'do not propose those actions; say that the user can use "Work on it here" in the object menu.)\n\n' % j['home']) + said
         reply, actions, session, meta = chat.run_turn(view, said, MATERIAL_PARAMS, progress, opts)
-        thread_set(j, th, **({'session': session} if session else {}), rev=chat.CAP_REV)   # the update notes were told
+        ctx = ctx_check(t.get('ctx'), meta, lambda s: chat_add(j, 'note', s, th=th))
+        thread_set(j, th, **({'session': session} if session else {}), rev=chat.CAP_REV, ctx=ctx)   # the update notes were told
         update(j, chat_usage=usage_add(j, meta))
         chat_add(j, 'assistant', reply or '(empty reply)', tools=trace[-40:], model=meta.get('model'))
+        if th != 'main' and t.get('auto_title') and local_on():
+            threading.Thread(target=local_title, args=(j, th), daemon=True).start()
         rig_register(j, started)
         apply_actions(j, actions)
         return reply, actions
@@ -3602,8 +3664,9 @@ def chat_stop(key):
 # ------------------------------------------------------------------ master chat (sees every object; object chats are its agents)
 MASTER_FILE = os.path.join(APP_DIR, 'master.json')
 MASTER = {'chat': [], 'session': None, 'busy': False, 'thinking': None, 'trace': [],
-          'chat_model': None, 'chat_effort': None, 'chat_mode': None, 'chat_billing': None, 'chat_usage': None}
-MASTER_KEEP = ('session', 'chat_model', 'chat_effort', 'chat_mode', 'chat_billing', 'chat_usage')
+          'chat_model': None, 'chat_effort': None, 'chat_mode': None, 'chat_billing': None, 'chat_usage': None,
+          'chat_ctx': None}
+MASTER_KEEP = ('session', 'chat_model', 'chat_effort', 'chat_mode', 'chat_billing', 'chat_usage', 'chat_ctx')
 
 
 def master_load():
@@ -3678,6 +3741,7 @@ def master_turn(text):
         reply, dels, session, meta = chat.run_master_turn(text, jobs, MATERIAL_PARAMS, runs, MASTER['session'], progress, opts)
         if session:
             MASTER['session'] = session
+        MASTER['chat_ctx'] = ctx_check(MASTER.get('chat_ctx'), meta, lambda s: master_add('note', s))
         MASTER['chat_usage'] = usage_add(MASTER, meta)
         master_add('assistant', reply or '(empty reply)', tools=trace[-40:], model=meta.get('model'))
         if dels:
@@ -3718,7 +3782,7 @@ def master_set(k, v):
 
 
 def master_clear():
-    MASTER.update(chat=[], session=None, chat_usage=None)
+    MASTER.update(chat=[], session=None, chat_usage=None, chat_ctx=None)
     master_save()
 
 
@@ -4966,7 +5030,12 @@ def app_plan_act(d):
 def app_notes_change(d):
     if str(d.get('action') or '').startswith('plan'):
         return app_plan_act(d)
+    before = {n.get('id') for n in app_notes(force=True)} if d.get('action') == 'add' and d.get('auto_kind') else None
     NOTES_CACHE.update(t=time.time(), path=app_notes_path(), notes=notes.change(app_notes_path(), d, shared.me()))
+    if before is not None and local_on():                 # the user left the kind as it was: the local model sorts it
+        new = next((n for n in NOTES_CACHE['notes'] if n.get('id') not in before), None)
+        if new:
+            threading.Thread(target=local_note_kind, args=(new['id'], new['text'], new.get('kind')), daemon=True).start()
     return {'notes': NOTES_CACHE['notes'], 'shared': bool(SHARE['on'] and SHARE['dir'])}
 
 
@@ -5233,7 +5302,7 @@ def public(j):
         if rel and os.path.isfile(os.path.join(j['out_dir'], rel)):
             files[key] = rel.replace('\\', '/')
     pl = parts.load(parts.pdir(j['out_dir']))
-    d['threads'] = [{'id': t['id'], 'title': t['title']} for t in threads_of(j)]
+    d['threads'] = [{'id': t['id'], 'title': t['title'], 'ctx': t.get('ctx')} for t in threads_of(j)]
     d['parts'] = [{'name': x['name'], 'kind': x.get('kind'), 'label': x.get('label'), 'by': x.get('by'),
                    'file': 'parts/' + x['file']} for x in pl]
     d['files'] = files
@@ -5425,8 +5494,11 @@ class Handler(BaseHTTPRequestHandler):
                                     'master': {'chat': MASTER['chat'][-100:], 'busy': MASTER['busy'],
                                                'thinking': MASTER['thinking'], 'trace': MASTER['trace'],
                                                'chat_model': MASTER['chat_model'], 'chat_effort': MASTER['chat_effort'],
-                                               'chat_mode': MASTER['chat_mode'], 'chat_billing': MASTER['chat_billing']},
+                                               'chat_mode': MASTER['chat_mode'], 'chat_billing': MASTER['chat_billing'],
+                                               'chat_ctx': MASTER.get('chat_ctx')},
+                                    'ctx_warn': chat.CTX_WARN,
                                     'api_key_set': bool(settings_get().get('anthropic_key')),
+                                    'local_llm': local_on(),
                                     'claude': dict(chat.INFO, models=chat.MODELS, model_labels=chat.LABELS, efforts=chat.EFFORTS),
                                     'higgsfield_direct': higgsfield_mcp.connected(),
                                     'credits': credits.public(tripo_base(), list(COSTS)), 'prices': credits.PRICES,
@@ -5741,6 +5813,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(200, {'ok': True})
                 if act == 'threads':                  # the object's conversations (tabs): add, rename, delete
                     return self._send(200, threads_act(j, d))
+                if act == 'prismnote':                # the local model's draft of the Prism version note (or none)
+                    return self._send(200, local_comment(j))
                 if act == 'confirm':
                     msg = next((c for c in j.get('chat', []) if c.get('id') == d.get('msg_id') and c.get('role') == 'confirm'), None)
                     if not msg or msg.get('state') != 'pending':
@@ -5951,9 +6025,11 @@ def start():
     COMPANION_PORT[0] = port
     threading.Thread(target=companion_start, daemon=True).start()
     threading.Thread(target=companion_loop, daemon=True).start()
+    threading.Thread(target=localllm.idle_loop, daemon=True).start()
 
     def stop():
         remote.tunnel_stop()
+        localllm.stop()
         srv.shutdown()
         for p in list(PROCS.values()) + list(UNITY_PROCS.values()):
             kill_tree(p)
