@@ -3000,6 +3000,16 @@ function sheetSync() {
   sheetSnap(sheetSnapName);
 }
 function drawer(open) { document.body.classList.toggle('drawer', !!open); }
+// Back (the Android app's back gesture asks this first): close what is open, innermost first; false = nothing was open
+window.mpBack = () => {
+  const fv = $('fv');
+  if (fv && !fv.hidden) { if (window.viewer) window.viewer.full(false); return true; }
+  const dlg = document.querySelector('.dlg'); if (dlg) { dlg.remove(); return true; }
+  if (document.body.classList.contains('drawer')) { drawer(false); return true; }
+  if (document.body.classList.contains('info')) { document.body.classList.remove('info'); return true; }
+  if (sheetMode() && !document.body.classList.contains('no3d') && sheetSnapName !== 'peek') { sheetSnap('peek'); return true; }
+  return false;
+};
 if (REMOTE) {
   const chatEl = document.querySelector('.chat');
   const handle = document.createElement('div');

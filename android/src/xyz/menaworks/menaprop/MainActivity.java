@@ -93,19 +93,40 @@ public class MainActivity extends Activity {
             pushInsets();
             return in;
         });
+        // the side edges' back gesture would leave the app while rotating the model or opening the objects drawer:
+        // Android lets an app keep up to 200 dp of each side edge for itself; the middle of both edges is kept
+        web.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> keepEdges(r - l, b - t));
         setContentView(web);
         lightBars();
         if (saved != null) web.restoreState(saved);
         else web.loadUrl(homeUrl());
     }
 
-    /** Dark icons on the light page. */
+    void keepEdges(int w, int h) {
+        float d = getResources().getDisplayMetrics().density;
+        int band = Math.min(h, (int) (200 * d)), edge = (int) (32 * d), top = Math.max(0, (h - band) / 2);
+        java.util.List<android.graphics.Rect> rects = new java.util.ArrayList<>();
+        rects.add(new android.graphics.Rect(0, top, edge, top + band));
+        rects.add(new android.graphics.Rect(w - edge, top, w, top + band));
+        web.setSystemGestureExclusionRects(rects);
+    }
+
+    /** Dark icons on the light page, and no navigation bar (the gesture line at the bottom): it shows for a moment
+     *  when swiped up from the bottom edge and hides again. The status bar (clock, battery) stays. */
     void lightBars() {
         WindowInsetsController c = getWindow().getInsetsController();
         if (c != null) {
             int light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
             c.setSystemBarsAppearance(light, light);
+            c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+            c.hide(WindowInsets.Type.navigationBars());
         }
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean focus) {
+        super.onWindowFocusChanged(focus);
+        if (focus) lightBars();                            // back from another app or a dialog: hide it again
     }
 
     /** The system bars' and the display cutout's sizes, as CSS variables the page uses for its padding. */
@@ -133,10 +154,16 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** Back closes what is open on the page first (the drawer, the panel, the open chat, the full viewer); only
+     *  then it goes back a page, and at the first page it leaves the app. */
     @Override
     public void onBackPressed() {
-        if (web != null && web.canGoBack()) web.goBack();
-        else super.onBackPressed();
+        if (web == null) { super.onBackPressed(); return; }
+        web.evaluateJavascript("(window.mpBack && window.mpBack()) ? 'y' : 'n'", res -> {
+            if (res != null && res.contains("y")) return;
+            if (web.canGoBack()) web.goBack();
+            else finish();
+        });
     }
 
     /** A long press on the page's empty corner is not needed: the address is changed from the menu key or here. */
