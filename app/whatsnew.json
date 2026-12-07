@@ -2,6 +2,16 @@
  "about": "What's new, newest first. Shown once after an update (the versions newer than settings.json whatsnew_seen); the version number in the top bar and the bell open it again. A tip's target is a CSS selector the Show me button points at; how says where to find it when it is not on the screen.",
  "versions": [
   {
+   "version": "0.34.2",
+   "tips": [
+    {
+     "title": "Companion: the tunnel finds the app on any port",
+     "text": "The app takes the first free port (8765, 8766, ...). The tunnel in Cloudflare points at the port the app had the day it was set up, so when the app got another one every request was \"Bad gateway\". Now the app reads the tunnel's port and listens there too.",
+     "how": "Nothing to change in Cloudflare."
+    }
+   ]
+  },
+  {
    "version": "0.34.1",
    "tips": [
     {

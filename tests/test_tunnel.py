@@ -84,5 +84,63 @@ class OneTunnel(unittest.TestCase):
         self.assertFalse(alive(child), 'cloudflared outlived the app')
 
 
+class TunnelPort(unittest.TestCase):
+    """The tunnel was made when the app had port 8766; later the app got 8765 and every request was "Bad gateway".
+    The app reads the tunnel's target port from cloudflared and listens there too."""
+    CFG = {'config': {'ingress': [{'hostname': 'mp1.menaworks.xyz', 'service': 'http://localhost:8766'},
+                                  {'hostname': '', 'service': 'http_status:404'}]}}
+
+    def test_target_port_is_read(self):
+        import server
+        self.assertEqual(server.companion_target(self.CFG), 8766)
+        self.assertEqual(server.companion_target(self.CFG, 'MP1.menaworks.xyz'), 8766)
+        self.assertIsNone(server.companion_target(self.CFG, 'other.example.com'))
+        self.assertIsNone(server.companion_target({'config': {'ingress': [{'service': 'https://example.com'}]}}))
+        self.assertIsNone(server.companion_target({}))
+
+    def test_the_app_also_listens_on_the_tunnels_port(self):
+        import json
+        import socket
+        import threading
+        import urllib.request
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        import server
+
+        def free():
+            s = socket.socket()
+            s.bind(('127.0.0.1', 0))
+            p = s.getsockname()[1]
+            s.close()
+            return p
+        target = free()
+        cfg = {'config': {'ingress': [{'hostname': '', 'service': 'http://localhost:%d' % target}]}}
+
+        class Metrics(BaseHTTPRequestHandler):            # cloudflared's metrics server, /config
+            def do_GET(self):
+                b = json.dumps(cfg).encode()
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b)
+
+            def log_message(self, *a):
+                pass
+        ms = ThreadingHTTPServer(('127.0.0.1', 0), Metrics)
+        threading.Thread(target=ms.serve_forever, daemon=True).start()
+        old = server.COMPANION_PORT[0]
+        server.COMPANION_PORT[0] = 1
+        try:
+            server.companion_bridge('2026-12-07T20:37:40Z INF Starting metrics server on 127.0.0.1:%d/metrics' % ms.server_address[1])
+            self.assertIn(target, server.BRIDGES)
+            with urllib.request.urlopen('http://127.0.0.1:%d/' % target, timeout=5) as r:
+                self.assertEqual(r.status, 200)                        # the app's page, on the tunnel's port
+        finally:
+            server.COMPANION_PORT[0] = old
+            b = server.BRIDGES.pop(target, None)
+            if b:
+                b.shutdown()
+                b.server_close()
+            ms.shutdown()
+
+
 if __name__ == '__main__':
     unittest.main()

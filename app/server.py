@@ -5249,6 +5249,51 @@ def companion_apk():
     return None
 
 
+BRIDGES = {}                              # extra port -> server: the port the tunnel was set up with, when this app has another
+
+
+def companion_target(config, host=''):
+    """The localhost port Cloudflare sends this PC's address to (cloudflared's /config: the tunnel's ingress). None when
+    it is not a local http address."""
+    rules = ((config or {}).get('config') or {}).get('ingress') or []
+    for r in rules:
+        if host and r.get('hostname') and r['hostname'].lower() != host.lower():
+            continue
+        m = re.fullmatch(r'https?://(?:localhost|127\.0\.0\.1):(\d+)/?', str(r.get('service') or ''))
+        if m:
+            return int(m.group(1))
+    return None
+
+
+def companion_bridge(line):
+    """cloudflared's metrics address shows up in its log: read the tunnel's target port there and, when it is not the
+    port this app got (the first free one of 8765-8784: 8765 was taken the day the tunnel was made, so Cloudflare says
+    8766, and later the app got 8765 -> every request "Bad gateway"), listen on that port too. Nothing to change in
+    Cloudflare, whichever port it was set up with."""
+    m = re.search(r'metrics server on (127\.0\.0\.1:\d+)', line)
+    if not m:
+        return
+    port = None
+    for _ in range(30):                   # the tunnel's settings come from Cloudflare a few seconds after the start
+        try:
+            with urllib.request.urlopen('http://%s/config' % m.group(1), timeout=5) as r:
+                port = companion_target(json.loads(r.read().decode('utf-8')), companion_settings().get('host') or '')
+        except (OSError, ValueError):
+            pass
+        if port:
+            break
+        time.sleep(1)
+    if not port or port == COMPANION_PORT[0] or port in BRIDGES:
+        return
+    try:
+        srv = Server(('127.0.0.1', port), Handler)
+    except OSError as e:
+        remote.TUNNEL['error'] = 'The tunnel sends to port %d, which another program uses (%s).' % (port, e)
+        return
+    BRIDGES[port] = srv
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+
 def companion_start():
     """Run the tunnel when the companion is on and everything for it is there (at start and after a change)."""
     c = companion_settings()
@@ -5260,7 +5305,8 @@ def companion_start():
     tok = companion_token()
     if tok and os.path.isfile(CLOUDFLARED):
         try:
-            remote.tunnel_start(CLOUDFLARED, tok)
+            remote.tunnel_start(CLOUDFLARED, tok, on_line=lambda ln: 'metrics server' in ln and threading.Thread(
+                target=companion_bridge, args=(ln,), daemon=True).start())
         except ValueError as e:
             remote.TUNNEL.update(state='off', error=str(e))
     companion_pcs(announce=True)
@@ -6117,6 +6163,8 @@ def start():
         remote.tunnel_stop()
         localllm.stop()
         srv.shutdown()
+        for b in list(BRIDGES.values()):
+            b.shutdown()
         for p in list(PROCS.values()) + list(UNITY_PROCS.values()):
             kill_tree(p)
         try:
