@@ -1,5 +1,6 @@
 # PBR preview of a prop with its Unity textures (asset chat, 2026-12-05).
-# blender -b --factory-startup --python preview_pbr.py -- <model.fbx|glb> <out_prefix> <albedo.png> <metallic_smoothness.png> <normal.png>
+# blender -b --factory-startup --python preview_pbr.py -- <model.fbx|glb> <out_prefix> <albedo.png> <metallic_smoothness.png> <normal.png> [<part.glb> ...]
+# Parts (glass, ...) keep their own material and do not move the camera. PREVIEW_SHOTS: front,persp; PREVIEW_SIZE: 1100.
 # MetallicSmoothness: metallic in R, smoothness in A (Unity URP). Normal is OpenGL. Lit by Blender's bundled studio HDRI.
 # This is a Blender EEVEE look, not Unity URP: use it to judge the material, not final lighting.
 import math, os, sys
@@ -30,6 +31,8 @@ nt.links.new(nm.outputs["Normal"], bsdf.inputs["Normal"])
 for o in meshes:
     o.data.materials.clear(); o.data.materials.append(mat)
     for p in o.data.polygons: p.use_smooth = True
+for part in sys.argv[sys.argv.index("--") + 6:]:
+    bpy.ops.import_scene.gltf(filepath=part)
 world = bpy.data.worlds.new("w"); sc.world = world; world.use_nodes = True
 wn = world.node_tree; env = wn.nodes.new("ShaderNodeTexEnvironment")
 # Light: one of Blender's bundled HDRIs (PREVIEW_HDRI, default below) plus a soft key light, so silver reads like Painter's viewport.
@@ -49,12 +52,14 @@ for eng in ("BLENDER_EEVEE", "BLENDER_EEVEE_NEXT", "CYCLES"):
         pass
 if sc.render.engine == "CYCLES": sc.cycles.samples = 32
 sc.render.film_transparent = True
-sc.render.resolution_x = sc.render.resolution_y = 1100
+sc.render.resolution_x = sc.render.resolution_y = int(os.environ.get("PREVIEW_SIZE", "1100"))
+shots = os.environ.get("PREVIEW_SHOTS", "front,persp").split(",")
 cam = bpy.data.objects.new("cam", bpy.data.cameras.new("cam")); sc.collection.objects.link(cam); sc.camera = cam
 cam.data.type = "ORTHO"
 ax = min(range(3), key=lambda i: size[i])            # the parts sheet faces its thinnest axis
 d = Vector((0, 0, 0)); d[ax] = -1.0 if ax == 1 else 1.0
 def shot(direction, center, scale, name):
+    if name not in shots: return
     cam.location = center + direction.normalized() * max(size) * 3
     cam.rotation_euler = (center - cam.location).to_track_quat("-Z", "Y").to_euler()
     cam.data.ortho_scale = scale

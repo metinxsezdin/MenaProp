@@ -765,6 +765,74 @@ function candDialog(j) {
     q('#cdFaces input').focus();
   });
 }
+// "Work on it here…": what comes from the object's backup on the project drive, and how big it is. The object itself
+// always comes; its versions (with a small picture each) and the Painter project are picked. null: nothing happens.
+function bringDialog(j) {
+  return new Promise(done => {
+    const el = document.createElement('div');
+    el.className = 'dlg';
+    el.innerHTML = `<div class="dlgwin cdlg brdlg" role="dialog" aria-modal="true"><p class="dt">Work on "${esc(j.name)}" on this computer?</p>
+      <div class="brbody"><p class="dd2">Looking at its backup on the project drive…</p></div>
+      <div class="db"><span class="brsum"></span><button type="button" class="hbtn" data-x="no">Cancel</button><button type="button" class="cta" data-x="yes" disabled>Bring it here</button></div></div>`;
+    document.body.appendChild(el);
+    const q = s => el.querySelector(s), yes = q('[data-x=yes]');
+    let plan = null, over = false;
+    const end = v => { if (over) return; over = true; el.classList.add('out'); document.removeEventListener('keydown', key, true); setTimeout(() => el.remove(), 160); done(v); };
+    const picked = () => [...el.querySelectorAll('[data-bv]:checked')].map(c => +c.dataset.bv);
+    const painter = () => !!(q('#brSpp') && q('#brSpp').checked);
+    const sum = () => {
+      const files = {}, on = new Set(picked());         // a file that several chosen versions share is copied once
+      plan.versions.forEach(v => { if (on.has(v.n)) Object.assign(files, v.files); });
+      const b = Object.values(files).reduce((a, x) => a + x, plan.object + (painter() ? plan.painter : 0));
+      q('.brsum').innerHTML = `<b>${sizeText(b)}</b> to copy`;
+      const all = q('[data-x=all]'); if (all) all.textContent = on.size === plan.versions.length ? 'None' : 'All';
+    };
+    const ok = () => { if (yes.disabled) return; end(plan.backup ? {versions: picked(), painter: painter()} : {ask: true}); };
+    const key = e => {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); end(null); }
+      else if (e.key === 'Enter' && !(e.target.closest && e.target.closest('[data-x]'))) { e.preventDefault(); e.stopPropagation(); ok(); }
+    };
+    document.addEventListener('keydown', key, true);
+    el.addEventListener('mousedown', e => { if (e.target === el) end(null); });
+    el.addEventListener('change', () => plan && sum());
+    el.addEventListener('click', e => {
+      const b = e.target.closest('[data-x]'); if (!b) return;
+      if (b.dataset.x === 'no') return end(null);
+      if (b.dataset.x === 'yes') return ok();
+      const on = picked().length !== plan.versions.length;
+      el.querySelectorAll('[data-bv]').forEach(c => { c.checked = on; });
+      sum();
+    });
+    q('[data-x=no]').focus();
+    const when = t => new Date(t).toLocaleString('en-GB', {day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'});
+    const own = v => Object.values(v.files).reduce((a, x) => a + x, 0);
+    (async () => {
+      try { plan = await api(`/api/jobs/${j.id}/takeover`, {action: 'plan'}); }
+      catch (err) { if (!over) q('.brbody').innerHTML = `<p class="dd2">${esc(err.message)}</p>`; return; }
+      if (over) return;
+      const after = `After that, ${esc(plan.home)} can only read and chat until it takes the object back.`;
+      if (!plan.backup) {
+        q('.brbody').innerHTML = `<p class="dd2">It has no backup on the project drive yet, so ${esc(plan.home)} is asked to hand it over; MenaProp must be open there. ${after}</p>`;
+        yes.textContent = 'Ask for it'; yes.disabled = false; yes.focus(); return;
+      }
+      q('.brbody').innerHTML = `<p class="dd2">It comes from its backup on the project drive (${ago(plan.t)}, from ${esc(plan.from || plan.home)}). ${after}</p>
+        <div class="brrow fix"><input type="checkbox" checked disabled><span><b>The object</b><small>Its current result, HD model and bakes: what it needs to work here</small></span><em>${sizeText(plan.object)}</em></div>
+        ${plan.painter === null ? '' : `<label class="brrow"><input type="checkbox" id="brSpp"><span><b>Painter project</b><small>Only for "Open in Painter"; if you leave it, it comes by itself then</small></span><em>${sizeText(plan.painter)}</em></label>`}
+        <div class="brhead">Versions <small>the ones you leave stay on the drive; History brings them later</small>${plan.versions.length > 1 ? '<button type="button" class="link" data-x="all">All</button>' : ''}</div>
+        <div class="brlist">${plan.versions.map((v, i) => `<label class="brrow"><input type="checkbox" data-bv="${v.n}"${i ? '' : ' checked'}><span class="brpic" data-bp="${v.n}"></span>
+          <span><b>v${String(v.n).padStart(3, '0')}</b>${v.pinned ? ' <span class="htag pin">Kept</span>' : ''}<span class="brl">${esc(v.label)}</span><small>${esc(BY[v.by] || v.by || '')} · ${when(v.t)}</small></span>
+          <em${own(v) ? '' : ' title="Its files are the same as the object’s current result, or here already"'}>${own(v) ? sizeText(own(v)) : 'No extra'}</em></label>`).join('') || '<p class="dd2">It has no versions yet.</p>'}</div>`;
+      yes.disabled = false; sum(); yes.focus();
+      for (const v of plan.versions) {                  // the small pictures, one after the other: the list does not wait
+        if (over) return;
+        try {
+          const r = await api(`/api/jobs/${j.id}/takeover`, {action: 'thumb', n: v.n}), p = q(`[data-bp="${v.n}"]`);
+          if (r.file && p) p.innerHTML = `<img src="${fileUrl(j, r.file)}" alt="">`;
+        } catch (err) { /* no picture: the row stays without one */ }
+      }
+    })();
+  });
+}
 function prismCard(m) {
   const r = m.prism || {};
   return `<div class="note">Sent to Prism: <b>${esc(r.project)}</b> · ${esc(r.asset_path)} · ${esc(r.product)} <b>${esc(r.version)}</b></div>`;
@@ -942,7 +1010,9 @@ function renderHead(j) {
   if (canRerun && !j.away && (f.glb || f.maps)) items.push(`<button data-act="candidates"${j.cand_busy ? ' disabled' : ''}>${j.cand_busy ? 'Making candidates…' : 'Low-poly candidates…'}</button>`);
   if (canRerun && !j.away && f.maps) items.push('<button data-act="variants" title="New objects from this one, each with another material (clean, worn, a saved look…); no credits">Variations…</button>');
   if (canRerun && !j.away && (f.glb || f.maps)) items.push(`<button data-act="rig"${j.chat_busy ? ' disabled' : ''}>${j.rig ? 'Rig again…' : 'Rig…'}</button>`);
-  if (j.away) items.push(`<button data-act="takeover"${j.asked || j.busy_on ? ' disabled' : ''}>${j.asked ? 'Asked: waiting for ' + esc(j.home) : 'Work on it here…'}</button>`);
+  if (j.away && j.taking) items.push('<button disabled>Bringing it here…</button>');
+  else if (j.away && j.asked_me) items.push(`<button data-act="takestop" title="It is asked to hand this object over as soon as MenaProp is open there">Asked ${esc(j.home)}: take it back</button>`);
+  else if (j.away) items.push(`<button data-act="takeover"${j.asked || j.busy_on ? ' disabled' : ''}>${j.asked ? 'Asked: waiting for ' + esc(j.home) : 'Work on it here…'}</button>`);
   if (canRerun && (Object.keys(j.tripo || {}).length || j.hunyuan || j.mode === 'files')) items.push('<button data-act="rerun">Run again without credits</button>');
   if (canRerun && !j.away && j.mode === 'tripo' && (j.provider || 'tripo') === 'tripo' && (j.tripo || {}).hd_model_id)
     items.push(`<button data-act="texpick" title="Pick an image (the source image's references, any Higgsfield image, a file); a card then asks before the paid Tripo job">Texture from another image…</button>`);
@@ -954,7 +1024,7 @@ function renderHead(j) {
   if (!running(j)) items.push('<button data-act="delete" title="Only from this computer’s list: its files, Prism and Unity stay">Remove from list</button>');
   if (!running(j)) items.push('<button class="danger" data-act="deleteall" title="Prism, Unity and the app; asks for its name first">Delete everywhere…</button>');
   return `${f.input ? `<img src="${fileUrl(j, f.input)}" alt="">` : ''}
-    <div><div class="n">${esc(j.name)}${arch ? ' <span class="archtag" title="Hidden in the list and in Prism">Archived</span>' : ''}</div><div class="s">${esc(statusText(j))}${j.busy_on ? ` · in use on ${esc(j.busy_on.who)} (${esc(j.busy_on.what)})` : j.takeover && j.takeover.from === 'backup' ? ' · bringing its files from the drive backup…' : j.away ? ` · working files on ${esc(j.home)}${j.asked ? ' · asked to bring them here' : ''}` : j.asked ? ` · ${esc(j.asked)} asked for it` : ''}${backupText(j)}</div></div>
+    <div><div class="n">${esc(j.name)}${arch ? ' <span class="archtag" title="Hidden in the list and in Prism">Archived</span>' : ''}</div><div class="s">${esc(statusText(j))}${j.busy_on ? ` · in use on ${esc(j.busy_on.who)} (${esc(j.busy_on.what)})` : j.taking ? ` · bringing it here, ${sizeText(j.taking.done)} of ${sizeText(j.taking.total)} <button class="link" data-act="takestop"${j.taking.stop ? ' disabled' : ''}>${j.taking.stop ? 'Stopping…' : 'Stop'}</button>` : j.away ? ` · working files on ${esc(j.home)}${j.asked ? ' · asked to bring them here' : ''}` : j.asked ? ` · ${esc(j.asked)} asked for it` : ''}${backupText(j)}</div></div>
     <span class="sp"></span>
     ${cloudIcon(j, true)}
     ${f.glb || REMOTE ? '<button class="hbtn only-narrow" data-act="view3d">3D</button>' : ''}
@@ -1251,10 +1321,12 @@ const onAct = async e => {
   if (act === 'rigview') { if (!RIGVIEW.has(j.id)) $('vRig').click(); return; }
   if (act === 'rigclips') { rigClipsDialog(j); return; }
   if (act === 'takeover') {
-    if (!await uiConfirm(`Work on "${j.name}" on this computer?\n\nIts working files (HD model, Painter project, bakes) come from its backup on the project drive, which ${j.home} keeps up to date after every change: ${j.home} does not need to be on. (An object without a backup yet: ${j.home} is asked to hand it over and needs MenaProp open.) It can take a minute or two. After that, ${j.home} can only read and chat until it takes the object back.`, 'Bring it here')) return;
-    try { const r = await api(`/api/jobs/${j.id}/takeover`, {}); stick = true; refresh(); if (r.note) alert(r.note); } catch (err) { alert(err.message); }
+    const req = await bringDialog(j);                  // nothing is copied before its "Bring it here"
+    if (!req) return;
+    try { const r = await api(`/api/jobs/${j.id}/takeover`, Object.assign({action: 'bring'}, req)); stick = true; refresh(); if (req.ask && r.note) alert(r.note); } catch (err) { alert(err.message); }
     return;
   }
+  if (act === 'takestop') { b.disabled = true; try { await api(`/api/jobs/${j.id}/takeover`, {action: 'stop'}); refresh(); } catch (err) { alert(err.message); } return; }
   if (act === 'candidates') {
     const req = await candDialog(j);
     if (!req) return;
@@ -2368,6 +2440,7 @@ function renderHistory(j) {
   const pane = $('histpanel');
   if (REMOTE) { pane.innerHTML = '<div class="empty">The history is on the PC.</div>'; return; }
   if (!j) { pane.innerHTML = '<div class="empty">Select an object</div>'; return; }
+  if (j.away) { keys.hist = null; pane.innerHTML = `<div class="empty">The history is on ${esc(j.home)}. "Work on it here…" in the object's menu shows its versions and brings the ones you pick.</div>`; return; }
   if (vtab === 'history') histLoad(j);
   const d = HIST.for === j.id ? HIST.data : null, busy = running(j) || j.status === 'queued';
   const parts = j.parts || [];
@@ -2385,7 +2458,7 @@ function renderHistory(j) {
       ${v.thumb ? `<img src="${fileUrl(j, v.thumb)}" alt="" loading="lazy" data-zoom>` : '<span class="ph"></span>'}
       <div class="hmeta"><div><b>v${String(v.n).padStart(3, '0')}</b>${v.current ? ' <span class="htag">In use</span>' : ''}${v.pinned ? ' <span class="htag pin">Kept</span>' : ''}</div>
         <div class="hlabel">${esc(v.label)}</div><small>${esc(BY[v.by] || v.by || '')} · ${ago(v.t)} · <span title="What this version added to the history; files it shares with other versions are kept once">+${sizeText(v.size)}</span></small></div>
-      <div class="hacts"><button class="btn" data-hview="${v.n}" title="Show it in the 3D view (made on the first look, a few seconds)">View</button>${v.current ? '' : `<button class="btn${CMPV && CMPV.n === v.n ? ' on' : ''}" data-hcmp="${v.n}" title="Beside the version in use, in the same 3D view (same light and turntable)">${CMPV && CMPV.n === v.n ? 'Comparing' : 'Compare'}</button>`}${v.current ? '' : `<button class="btn" data-hrestore="${v.n}"${busy ? ' disabled' : ''} title="Make it the object's result again (the current one stays in the history)">Bring back</button>`}
+      <div class="hacts">${v.here === false ? `<button class="btn" data-hfetch="${v.n}" title="This version stayed on the project drive when the object came here"${v.fetch === null ? ' disabled' : ''}>${v.fetch === null ? 'On the project drive (not connected)' : 'Bring from the drive · ' + sizeText(v.fetch)}</button>` : `<button class="btn" data-hview="${v.n}" title="Show it in the 3D view (made on the first look, a few seconds)">View</button>${v.current ? '' : `<button class="btn${CMPV && CMPV.n === v.n ? ' on' : ''}" data-hcmp="${v.n}" title="Beside the version in use, in the same 3D view (same light and turntable)">${CMPV && CMPV.n === v.n ? 'Comparing' : 'Compare'}</button>`}${v.current ? '' : `<button class="btn" data-hrestore="${v.n}"${busy ? ' disabled' : ''} title="Make it the object's result again (the current one stays in the history)">Bring back</button>`}`}
         <button class="link" data-hpin="${v.n}" data-on="${v.pinned ? 0 : 1}" title="${v.pinned ? 'Let it go when it gets old' : 'Never remove it'}">${v.pinned ? 'Unpin' : 'Pin'}</button></div></div>`).join('')}</div>
     <div class="hfoot">The newest ${d.keep} versions and the pinned ones are kept. The history takes ${sizeText(d.disk || 0)}: a file that did not change is kept once, so a change that leaves the model and its maps as they were adds almost nothing.${d.freed ? ` ${sizeText(d.freed)} freed just now.` : ''}</div>`;
   pane.innerHTML = ph + body;
@@ -2414,6 +2487,9 @@ $('histpanel').addEventListener('click', async e => {
       b.disabled = true; b.textContent = 'Bringing back…';
       HIST.data = await api(`/api/jobs/${j.id}/versions`, {action: 'restore', n}); HIST.for = j.id;
       viewOld(null); stick = true; await refresh();
+    } else if (b.dataset.hfetch) {
+      b.disabled = true; b.textContent = 'Bringing…';
+      HIST.data = await api(`/api/jobs/${j.id}/versions`, {action: 'fetch', n: +b.dataset.hfetch}); HIST.for = j.id; keys.hist = null; renderHistory(j);
     } else if (b.dataset.hpin) {
       HIST.data = await api(`/api/jobs/${j.id}/versions`, {action: 'pin', n: +b.dataset.hpin, on: b.dataset.on === '1'}); HIST.for = j.id; keys.hist = null; renderHistory(j);
     } else if ('padd' in b.dataset) {

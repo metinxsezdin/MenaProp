@@ -10,7 +10,8 @@
 # What never goes there: sign-ins and keys, the per-machine config. An object opened on another computer is
 # "partial": you can read and continue its chat, see the results, send it to Prism or export it; "Work on it here"
 # takes the working files from full/ (the backup, 2026-12-06: the home computer need not be on) and makes this
-# computer its home.
+# computer its home. Only what is needed comes (2026-12-08): the object itself (HD model, low, maps, bakes), the chosen
+# versions of its history and, when asked for, the Painter project. The rest stays in full/ and can be brought later.
 # No locking exists on a synced drive: one file per object, the newer record wins, and busy.json tells the others.
 # Standard library only. server.py owns the job list; this module only reads and writes the shared folder.
 import glob
@@ -19,6 +20,8 @@ import os
 import re
 import shutil
 import time
+
+import versions
 
 RECORD = ('id', 'name', 'mode', 'status', 'step', 'error', 'created', 'updated', 'finished', 'settings', 'provider',
           'prism_asset', 'image', 'chat', 'chat_session', 'chat_rev', 'threads', 'chat_model', 'chat_effort', 'chat_mode', 'chat_billing', 'chat_usage',
@@ -255,6 +258,17 @@ def history_block(chat, limit=6000):
 SKIP_DIRS = ('attempts', '__pycache__', 'old')
 
 
+def is_cache(rel):
+    """Big files that are made again when needed: Painter's copy of the HD mesh, the viewer's GLBs of old versions."""
+    r = rel.replace('\\', '/')
+    return r.endswith('.assbin') or r.startswith('versions/store/view_')
+
+
+def painter_rel(name):
+    """The bake's Painter project: 200-300 MB, read only by "Open in Painter" and made again by every bake."""
+    return 'substance/%s.spp' % name
+
+
 def _json(path):
     try:
         with open(path, encoding='utf-8') as f:
@@ -290,8 +304,9 @@ def working_files(out_dir):
     for dirpath, dirs, files in os.walk(out_dir):
         dirs[:] = [d for d in dirs if d not in SKIP_DIRS]
         for f in files:
-            if not f.endswith('.part'):
-                out.append(os.path.relpath(os.path.join(dirpath, f), out_dir))
+            r = os.path.relpath(os.path.join(dirpath, f), out_dir)
+            if not f.endswith('.part') and not is_cache(r):
+                out.append(r)
     return out
 
 
@@ -316,6 +331,15 @@ def handover(sdir):
     return _json(os.path.join(sdir, 'handover.json'))
 
 
+def left_there(out_dir, name):
+    """What an object on this computer may have only in its backup on the drive: the files of versions that were not
+    brought, and the Painter project."""
+    out = {'versions/store/' + f for v in versions.load(out_dir) for f in versions.missing(out_dir, v)}
+    if not os.path.isfile(os.path.join(out_dir, painter_rel(name))):
+        out.add(painter_rel(name))
+    return sorted(out)
+
+
 def backup(j, sdir, upd):
     """The object's whole working folder, mirrored into <sdir>/full on the drive (only files that changed are copied;
     files that are gone here go there too). backup.json says when, for which record ('upd' = the object's 'updated'),
@@ -330,6 +354,12 @@ def backup(j, sdir, upd):
         keep.add(os.path.normcase(r))
         n += 1
         size += os.path.getsize(src)
+    for r in left_there(j['out_dir'], j['name']):          # not brought to this computer: the drive has the only copy
+        p = os.path.join(base, r)
+        if os.path.isfile(p):
+            keep.add(os.path.normcase(os.path.normpath(r)))
+            n += 1
+            size += os.path.getsize(p)
     for dirpath, _dirs, files in os.walk(base):            # mirror: what was removed here goes from the copy too
         for f in files:
             p = os.path.join(dirpath, f)
@@ -355,24 +385,152 @@ def _write(path, data):
     os.replace(tmp, path)
 
 
-def take_over(sdir, out_dir, keep=False):
-    """New home: bring the working files in, then remove them from the drive (keep=True: they stay there as the
-    object's backup). Returns how many files came."""
-    base, n = os.path.join(sdir, 'full'), 0
+SAME_SIZE = 1 << 20
+
+
+class Stopped(Exception):
+    """The user stopped bringing the object; nothing of it changed."""
+
+
+def bring_plan(sdir, out_dir, name):
+    """What can be brought from the object's backup on the drive, and how many bytes each piece copies (files that are
+    here already cost nothing, nor do a version's files that are the same as the object's current result):
+    {'object': {rel: bytes}, 'painter': {rel: bytes}, 'versions': [newest first: {n, t, label, by, kind, pinned, parts,
+    fp, files: {rel: bytes}}], 'same': {stored rel: result rel}}. Only names, sizes and index.json are read."""
+    base = os.path.join(sdir, 'full')
+    have = {}
     for dirpath, _dirs, files in os.walk(base):
         for f in files:
-            if f.endswith('.part'):
-                continue
-            src = os.path.join(dirpath, f)
-            dst = os.path.join(out_dir, os.path.relpath(src, base))
-            _copy_newer(src, dst)
-            if not os.path.isfile(dst) or os.path.getsize(dst) != os.path.getsize(src):
-                raise OSError('could not copy %s' % os.path.relpath(src, base))
-            n += 1
-    if not keep:
-        shutil.rmtree(base, ignore_errors=True)
+            p = os.path.join(dirpath, f)
+            r = os.path.relpath(p, base).replace('\\', '/')
+            if not f.endswith(('.part', '.tmp')) and not is_cache(r):
+                have[r] = os.stat(p)
+
+    def cost(r):
+        try:
+            st = os.stat(os.path.join(out_dir, r))
+            # times differ on a synced drive even for the same file. A stored version file is named by its content, and
+            # a big PNG of the same size to the byte is the same picture. Not a GLB or FBX: a sculpt that keeps the maps
+            # moves the points and leaves the size as it was
+            if st.st_size == have[r].st_size and (st.st_mtime >= have[r].st_mtime - 1 or r.startswith('versions/store/')
+                                                  or st.st_size >= SAME_SIZE and r.endswith('.png')):
+                return 0
+        except OSError:
+            pass
+        return have[r].st_size
+
+    plan = {'object': {}, 'painter': {}, 'versions': [], 'same': {}}
+    for r in have:
+        if r == painter_rel(name):
+            plan['painter'][r] = cost(r)
+        elif not r.startswith('versions/store/') and r != 'versions/index.json':
+            plan['object'][r] = cost(r)
+    now = {k: os.path.relpath(p, base).replace('\\', '/') for k, p in versions._files(base, name).items()}
+    for v in reversed(versions.load(base)):
+        files = {}
+        for f, k in versions.stored(v).items():
+            r = 'versions/store/' + f
+            if r not in have:
+                break                                    # not whole on the drive (the backup is behind): not offered
+            files[r] = cost(r)
+            twin = now.get(k) or 'parts/' + k
+            if files[r] and twin in have and have[twin].st_size == have[r].st_size:
+                plan['same'][r], files[r] = twin, 0
+        else:
+            if files:
+                plan['versions'].append(dict({k: v.get(k) for k in ('n', 't', 'label', 'by', 'kind', 'fp')},
+                                             pinned=bool(v.get('pinned')), parts=versions.has_parts(v), files=files))
+    return plan
+
+
+def bring_list(plan, pick=None, painter=False):
+    """{rel: bytes} of a choice; a file that several versions share is there once. pick None: the newest version."""
+    files = dict(plan['object'], **(plan['painter'] if painter else {}))
+    for i, v in enumerate(plan['versions']):
+        if (i == 0) if pick is None else v['n'] in pick:
+            files.update(v['files'])
+    return files
+
+
+def _fetch(sdir, out_dir, rel):
+    src, dst = os.path.join(sdir, 'full', rel), os.path.join(out_dir, rel)
+    _copy_newer(src, dst)
+    if not os.path.isfile(dst) or os.path.getsize(dst) != os.path.getsize(src):
+        raise OSError('could not copy %s' % rel)
+
+
+def bring(sdir, out_dir, name, pick=None, painter=False, step=None):
+    """Bring the object from its backup on the drive: the object itself, the versions whose numbers are in pick (None:
+    the newest one) and the Painter project when asked for. The whole list of versions comes along; the files of the
+    others stay on the drive, like the backup itself. step(bytes so far) is called between files and may raise
+    Stopped. Returns how many files came."""
+    plan = bring_plan(sdir, out_dir, name)
+    todo, done = bring_list(plan, pick, painter), 0
+    for r, size in todo.items():                         # the object's own files first: a version may have the same ones
+        if step:
+            step(done)
+        twin, dst = plan['same'].get(r), os.path.join(out_dir, r)
+        if not size and not twin:                        # here already (or empty)
+            if not os.path.isfile(dst):
+                _fetch(sdir, out_dir, r)
+        elif twin and os.path.isfile(os.path.join(out_dir, twin)) \
+                and versions.sha1(os.path.join(out_dir, twin)) == os.path.splitext(os.path.basename(r))[0]:
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            shutil.copyfile(os.path.join(out_dir, twin), dst + '.tmp')
+            os.replace(dst + '.tmp', dst)
+        else:
+            _fetch(sdir, out_dir, r)
+        done += size
+    if step:
+        step(done)
+    if os.path.isfile(os.path.join(sdir, 'full', 'versions', 'index.json')):
+        _fetch(sdir, out_dir, 'versions/index.json')     # last: a stopped copy leaves no half history
     try:
         os.remove(os.path.join(sdir, 'handover.json'))
     except OSError:
         pass
-    return n
+    return len(todo)
+
+
+def fetch_size(sdir, out_dir, v):
+    """How much bringing version v from the drive copies, or None when its files are not there (the drive is away)."""
+    try:
+        return sum(os.path.getsize(os.path.join(sdir, 'full', 'versions', 'store', f)) for f in versions.missing(out_dir, v))
+    except OSError:
+        return None
+
+
+def fetch_version(sdir, out_dir, n):
+    """A version that was left on the drive: its files come now. Returns the bytes."""
+    v = next((x for x in versions.load(out_dir) if x['n'] == n), None)
+    if not v:
+        raise ValueError('There is no version v%03d.' % n)
+    need, size = versions.missing(out_dir, v), 0
+    if any(not os.path.isfile(os.path.join(sdir, 'full', 'versions', 'store', f)) for f in need):
+        raise ValueError('The files of version v%03d are not on the project drive.' % n)
+    for f in need:
+        _fetch(sdir, out_dir, 'versions/store/' + f)
+        size += os.path.getsize(os.path.join(versions.store(out_dir), f))
+    return size
+
+
+def renamed(sdir, out_dir, old, new):
+    """The object got a new name: a Painter project that is only on the drive takes it too, or the next backup would
+    not know it."""
+    if on_drive(sdir, painter_rel(old)) and not os.path.isfile(os.path.join(out_dir, painter_rel(new))):
+        try:
+            os.replace(os.path.join(sdir, 'full', painter_rel(old)), os.path.join(sdir, 'full', painter_rel(new)))
+        except OSError:
+            pass
+
+
+def on_drive(sdir, rel):
+    return bool(sdir) and os.path.isfile(os.path.join(sdir, 'full', rel))
+
+
+def fetch_painter(sdir, out_dir, name):
+    """The Painter project that was left on the drive comes now. False when it is here already or not there."""
+    if os.path.isfile(os.path.join(out_dir, painter_rel(name))) or not on_drive(sdir, painter_rel(name)):
+        return False
+    _fetch(sdir, out_dir, painter_rel(name))
+    return True

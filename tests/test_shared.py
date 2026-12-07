@@ -14,6 +14,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_app  # noqa: E402,F401
 import server  # noqa: E402
 import shared  # noqa: E402
+import versions  # noqa: E402
 
 
 def make_job(tmp, name='lamp1', jid='a1b2c3d4e5'):
@@ -107,7 +108,7 @@ class SharedTests(unittest.TestCase):
             shared.clear_busy(sdir)
         self.assertFalse(os.path.isfile(os.path.join(sdir, 'busy.json')))
 
-    def test_working_files_go_to_the_asker_and_leave_the_drive(self):
+    def test_working_files_go_to_the_asker_and_stay_as_its_backup(self):
         j = make_job(self.tmp)
         os.makedirs(os.path.join(j['out_dir'], 'substance', 'attempts', 'old1'))
         open(os.path.join(j['out_dir'], 'substance', 'attempts', 'old1', 'junk.png'), 'w').close()
@@ -125,9 +126,9 @@ class SharedTests(unittest.TestCase):
         self.assertEqual(shared.handover(sdir)['to'], 'PC-B / y')
         self.assertTrue(os.path.isfile(os.path.join(sdir, 'full', 'source', 'lamp1_high_src.glb')))
         there = os.path.join(self.tmp, 'pc_b', 'lamp1_tripo')
-        self.assertEqual(shared.take_over(sdir, there), 4)
+        self.assertEqual(shared.bring(sdir, there, j['name']), 4)
         self.assertTrue(os.path.isfile(os.path.join(there, 'source', 'lamp1_high_src.glb')))
-        self.assertFalse(os.path.exists(os.path.join(sdir, 'full')))                         # the drive is small again
+        self.assertTrue(os.path.isdir(os.path.join(sdir, 'full')))                           # its backup stays
         self.assertIsNone(shared.handover(sdir))
 
     def test_conflict_copies_of_a_synced_drive_are_not_taken(self):
@@ -219,6 +220,7 @@ class ServerSharingTests(unittest.TestCase):
                 mock.patch.object(server, 'chat_note', lambda j, t: j['chat'].append({'role': 'note', 'text': t})):
             note = server.takeover_ask(b)
         self.assertIn('from its backup', note)
+        self.assertEqual(server.TAKING, {})
         self.assertEqual(b['home'], shared.me())
         self.assertTrue(os.path.isfile(os.path.join(there, 'source', 'lamp1_high_src.glb')))
         self.assertTrue(os.path.isdir(os.path.join(sdir, 'full')))                       # the backup stays on the drive
@@ -274,6 +276,229 @@ class ServerSharingTests(unittest.TestCase):
             server.chat_turn(j, 'hello again')
         self.assertEqual(seen['session'], j['chat_session'])
         self.assertEqual(seen['text'], 'hello again')
+
+
+class Now:
+    """A thread that runs at once."""
+    def __init__(self, target, args=(), daemon=None):
+        self.t, self.a = target, args
+
+    def start(self):
+        self.t(*self.a)
+
+
+class BringTests(unittest.TestCase):
+    """"Work on it here" (2026-12-08): the size is shown before anything is copied, only the chosen versions come, the
+    rest stays on the drive and is not lost there, and every version has a small picture."""
+    def setUp(self):
+        from PIL import Image
+        self.tmp = tempfile.mkdtemp(prefix='menaprop_bring_')
+        self.drive = os.path.join(self.tmp, 'drive')
+        os.makedirs(self.drive)
+        self.home = h = make_job(self.tmp)
+        self.sdir = os.path.join(self.drive, h['id'])
+        out = h['out_dir']
+        self.write(out, 'substance/lamp1.spp', 'p' * 5000)
+        self.write(out, 'lamp1_high.assbin', 'c' * 4000)
+        for i, col in enumerate(('red', 'green', 'blue'), 1):                                # v1..v3, each with its own maps
+            for k in ('AlbedoTransparency', 'MetallicSmoothness'):
+                self.write(out, 'substance/lamp1_%s.png' % k, k + str(i) * (1000 + i))
+            Image.new('RGBA', (1100, 1100), col).save(os.path.join(out, 'lamp1_preview_persp.png'))
+            versions.snapshot(out, 'lamp1', 'Change %d' % i)
+        with mock.patch.object(shared, 'me', lambda: 'PC-A / x'):
+            shared.backup(h, self.sdir, h['updated'])
+        self.there = os.path.join(self.tmp, 'pc_b', 'lamp1_tripo')
+        os.makedirs(self.there)
+        self.b = dict(h, out_dir=self.there, home='PC-A / x', chat=[], log=[])
+        self.patches = [mock.patch.object(server, 'save_jobs', lambda: None), mock.patch.dict(server.SHARE, {'on': True, 'dir': self.drive}),
+                        mock.patch.object(server.threading, 'Thread', Now)]
+        for p in self.patches:
+            p.start()
+
+    def tearDown(self):
+        for p in self.patches:
+            p.stop()
+        server.TAKING.clear()
+
+    @staticmethod
+    def write(out, rel, text):
+        with open(os.path.join(out, rel), 'w') as f:
+            f.write(text)
+
+    def has(self, rel):
+        return os.path.isfile(os.path.join(self.there, rel))
+
+    def test_looking_at_the_size_and_saying_no_changes_nothing(self):
+        """The bug: the copy started first and its size was told afterwards; the object was here and the menu item gone."""
+        p = server.takeover_act(self.b, {'action': 'plan'})
+        self.assertTrue(p['backup'])
+        self.assertEqual([v['n'] for v in p['versions']], [3, 2, 1])
+        self.assertEqual(p['painter'], 5000)
+        self.assertGreater(p['object'], 2000)
+        self.assertEqual(os.listdir(self.there), [])                                         # nothing was copied
+        pub = server.public(self.b)
+        self.assertEqual((self.b['home'], pub['away'], pub['asked'], pub['taking'], self.b.get('takeover')),
+                         ('PC-A / x', True, '', None, None))                                 # the menu item stays as it was
+
+    def test_only_the_chosen_versions_come(self):
+        server.takeover_act(self.b, {'action': 'bring', 'versions': [1], 'painter': False})
+        self.assertFalse(server.away(self.b))
+        for f in ('lamp1_low.fbx', 'substance/lamp1_AlbedoTransparency.png', 'source/lamp1_high_src.glb'):
+            self.assertTrue(self.has(f), f)                                                  # the current result and its sources
+        self.assertFalse(self.has('substance/lamp1.spp'))
+        self.assertFalse(self.has('lamp1_high.assbin'))                                      # Painter makes it again
+        vs = versions.load(self.there)
+        self.assertEqual([(v['n'], bool(versions.missing(self.there, v))) for v in vs], [(1, False), (2, True), (3, True)])
+        with self.assertRaises(ValueError) as e:
+            versions.get(self.there, 2)
+        self.assertIn('project drive', str(e.exception))
+        rows = {v['n']: v for v in server.versions_act(self.b, {'action': 'list'})['versions']}
+        self.assertEqual((rows[1]['here'], rows[2]['here'], rows[3]['current']), (True, False, True))
+        self.assertEqual(rows[1]['fetch'], 0)
+        self.assertGreater(rows[2]['fetch'], 2000)
+        with mock.patch.dict(server.SHARE, {'on': False}):
+            self.assertIsNone(next(v for v in server.versions_act(self.b, {'action': 'list'})['versions'] if v['n'] == 2)['fetch'])
+        self.assertIn('versions/thumbs/', rows[2]['thumb'])                                  # seen without its files
+        self.assertIn('stayed on the drive', self.b['chat'][-1]['text'])
+
+    def test_what_stayed_on_the_drive_survives_the_next_backup_and_can_come_later(self):
+        server.takeover_act(self.b, {'action': 'bring', 'versions': [3]})
+        size = shared.backup_info(self.sdir)['bytes']
+        shared.backup(self.b, self.sdir, 9999)                                               # this computer mirrors its folder now
+        self.assertEqual(shared.backup_info(self.sdir)['bytes'], size)
+        self.assertTrue(shared.on_drive(self.sdir, 'substance/lamp1.spp'))
+        rows = server.versions_act(self.b, {'action': 'fetch', 'n': 1})['versions']
+        self.assertEqual({v['n']: v['here'] for v in rows}, {1: True, 2: False, 3: True})
+        self.assertEqual(versions.get(self.there, 1)['label'], 'Change 1')
+        self.assertTrue(shared.fetch_painter(self.sdir, self.there, 'lamp1'))
+        self.assertTrue(self.has('substance/lamp1.spp'))
+        versions._save(self.there, [v for v in versions.load(self.there) if v['n'] != 2])    # v2 left the history: gone there too
+        gone = [f for f in os.listdir(os.path.join(self.sdir, 'full', 'versions', 'store'))]
+        shared.backup(self.b, self.sdir, 10000)
+        self.assertLess(len(os.listdir(os.path.join(self.sdir, 'full', 'versions', 'store'))), len(gone))
+
+    def test_files_that_are_here_or_shared_are_not_counted(self):
+        p = server.takeover_act(self.b, {'action': 'plan'})
+        v3, v2 = p['versions'][0], p['versions'][1]
+        self.assertEqual(sum(v3['files'].values()), 0)                                       # the same as the current result
+        self.assertGreater(sum(v2['files'].values()), 2000)
+        plan = shared.bring_plan(self.sdir, self.there, 'lamp1')
+        both = sum(shared.bring_list(plan, [2, 1]).values())
+        one = [sum(shared.bring_list(plan, [n]).values()) - p['object'] for n in (1, 2)]
+        self.assertLessEqual(both, p['object'] + sum(one))
+        server.takeover_act(self.b, {'action': 'bring'})                                     # no choice: the newest, no Painter project
+        self.assertFalse(versions.missing(self.there, versions.load(self.there)[-1]))
+        self.assertFalse(self.has('substance/lamp1.spp'))
+        again = shared.bring_plan(self.sdir, self.there, 'lamp1')
+        self.assertEqual(sum(shared.bring_list(again).values()), 0)
+
+    def test_a_big_file_of_the_same_size(self):
+        """Times differ on a synced drive: a big picture is not copied again, a model is (a sculpt keeps its size)."""
+        full, n = os.path.join(self.sdir, 'full'), shared.SAME_SIZE
+        for rel in ('substance/lamp1_AO.png', 'lamp1_preview.glb'):
+            os.makedirs(os.path.dirname(os.path.join(self.there, rel)), exist_ok=True)
+            self.write(full, rel, 'n' * n)
+            self.write(self.there, rel, 'o' * n)
+            os.utime(os.path.join(self.there, rel), (1000, 1000))
+        plan = shared.bring_plan(self.sdir, self.there, 'lamp1')['object']
+        self.assertEqual((plan['substance/lamp1_AO.png'], plan['lamp1_preview.glb']), (0, n))
+        server.takeover_act(self.b, {'action': 'bring'})
+        with open(os.path.join(self.there, 'lamp1_preview.glb')) as f:
+            self.assertEqual(f.read(1), 'n')
+
+    def test_stopping_leaves_the_object_where_it_is(self):
+        real, seen = shared._fetch, []
+
+        def fetch(sdir, out, rel):
+            real(sdir, out, rel)
+            seen.append(rel)
+            self.assertTrue(server.public(self.b)['taking'])
+            with self.assertRaises(ValueError):
+                server.takeover_ask(self.b)                                                  # not twice at the same time
+            server.takeover_act(self.b, {'action': 'stop'})
+        with mock.patch.object(shared, '_fetch', fetch):
+            server.takeover_act(self.b, {'action': 'bring', 'versions': [1, 2, 3]})
+        self.assertEqual(len(seen), 1)
+        self.assertEqual((self.b['home'], self.b['takeover'], server.TAKING), ('PC-A / x', None, {}))
+        self.assertTrue(server.public(self.b)['away'])
+        self.assertFalse(self.has('versions/index.json'))
+        self.assertIsNone(json_or_none(os.path.join(self.sdir, 'busy.json')))
+
+    def test_changed_at_home_while_it_was_copied(self):
+        real = shared.bring
+
+        def bring(*a):
+            n = real(*a)
+            with mock.patch.object(shared, 'me', lambda: 'PC-A / x'), mock.patch.object(shared.time, 'time', lambda: 5e9):
+                shared.backup(self.home, self.sdir, 3000)
+            return n
+        with mock.patch.object(shared, 'bring', bring):
+            server.takeover_act(self.b, {'action': 'bring', 'versions': []})
+        self.assertTrue(server.away(self.b))
+        self.assertIn('changed it meanwhile', self.b['chat'][-1]['text'])
+
+    def test_a_question_to_the_home_computer_can_be_taken_back(self):
+        os.remove(os.path.join(self.sdir, 'backup.json'))
+        self.assertFalse(server.takeover_act(self.b, {'action': 'plan'})['backup'])
+        server.takeover_act(self.b, {'action': 'bring'})
+        self.assertTrue(server.public(self.b)['asked_me'])
+        server.takeover_act(self.b, {'action': 'stop'})
+        self.assertEqual((shared.want(self.sdir), server.public(self.b)['asked']), (None, ''))
+
+    def test_a_small_picture_per_version(self):
+        from PIL import Image
+        v = versions.load(self.home['out_dir'])[0]
+        f = os.path.join(self.sdir, 'full', versions.thumb_rel(v))                           # made when kept, on the drive too
+        with Image.open(f) as im:
+            self.assertEqual((im.format, im.size), ('JPEG', (160, 160)))
+            self.assertGreater(im.getpixel((80, 80))[0], 200)                                # v1 is the red one
+        self.assertLess(os.path.getsize(f), 8000)
+        os.remove(f)                                                                         # an older version without one
+        self.assertFalse(server.takeover_act(self.b, {'action': 'plan'})['versions'][2]['thumb'])
+        rel = server.takeover_act(self.b, {'action': 'thumb', 'n': 1})['file']
+        self.assertTrue(self.has(rel))
+        self.assertTrue(os.path.isfile(f))                                                   # kept beside the version
+        self.assertFalse(self.has('versions/store'))                                         # the version itself was not copied
+
+    def test_small_pictures_of_older_versions_are_made_at_home(self):
+        out = self.home['out_dir']
+        self.home['home'] = shared.me()
+        for v in versions.load(out):
+            os.remove(os.path.join(out, versions.thumb_rel(v)))
+        with mock.patch.dict(server.BACKUP, {'busy': None, 'last': {}, 'info': {}, 'thumbs': set()}):
+            self.assertTrue(server.backup_due(self.home, self.sdir))                         # once, though nothing changed
+            server.backup_run(self.home, self.sdir, self.home['updated'])
+            self.assertEqual(server.thumbs_missing(self.home), [])
+            self.assertFalse(server.backup_due(self.home, self.sdir))
+
+    def test_a_version_with_glass_is_rendered_with_it(self):
+        from PIL import Image
+        out, calls = self.home['out_dir'], []
+        os.makedirs(os.path.join(out, 'parts'))
+        self.write(out, 'parts/glass.glb', 'glTF')
+        e = versions.snapshot(out, 'lamp1', 'Glass')
+        self.assertFalse(os.path.isfile(os.path.join(out, versions.thumb_rel(e))))           # the plain render has no glass
+
+        def run(cmd, **kw):
+            calls.append((cmd, kw['env']['PREVIEW_SHOTS']))
+            Image.new('RGBA', (320, 320), 'white').save(cmd[cmd.index('--') + 2] + '_persp.png')
+        with mock.patch.object(server.subprocess, 'run', run), mock.patch.object(server, 'config', lambda: {'blender': sys.executable}):
+            self.assertEqual(server.thumbs_fill(self.home), 1)
+        self.assertTrue(calls[0][0][-1].endswith('.glb'))
+        self.assertEqual(calls[0][1], 'persp')
+        self.assertTrue(os.path.isfile(os.path.join(out, versions.thumb_rel(e))))
+
+    def test_renamed_here_while_its_painter_project_is_on_the_drive(self):
+        server.takeover_act(self.b, {'action': 'bring'})
+        with mock.patch.object(server, 'JOBS', [self.b]):
+            server.rename_job(self.b, 'lamp2')
+        shared.backup(self.b, self.sdir, 9999)
+        self.assertTrue(shared.on_drive(self.sdir, 'substance/lamp2.spp'))
+        self.assertFalse(shared.on_drive(self.sdir, 'substance/lamp1.spp'))
+
+
+def json_or_none(path):
+    return shared._json(path)
 
 
 if __name__ == '__main__':

@@ -589,6 +589,16 @@ missing, the app starts a new Claude session and gives it the written conversati
   such objects with a small screen. To change it elsewhere, use **Work on it here** in the object's menu: the files
   come from the object's **backup** on the drive and the asking computer becomes the home. One home at a time, so the
   files never fork.
+- **What comes is your choice** (2026-12-08): the dialog first says how big it is, and nothing is copied before its
+  **Bring it here** (a running copy has **Stop** in the header; the object then stays where it was). The object itself
+  always comes (current result, HD model, bakes). Its **versions** are picked, each with a small picture, the newest one
+  checked. The **Painter project** (200-300 MB) is off; **Open in Painter** brings it when it is needed. What is left
+  stays in `full\` on the drive, later backups keep it there, and History has **Bring from the drive** for a version.
+  Files that are here already or that versions share are copied once. Caches (Painter's `.assbin`, the 3D view's GLBs
+  of old versions) are neither backed up nor brought.
+- The small pictures are `versions\thumbs\<fp>.jpg` (160 px, 1-5 KB), always from the camera of the persp render: made
+  when a version is kept, for older versions before the next backup or when another computer opens the dialog. A
+  version with separate parts (glass) is rendered with them by Blender in the background.
 - **Backup of the working files** (2026-12-06): the home computer mirrors the object's whole working folder (HD model,
   Painter project, bakes, history; not old attempts) into `<object id>\full\` after every change, never while a job or
   chat turn runs, one object at a time, at most every 2 minutes per object; only changed files are copied, and files

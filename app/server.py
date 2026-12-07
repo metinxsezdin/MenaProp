@@ -14,6 +14,7 @@ import secrets
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.parse
@@ -104,6 +105,7 @@ def load_jobs():
         JOBS = []
     for j in JOBS:                         # the app was closed mid-job: that run is gone
         j.pop('chat_thinking', None)
+        j.pop('takeover', None)            # closed while its files were being copied here: it is still elsewhere
         if j['status'] in ('tripo', 'pipeline'):
             j.update(status='failed', error='The app was closed while the job was running. Use "Continue where it stopped" to go on.')
 
@@ -1293,7 +1295,8 @@ def edit_action(j, tool, action, bake=False):
             edit_launch(exe, p['spp'])
             log(j, 'Painter opened: edit/%s' % os.path.basename(p['spp']))
             return 'opened'
-        if not os.path.isfile(os.path.join(j['out_dir'], 'substance', j['name'] + '.spp')):
+        if not os.path.isfile(os.path.join(j['out_dir'], 'substance', j['name'] + '.spp')) \
+                and not shared.on_drive(share_dir(j), shared.painter_rel(j['name'])):      # left on the drive: it comes first
             raise ValueError('This object has no Painter project; run it again first.')
         if painter_open():                     # the copy is made by a hidden Painter, which needs Painter closed
             raise ValueError(PAINTER_OPEN)
@@ -1331,6 +1334,14 @@ def run_edit(j, kind):
     p = edit_paths(j)
     try:
         if kind == 'edit_prep':
+            try:
+                if shared.on_drive(share_dir(j), shared.painter_rel(j['name'])) \
+                        and not os.path.isfile(os.path.join(j['out_dir'], shared.painter_rel(j['name']))):
+                    update(j, step='Bringing the Painter project from the drive')
+                    shared.fetch_painter(share_dir(j), j['out_dir'], j['name'])
+                    log(j, 'Painter project brought from the project drive')
+            except OSError as ex:
+                raise EditRefused('The Painter project did not come from the project drive: %s' % ex)
             try:
                 run_pipeline(j, painter_prep=p['spp'])
             except RuntimeError as ex:         # the copy failed: the object's results were not touched
@@ -1674,6 +1685,42 @@ def version_snapshot(j, label=None, by=None, kind=''):
     return e
 
 
+def thumbs_missing(j):
+    """The versions whose files are here but that have no small picture yet, newest first."""
+    out = j['out_dir']
+    return [v for v in reversed(versions.load(out)) if versions.thumb_rel(v) and not versions.missing(out, v)
+            and not os.path.isfile(os.path.join(out, versions.thumb_rel(v)))]
+
+
+def thumbs_fill(j):
+    """The small pictures that are missing, before the object goes to the drive. From the version's own render; one with
+    parts (glass, ...) is rendered with them by Blender, small, from the same camera. Never fails."""
+    out, n = j['out_dir'], 0
+    for v in thumbs_missing(j):
+        dst = os.path.join(out, versions.thumb_rel(v))
+        if versions.thumb_plain(out, v):                  # also when an equal version just got it
+            n += 1
+            continue
+        blender = config().get('blender')
+        if not blender or not os.path.isfile(blender) or not all(k in (v.get('blobs') or {}) for k in versions.NEEDED):
+            continue
+        src = {k: versions.blob_path(out, h, k) for k, h in v['blobs'].items()}
+        pts = [versions.blob_path(out, h, fn) for fn, h in sorted(v['parts'].items()) if fn.lower().endswith('.glb')]
+        tmp = tempfile.mkdtemp(prefix='menaprop_thumb_')
+        try:
+            subprocess.run([blender, '--background', '--factory-startup', '--python', os.path.join(ROOT, 'tripo', 'preview_pbr.py'), '--',
+                            src['low.fbx'], os.path.join(tmp, 't'), src['AlbedoTransparency.png'], src['MetallicSmoothness.png'],
+                            src['Normal.png']] + pts, capture_output=True, creationflags=NOWIN, timeout=300,
+                           env=dict(os.environ, PREVIEW_SHOTS='persp', PREVIEW_SIZE=str(versions.THUMB_PX * 2)))
+            versions.thumb_save(os.path.join(tmp, 't_persp.png'), dst)
+            n += 1
+        except (OSError, ValueError, ImportError, subprocess.SubprocessError) as ex:
+            print('No small picture of %s v%03d: %s' % (j['name'], v['n'], str(ex)[:120]))
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+    return n
+
+
 def version_baseline(j):
     """Before the first change of an object made before the history existed: keep what it is now."""
     if j.get('status') in ('done', 'failed', 'canceled') and not versions.load(j['out_dir']):
@@ -1948,6 +1995,7 @@ def rename_job(j, name):
            for x in JOBS):
         raise ValueError('The folder for %s exists already.' % new)
     variants.rename_run(src, old, dst, new)
+    shared.renamed(share_dir(j), dst, old, new)
     rw = lambda v: json.loads(variants.rewrite(json.dumps(v), src, dst, old, new))   # noqa: E731
     # preserve identity, history prose, external links (Prism when published, variant/import origin)
     keep = {'id', 'name', 'out_dir', 'prism', 'prism_asset', 'prism_defaults', 'variant_of', 'imported',
@@ -2004,7 +2052,7 @@ def version_glb(j, n):
 
 
 def versions_act(j, d):
-    """POST /api/jobs/<id>/versions {action: list | view | restore | pin, n, on}."""
+    """POST /api/jobs/<id>/versions {action: list | view | restore | pin | fetch, n, on}."""
     out, a = j['out_dir'], d.get('action') or 'list'
     if a != 'list':
         try:
@@ -2013,6 +2061,11 @@ def versions_act(j, d):
             raise ValueError('Which version?')
     if a == 'pin':
         versions.pin(out, n, bool(d.get('on')))
+    elif a == 'fetch':                                 # it stayed on the project drive when the object came here
+        if not share_dir(j):
+            raise ValueError('The project drive is not connected.')
+        size = shared.fetch_version(share_dir(j), out, n)
+        log(j, 'Version v%03d brought from the project drive (%.0f MB)' % (n, size / 1e6))
     elif a == 'view':                                  # its GLB (made on the first look) and its parts, for the 3D view
         glb = version_glb(j, n)
         rel = lambda p: os.path.relpath(p, out).replace('\\', '/')      # noqa: E731
@@ -2054,7 +2107,8 @@ def versions_act(j, d):
     return {'keep': versions.KEEP, 'current': cur, 'disk': versions.disk(out), 'freed': freed, 'versions': [
         {'n': v['n'], 't': v['t'], 'label': v['label'], 'by': v.get('by'), 'kind': v.get('kind'), 'pinned': bool(v.get('pinned')),
          'size': v.get('size', 0), 'total': v.get('total', v.get('size', 0)), 'current': v['n'] == cur,
-         'thumb': versions.thumb(out, v)}
+         'thumb': versions.thumb(out, v), 'here': not versions.missing(out, v),
+         'fetch': shared.fetch_size(share_dir(j), out, v) if versions.missing(out, v) else 0}
         for v in reversed(vs)]}
 
 
@@ -5008,7 +5062,7 @@ def partial_guard(j):
 # ---- backup of the working files on the drive (2026-12-06, "B"): the computer that has an object mirrors its whole
 # working folder into <object>/full on the drive after every change (not while it runs), one object at a time, at most
 # every 2 minutes per object. Another computer then takes the object from there, also when the home computer is off.
-BACKUP = {'busy': None, 'last': {}, 'info': {}}
+BACKUP = {'busy': None, 'last': {}, 'info': {}, 'thumbs': set()}
 BACKUP_EVERY = 120
 
 
@@ -5017,12 +5071,17 @@ def backup_due(j, sdir):
     BACKUP['info'][j['id']] = info
     if BACKUP['busy'] or info.get('running') and time.time() - (info.get('t') or 0) < 3600:
         return False
+    if j['id'] not in BACKUP['thumbs'] and info.get('complete'):      # versions kept before they had small pictures
+        BACKUP['thumbs'].add(j['id'])
+        if thumbs_missing(j):
+            return True
     return info.get('upd') != j.get('updated') and time.time() - BACKUP['last'].get(j['id'], 0) > BACKUP_EVERY
 
 
 def backup_run(j, sdir, upd):
     jid = j['id']
     try:
+        thumbs_fill(j)
         n, size = shared.backup(j, sdir, upd)
         BACKUP['info'][jid] = shared.backup_info(sdir) or {}
     except OSError as e:
@@ -5066,26 +5125,13 @@ def cloud_share(j):
     return {'ok': True}
 
 
-def takeover_from_backup(j, sdir, info):
-    try:
-        shared.set_busy(sdir, 'taking over')
-        n = shared.take_over(sdir, j['out_dir'], keep=True)
-        old = j.get('home')
-        update(j, home=shared.me(), takeover=None)
-        when = time.strftime('%d %b %H:%M', time.localtime(info.get('t') or 0))
-        log(j, 'Taken from the backup on the drive (%d files, backed up %s on %s)' % (n, when, info.get('from') or old))
-        chat_note(j, 'This object is on this computer now, from its backup on the drive (made %s on %s).' % (when, info.get('from') or old))
-    except OSError as e:
-        update(j, takeover=None)
-        chat_note(j, 'Taking the object from the backup failed: %s' % str(e)[:200])
-    finally:
-        shared.clear_busy(sdir)
-        SHARE_WAKE.set()
+# ---- "Work on it here": what comes from the backup is the user's choice (2026-12-08). The page first asks for the plan
+# (what there is and how big), shows it, and only its "Bring it here" starts the copy; until the copy is whole the object
+# stays where it is, so stopping it or a lost drive changes nothing.
+TAKING = {}                      # object id -> {'done', 'total' (bytes), 'stop'} while its files are being copied here
 
 
-def takeover_ask(j):
-    """POST /api/jobs/<id>/takeover: the working files come from the object's backup on the drive when there is a
-    complete one (the home computer need not be on); without one, the home computer is asked to hand them over."""
+def takeover_check(j):
     sdir = share_dir(j)
     if not sdir:
         raise ValueError('Turn on "Share on the project drive" first.')
@@ -5095,13 +5141,130 @@ def takeover_ask(j):
     if b:
         raise ValueError('This object is in use on %s right now (%s). Ask again when it is done.' % (b['who'], b['what']))
     info = shared.backup_info(sdir) or {}
-    if info.get('complete') and os.path.isdir(os.path.join(sdir, 'full')):
+    return sdir, info if info.get('complete') and os.path.isdir(os.path.join(sdir, 'full')) else None
+
+
+def takeover_plan(j):
+    """What "Work on it here" can bring, for the dialog; nothing is copied. 'store': bytes by stored file, so the page
+    counts a file that several chosen versions share once."""
+    sdir, info = takeover_check(j)
+    if not info:
+        return {'backup': False, 'home': j['home']}
+    plan = shared.bring_plan(sdir, j['out_dir'], j['name'])
+    out = {'backup': True, 'home': j['home'], 'from': info.get('from'), 't': int((info.get('t') or 0) * 1000),
+           'object': sum(plan['object'].values()), 'painter': sum(plan['painter'].values()) if plan['painter'] else None,
+           'versions': []}
+    for v in plan['versions']:
+        rel = versions.thumb_rel(v)
+        there = rel and (os.path.isfile(os.path.join(j['out_dir'], rel)) or shared.on_drive(sdir, rel))
+        out['versions'].append(dict({k: v[k] for k in ('n', 't', 'label', 'by', 'pinned')}, thumb=bool(there),
+                                    files={os.path.basename(r): n for r, n in v['files'].items()}))
+    return out
+
+
+def takeover_thumb(j, n):
+    """The small picture of version n of an object that is elsewhere -> its place in this computer's folder. From the
+    drive; one that was never made is made from the version's own render there and kept beside the version."""
+    sdir = share_dir(j)
+    base = os.path.join(sdir, 'full') if sdir else ''
+    v = next((x for x in versions.load(base) if x['n'] == n), None) if base else None
+    rel = versions.thumb_rel(v) if v else None
+    if not rel:
+        raise ValueError('There is no version v%03d.' % n)
+    here, there = os.path.join(j['out_dir'], rel), os.path.join(base, rel)
+    if os.path.isfile(here):
+        return rel
+    try:
+        if os.path.isfile(there):
+            shared._copy_newer(there, here)
+        else:
+            h = (v.get('blobs') or {}).get('persp.png')
+            src = versions.blob_path(base, h, 'persp.png') if h else ''
+            if not os.path.isfile(src):
+                return None
+            if versions.has_parts(v):            # its glass is not in this render: only for now, its home makes the real one
+                rel = 'versions/thumbs/plain_%s.jpg' % h
+                here = os.path.join(j['out_dir'], rel)
+                if not os.path.isfile(here):
+                    versions.thumb_save(src, here)
+            else:
+                versions.thumb_save(src, here)
+                shared._copy_newer(here, there)
+    except (OSError, ValueError, ImportError):
+        return None
+    return rel if os.path.isfile(here) else None
+
+
+def takeover_from_backup(j, sdir, info, pick=None, painter=False):
+    t = TAKING[j['id']]
+
+    def step(done):
+        t['done'] = done
+        if t['stop']:
+            raise shared.Stopped()
+    try:
+        shared.set_busy(sdir, 'taking over')
+        n = shared.bring(sdir, j['out_dir'], j['name'], pick, painter, step)
+        if (shared.backup_info(sdir) or {}).get('t') != info.get('t'):
+            raise OSError('%s changed it meanwhile; bring it again in a minute.' % (info.get('from') or j.get('home')))
+        old = j.get('home')
+        vs = versions.load(j['out_dir'])
+        update(j, home=shared.me(), takeover=None, versions_n=vs[-1]['n'] if vs else None)
+        when = time.strftime('%d %b %H:%M', time.localtime(info.get('t') or 0))
+        left = sum(1 for v in vs if versions.missing(j['out_dir'], v))
+        log(j, 'Taken from the backup on the drive (%d files, backed up %s on %s)' % (n, when, info.get('from') or old))
+        chat_note(j, 'This object is on this computer now, from its backup on the drive (made %s on %s).%s' % (
+            when, info.get('from') or old, ' %d of its %d versions stayed on the drive: History brings one when you need it.' % (left, len(vs)) if left else ''))
+    except shared.Stopped:
+        update(j, takeover=None)
+        log(j, 'Bringing it here was stopped: it stays on %s' % j.get('home'))
+    except OSError as e:
+        update(j, takeover=None)
+        chat_note(j, 'Taking the object from the backup failed: %s' % str(e)[:200])
+    finally:
+        TAKING.pop(j['id'], None)
+        shared.clear_busy(sdir)
+        SHARE_WAKE.set()
+
+
+def takeover_ask(j, pick=None, painter=False):
+    """The working files come from the object's backup on the drive when there is a complete one (the home computer need
+    not be on): the object, the versions in pick (None: the newest) and, when wanted, its Painter project. Without a
+    backup, the home computer is asked to hand them over."""
+    if j['id'] in TAKING:
+        raise ValueError('It is being brought here already.')
+    if pick is not None and (not isinstance(pick, list) or not all(type(n) is int for n in pick)):
+        raise ValueError('Which versions?')
+    sdir, info = takeover_check(j)
+    if info:
+        total = sum(shared.bring_list(shared.bring_plan(sdir, j['out_dir'], j['name']), pick, painter).values())
+        TAKING[j['id']] = {'done': 0, 'total': total, 'stop': False}
         update(j, takeover={'from': 'backup', 't': now_ms()})
-        threading.Thread(target=takeover_from_backup, args=(j, sdir, info), daemon=True).start()
-        return 'Taking it from its backup on the drive (%.0f MB): it works here in a moment.' % ((info.get('bytes') or 0) / 1e6)
+        threading.Thread(target=takeover_from_backup, args=(j, sdir, info, pick, painter), daemon=True).start()
+        return 'Taking it from its backup on the drive (%.0f MB).' % (total / 1e6)
     shared.ask(sdir)
+    SHARE['want'][j['id']] = shared.me()
     SHARE_WAKE.set()
     return 'No backup on the drive yet: asked %s. It hands the object over as soon as MenaProp is open there.' % j['home']
+
+
+def takeover_act(j, d):
+    """POST /api/jobs/<id>/takeover {action: plan | thumb {n} | stop | bring {versions: [n], painter}}."""
+    a = d.get('action') or 'bring'
+    if a == 'plan':
+        return takeover_plan(j)
+    if a == 'thumb':
+        return {'file': takeover_thumb(j, int(d.get('n') or 0))}
+    if a == 'stop':
+        if j['id'] in TAKING:
+            TAKING[j['id']]['stop'] = True
+        elif share_dir(j):
+            shared.unask(share_dir(j))                   # the question to the home computer is taken back
+            SHARE['want'].pop(j['id'], None)
+        return {'ok': True}
+    if a != 'bring':
+        raise ValueError('unknown action')
+    return {'ok': True, 'note': takeover_ask(j, d.get('versions'), bool(d.get('painter')))}
 
 
 def share_local_dir(name):
@@ -5207,7 +5370,7 @@ def share_sync():
         try:
             if working:
                 shared.set_busy(sdir, 'chat' if jid in CHAT_BUSY else 'job')
-            elif jid in remote:
+            elif jid in remote and jid not in TAKING:
                 shared.clear_busy(sdir)
                 b = shared.busy_elsewhere(sdir)
                 if b:
@@ -5224,7 +5387,7 @@ def share_sync():
                     chat_note(j, 'Handed over to %s: the working files are there now.' % w['who'])
                     shared.clear_busy(sdir)
                 elif h and h.get('to') == shared.me() and j.get('home') == shared.me():
-                    n = shared.take_over(sdir, j['out_dir'], keep=True)   # it is ours now: bring the working files in
+                    n = shared.bring(sdir, j['out_dir'], j['name'])       # it is ours now: bring the working files in
                     log(j, 'Taken over from %s (%d files)' % (h.get('from'), n))
                     chat_note(j, 'This object is on this computer now (from %s).' % h.get('from'))
                     update(j, takeover=None)
@@ -5684,6 +5847,9 @@ def public(j):
     d['busy_on'] = SHARE['busy'].get(j['id'])
     d['away'] = away(j)                                  # its working files are on another computer (j['home'])
     d['asked'] = SHARE['want'].get(j['id']) or ''        # who asked to take it over
+    d['asked_me'] = d['asked'] == shared.me()
+    tk = TAKING.get(j['id'])                             # its files are being copied here right now
+    d['taking'] = {'done': tk['done'], 'total': tk['total'], 'stop': tk['stop']} if tk else None
     files = {}
     summ = j.get('summary') or {}
     res = (summ.get('steps') or {}).get('results') or {}
@@ -6121,7 +6287,7 @@ class Handler(BaseHTTPRequestHandler):
                     final_set(j, bool(d.get('on')))
                     return self._send(200, {'ok': True})
                 if act == 'takeover':                 # bring the working files to this computer (shared objects)
-                    return self._send(200, {'ok': True, 'note': takeover_ask(j)})
+                    return self._send(200, takeover_act(j, d))
                 if act == 'export':                   # the Unity files into a folder (no Prism needed)
                     export_start(j, d)
                     return self._send(200, {'ok': True})

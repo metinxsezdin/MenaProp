@@ -16,6 +16,10 @@
 # look and kept in the store too, by the content it is made from (two versions with the same low and maps share it);
 # it is only a cache, so just the VIEW_KEEP most recently looked at stay.
 # The newest KEEP versions are kept, and every pinned one; stored files no version uses any more are removed.
+# thumbs/<fp>.jpg: a small picture of each version (THUMB_PX, a few KB), always from the same camera angle (the persp
+# render's, tripo/preview_pbr.py): another computer shows them without copying the version (2026-12-08).
+# An object brought from the project drive lists all its versions, but only the chosen ones have their files here
+# (missing()); the others stay in its backup on the drive and can be brought later (shared.fetch_version).
 # Versions from before the store (copies in versions/vNNN/) are moved into it the first time the history is touched.
 import hashlib
 import json
@@ -25,6 +29,7 @@ import time
 import uuid
 
 KEEP = 15
+THUMB_PX = 160         # width of a version's small picture
 VIEW_KEEP = 2          # viewer GLBs kept (the most recently looked at); each is about 30-45 MB at 4K
 NEEDED = ('low.fbx', 'AlbedoTransparency.png', 'MetallicSmoothness.png', 'Normal.png')
 
@@ -203,6 +208,7 @@ def snapshot(out, name, label, by='app', kind='', state=None, keep=KEEP):
     versions.append(e)
     versions = prune(out, versions, keep)
     _save(out, versions)
+    thumb_plain(out, e)
     return e
 
 
@@ -238,6 +244,14 @@ def gc(out, versions):
                 os.remove(p)
             except OSError:
                 pass
+    td = os.path.join(out, 'versions', 'thumbs')
+    keep = {os.path.basename(thumb_rel(v)) for v in versions if v.get('fp')}
+    for fn in os.listdir(td) if os.path.isdir(td) else []:
+        if fn not in keep and not fn.endswith('.tmp'):
+            try:
+                os.remove(os.path.join(td, fn))
+            except OSError:
+                pass
     return freed
 
 
@@ -257,11 +271,23 @@ def pin(out, n, on):
     return v
 
 
+def stored(v):
+    """{file name in the store: the version file name or part it is} of a version."""
+    return {h + _ext(k): k for d in (v.get('parts') or {}, v.get('blobs') or {}) for k, h in d.items()}
+
+
+def missing(out, v):
+    """The stored files of version v that are not on this computer."""
+    return [f for f in stored(v) if not os.path.isfile(os.path.join(store(out), f))]
+
+
 def get(out, n):
     migrate(out)
     v = next((x for x in load(out) if x['n'] == n), None)
-    if not v or not all(os.path.isfile(blob_path(out, h, k)) for k, h in (v.get('blobs') or {}).items()):
+    if not v:
         raise ValueError('There is no version v%03d.' % n)
+    if missing(out, v):
+        raise ValueError('The files of version v%03d are not on this computer: bring it from the project drive first.' % n)
     return v
 
 
@@ -290,9 +316,55 @@ def glb_path(out, n):
     return p
 
 
+def thumb_rel(v):
+    """The small picture of version v, inside the run folder: by content, so versions that look the same share it."""
+    return 'versions/thumbs/%s.jpg' % v['fp'] if v.get('fp') else None
+
+
+def has_parts(v):
+    """True when separate parts (glass, ...) belong to its look: the render of the low alone does not show them."""
+    return any(fn.lower().endswith('.glb') for fn in v.get('parts') or {})
+
+
+def thumb_save(png, dst):
+    """A render -> its small picture: THUMB_PX wide on a light ground, strongly compressed (2-5 KB)."""
+    from PIL import Image
+    with Image.open(png) as im:
+        im = im.convert('RGBA')
+        im.thumbnail((THUMB_PX, THUMB_PX), Image.LANCZOS)
+        bg = Image.new('RGB', im.size, (245, 243, 241))
+        bg.paste(im, mask=im.getchannel('A'))
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    tmp = dst + '.%s.tmp' % uuid.uuid4().hex[:6]
+    bg.save(tmp, 'JPEG', quality=50, optimize=True)
+    os.replace(tmp, dst)
+    return dst
+
+
+def thumb_plain(out, v):
+    """The small picture from the version's own persp render (no Blender). False when there is none, or when the
+    version has parts, which that render does not show."""
+    dst, h = thumb_rel(v), (v.get('blobs') or {}).get('persp.png')
+    if not dst:
+        return False
+    dst = os.path.join(out, dst)
+    if os.path.isfile(dst):
+        return True
+    if not h or has_parts(v) or not os.path.isfile(blob_path(out, h, 'persp.png')):
+        return False
+    try:
+        thumb_save(blob_path(out, h, 'persp.png'), dst)
+        return True
+    except (OSError, ValueError, ImportError):           # a broken picture never stops a version
+        return False
+
+
 def thumb(out, v):
     h = (v.get('blobs') or {}).get('front.png')
-    return os.path.relpath(blob_path(out, h, 'front.png'), out).replace('\\', '/') if h else None
+    if h and os.path.isfile(blob_path(out, h, 'front.png')):
+        return os.path.relpath(blob_path(out, h, 'front.png'), out).replace('\\', '/')
+    t = thumb_rel(v)                                     # its files are only on the drive: the small picture
+    return t if t and os.path.isfile(os.path.join(out, t)) else None
 
 
 def restore(out, name, n):

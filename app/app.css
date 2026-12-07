@@ -944,6 +944,23 @@ input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-
 .cpop .cerr{margin:4px 0 0;font-size:11.5px;color:#b4541f}
 .cpop .csec+.csec{padding-top:12px;border-top:1px solid #f0efed}
 .cnote{margin:0;font-size:11px;color:var(--muted);line-height:1.45}
+.dlgwin.brdlg{width:min(560px,94vw);display:flex;flex-direction:column;max-height:88vh}
+.brdlg .brbody{display:flex;flex-direction:column;gap:6px;min-height:0;overflow:auto}
+.brdlg .brbody>.dd2{margin-bottom:6px;flex:none}
+.brdlg .brrow{display:flex;align-items:center;gap:12px;flex:none;padding:9px 12px;border-radius:12px;background:var(--card);font-size:12.5px;cursor:pointer}
+.brdlg .brrow.fix{cursor:default}
+.brdlg .brrow input{flex:none;width:16px;height:16px;margin:0;accent-color:#f07a45}
+.brdlg .brrow>span:not(.brpic){flex:1;min-width:0}
+.brdlg .brrow small{display:block;margin-top:1px;color:var(--muted);font-size:11.5px;line-height:1.4}
+.brdlg .brrow em{flex:none;font-style:normal;color:var(--muted);font-variant-numeric:tabular-nums}
+.brdlg .brl{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.brdlg .brpic{flex:none;width:64px;height:64px;border-radius:10px;overflow:hidden;background:#f5f3f1}
+.brdlg .brpic img{display:block;width:100%;height:100%;object-fit:cover}
+.brdlg .brhead{display:flex;align-items:baseline;gap:8px;flex:none;margin-top:8px;font-size:12.5px;font-weight:600}
+.brdlg .brhead small{flex:1;font-weight:500;color:var(--muted)}
+.brdlg .brlist{display:flex;flex-direction:column;gap:6px}
+.brdlg .db{align-items:center;flex:none}
+.brdlg .brsum{margin-right:auto;font-size:12.5px;color:var(--muted)}.brdlg .brsum b{color:var(--ink)}
 .cdlg .csteps{margin:12px 0 0;padding-left:18px;font-size:12.5px;line-height:1.7}
 .cdlg .cnote{margin-top:10px}
 
