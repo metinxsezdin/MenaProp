@@ -1581,6 +1581,20 @@ input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-
 .setdlg .crow input:not([type=checkbox]){flex:1;min-width:0;height:36px;padding:0 10px;border:1px solid #e4e4e4;border-radius:10px;background:#fff;font:inherit;font-size:12.5px}
 .cbar #cApi.api{background:#b4791f;color:#fff}.cbar #cApi.nokey{background:#b4401f}
 .cbar #cInfo.big{color:#b4791f;font-weight:600}
+/* ---- animation clips of a rigged object (viewer.js, 2026-12-07) */
+.animbar{position:absolute;left:12px;right:12px;bottom:12px;z-index:3;display:flex;align-items:center;gap:8px;padding:6px 10px;border-radius:14px;background:rgba(255,255,255,.88);box-shadow:0 4px 16px rgba(0,0,0,.1);font-size:12px}
+.animbar[hidden]{display:none}
+.animbar button{height:28px;min-width:28px;padding:0 9px;border:0;border-radius:9px;background:#f1eeea;font:inherit;font-weight:600;cursor:pointer}
+.animbar button.on{background:var(--ink);color:#fff}
+.animbar select{height:28px;max-width:170px;border:1px solid var(--line);border-radius:9px;background:#fff;font:inherit}
+.animbar input[type=range]{flex:1;min-width:60px;accent-color:var(--ink)}
+.animbar .atime{font:11px "IBM Plex Mono",Consolas,monospace;color:var(--muted);white-space:nowrap}
+#fv .animbar{left:50%;right:auto;bottom:92px;transform:translateX(-50%);width:min(620px,70%)}
+.vbar #vRig{order:4}.vbar #vRig.on{background:var(--ink);color:#fff}
+/* in the small view the bar sits above the bottom row of buttons (Wire, Rotate, …), compact */
+.view .stage .animbar{bottom:50px;left:10px;right:10px;padding:4px 6px;gap:5px}
+.view .stage .animbar .atime,.view .stage .animbar [data-an="speed"]{display:none}
+.view .stage .animbar select{max-width:120px}
 body.remote #settingsOpen{display:none!important}
 #remoteBar{position:fixed;left:50%;bottom:calc(10px + env(safe-area-inset-bottom));z-index:90;transform:translateX(-50%);display:flex;align-items:center;gap:10px;padding:6px 12px;border-radius:99px;background:#1f1d1b;color:#fff;font-size:12px;box-shadow:0 8px 24px rgba(0,0,0,.2)}
 #remoteBar select{height:28px;border-radius:8px;border:0;font:inherit;font-size:12px}

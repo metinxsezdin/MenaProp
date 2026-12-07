@@ -539,6 +539,21 @@ No generator and no credits: Claude plans the bones by looking at pictures of th
 - Tried on 2026-12-06 with the compass: needle and ring, two clips, read back from the FBX. Not tried: fused parts
   on a real prop, automatic weights, the import in Unity.
 
+**Animation in the app (0.34.0).** `rig_build.py` also writes `rig\<name>_rigged.glb` (the same rig, one glTF animation
+per clip; metal and roughness from `<name>_gltf_metalrough.png` when it is there).
+- **Rig** in the 3D viewer's bar (or **Play in 3D** on the chat's rig card) shows the rigged model instead of the plain
+  one; a clip bar under it: play / pause (Space in the full viewer), the clip, a scrub bar, the time, loop and speed
+  (¼× to 2×). The choice is kept per object on this computer. The rigged model has no separate parts (glass...).
+- **Turntable** (GIF or video) while a clip is chosen: the clip plays during the turn, so one recording shows every side
+  and the movement.
+- **Send to Prism**: "Rigged, with its clips" sends `rig\<name>_rigged.fbx` as it is (no LODs) instead of the plain FBX.
+- **Clips…** on the rig card: a clip's length (its keys are spread over it), a reversed copy (Open → Close), remove,
+  and undo of the last change. No Claude and no credits: `app/riganim.py` changes `rig_spec.json` (the old one is kept
+  as `rig_spec.prev.json`) and Blender builds the rig again from it in a few seconds. New moves or poses: the chat.
+- Tried on 2026-12-07 on a copy of the compass (swing from the ring, two clips): the GLB, the clip bar, scrubbing,
+  the full viewer, a GIF turntable, retime and a reversed copy with the real Blender. Not tried: the rigged FBX in a
+  real Prism publish and its import in Unity.
+
 ## Credits in the top bar
 
 The pill next to the bell shows what is left (`app/credits.py`); click it for details. Read every minute and right

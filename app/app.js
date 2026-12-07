@@ -819,7 +819,7 @@ function renderMsgs(j) {
       out.push(`<div class="card rig"><div class="h">Rigged<small>${(r.bones || []).length} bones${(r.clips || []).length ? ' · clips: ' + r.clips.map(esc).join(', ') : ''}</small></div>
         <div class="det">${(r.bones || []).map(esc).join(' · ')}</div>${(r.warnings || []).length ? `<div class="det warn">${r.warnings.map(esc).join('<br>')}</div>` : ''}
         <div class="rrow">${(r.pictures || []).map(p => `<img src="${fileUrl(j, 'rig/' + p)}" data-zoom alt="" loading="lazy">`).join('')}</div>
-        <div class="det">${esc(r.fbx || '')} <button class="link" data-act="open">Open folder</button></div></div>`);
+        <div class="det">${esc(r.fbx || '')} <button class="link" data-act="open">Open folder</button>${r.glb ? ' <button class="link" data-act="rigview" title="The rigged model and its clips in the 3D view">Play in 3D</button>' : ''} <button class="link" data-act="rigclips" title="Length, reverse copy, remove: no Claude, a few seconds">Clips…</button></div></div>`);
     }
     else if (m.role === 'export') out.push(`<div class="note">Exported to <b>${esc(m.folder || '')}</b> <button class="link" data-act="reveal">Open folder</button></div>`);
     else if (m.role === 'confirm' && (m.action || {}).type === 'material') {
@@ -1248,6 +1248,8 @@ const onAct = async e => {
   if (act === 'menu') { $('menu').classList.toggle('on'); return; }
   $('menu') && $('menu').classList.remove('on');
   if (act === 'gallery') { showTab('img'); if (REMOTE && innerWidth <= 820) setRemoteTab('view'); else $('view').classList.add('open'); return; }
+  if (act === 'rigview') { if (!RIGVIEW.has(j.id)) $('vRig').click(); return; }
+  if (act === 'rigclips') { rigClipsDialog(j); return; }
   if (act === 'takeover') {
     if (!await uiConfirm(`Work on "${j.name}" on this computer?\n\nIts working files (HD model, Painter project, bakes) come from its backup on the project drive, which ${j.home} keeps up to date after every change: ${j.home} does not need to be on. (An object without a backup yet: ${j.home} is asked to hand it over and needs MenaProp open.) It can take a minute or two. After that, ${j.home} can only read and chat until it takes the object back.`, 'Bring it here')) return;
     try { const r = await api(`/api/jobs/${j.id}/takeover`, {}); stick = true; refresh(); if (r.note) alert(r.note); } catch (err) { alert(err.message); }
@@ -1327,6 +1329,7 @@ function openPrism(j) {
     </div>
     <label class="f">Version note<input id="pComment" placeholder="e.g. first version, less oxide" autocomplete="off"></label>
     <label class="f" style="flex-direction:row;align-items:center;gap:8px;color:var(--ink);font-size:13.5px"><input type="checkbox" id="pLods" style="width:auto" ${localStorage.getItem('mp.lods') === '1' ? 'checked' : ''}> LODs and collider (LOD0–2 + convex collision mesh)</label>
+    ${j.rig && j.rig.fbx ? `<label class="f" style="flex-direction:row;align-items:center;gap:8px;color:var(--ink);font-size:13.5px" title="The FBX from Rig…: armature, skin and animation clips; in Unity: Rig tab, Animation Type Generic"><input type="checkbox" id="pRigged" style="width:auto"> Rigged, with its clips (${(j.rig.bones || []).length} bones${(j.rig.clips || []).length ? ', ' + j.rig.clips.map(esc).join(', ') : ''}; no LODs)</label>` : ''}
     ${last ? `<div class="stats">Last publish: <b>${esc(last.project_name)}</b> · ${esc(last.asset_path)} · ${esc(last.product)} <b>${esc(last.version)}</b></div>` : ''}
     <div class="btns"><button class="btn pri" data-act="prismsend">Send</button><button class="btn" data-act="prismclose">Cancel</button></div>
     <p class="err" id="pErr" style="text-align:left"></p></div>`;
@@ -1340,7 +1343,8 @@ function openPrism(j) {
   }
 }
 async function sendPrism(j, b) {
-  const body = {project: $('pProject').value, asset_path: $('pAsset').value.trim(), product: $('pProduct').value.trim(), comment: $('pComment').value.trim(), lods: $('pLods').checked};
+  const rigged = !!($('pRigged') && $('pRigged').checked);
+  const body = {project: $('pProject').value, asset_path: $('pAsset').value.trim(), product: $('pProduct').value.trim(), comment: $('pComment').value.trim(), lods: $('pLods').checked && !rigged, rigged};
   localStorage.setItem('mp.lods', body.lods ? '1' : '0');
   if (!body.project) { $('pErr').textContent = 'Select a Prism project.'; return; }
   b.disabled = true; $('pErr').textContent = '';
@@ -1978,14 +1982,64 @@ function openTexPicker(j, mode) {
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('hfp').hidden) { $('hfp').hidden = true; hfTarget(null); } });
 
 // ---------------- right: 3D + maps of the selected object
+// quick clip changes without Claude (server rig_clips, app/riganim.py): length, a reversed copy, remove, undo
+async function rigClipsDialog(j) {
+  const el = document.createElement('div');
+  el.className = 'dlg'; el.id = 'rigClipsDlg';
+  el.innerHTML = `<div class="dlgwin compdlg" role="dialog" aria-modal="true"><div class="nhead"><p class="dt">Clips of ${esc(j.name)}</p><span class="nshare">No Claude, no credits: the rig is built again in Blender (a few seconds)</span><button class="rbtn" data-rc="close" title="Close">×</button></div><div class="compbody"><div class="msg">Reading…</div></div></div>`;
+  document.body.appendChild(el);
+  const body = el.querySelector('.compbody');
+  const close = () => { el.remove(); document.removeEventListener('keydown', key, true); };
+  const key = e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); } };
+  document.addEventListener('keydown', key, true);
+  let st = null, busy = false;
+  const draw = () => {
+    body.innerHTML = (st.clips.length ? st.clips.map(c => `<div class="cstep"><b>${esc(c.name)}</b><small>${c.keys} keys · ${c.fps} fps</small>
+      <div class="crow"><input type="number" min="0.1" max="60" step="0.1" value="${c.seconds}" data-sec="${esc(c.name)}" style="max-width:90px" title="Length in seconds"><span>s</span>
+      <button class="btn" data-rc="retime" data-clip="${esc(c.name)}">Set length</button><button class="btn" data-rc="reverse" data-clip="${esc(c.name)}" title="A copy played backwards (e.g. Open → Close)">Reversed copy…</button><button class="btn" data-rc="remove" data-clip="${esc(c.name)}">Remove</button></div></div>`).join('')
+      : '<div class="msg">This rig has no clips. Ask the chat for one (e.g. "add an Open clip, 1 second").</div>')
+      + `<div class="crow">${st.undo ? '<button class="btn" data-rc="undo">Undo the last change</button>' : ''}<small>${busy ? 'Building the rig in Blender…' : 'New moves or poses: ask the chat.'}</small></div>`;
+    body.querySelectorAll('button').forEach(b => { if (b.dataset.rc !== 'close') b.disabled = busy; });
+  };
+  const call = async d => {
+    busy = true; if (st) draw();
+    try { st = await api(`/api/jobs/${j.id}/rigclips`, d); keys.view = null; refresh(); }
+    catch (err) { alert(err.message); }
+    busy = false; if (st && document.body.contains(el)) draw();
+  };
+  await call({action: 'list'});
+  if (!st) { close(); return; }
+  el.addEventListener('mousedown', e => { if (e.target === el) close(); });
+  el.addEventListener('click', async e => {
+    const b = e.target.closest('[data-rc]'); if (!b || busy) return;
+    const c = b.dataset.clip, a = b.dataset.rc;
+    if (a === 'close') close();
+    else if (a === 'retime') call({action: 'retime', clip: c, seconds: +el.querySelector(`[data-sec="${CSS.escape(c)}"]`).value});
+    else if (a === 'remove' && await uiConfirm(`Remove the clip ${c}?\n\nUndo brings it back.`, 'Remove')) call({action: 'remove', clip: c});
+    else if (a === 'reverse') { const n = await uiPrompt(`Name of the reversed copy of ${c}`, /open/i.test(c) ? c.replace(/open/i, m => m[0] === 'O' ? 'Close' : 'close') : c + '_back', '', 'Make it'); if (n) call({action: 'copy', clip: c, name: n.trim(), reverse: true}); }
+    else if (a === 'undo') call({action: 'undo'});
+  });
+}
+// the rigged model (Rig…) in the 3D view instead of the plain one, with its clips; per object, on this computer
+const RIGVIEW = new Set(store('mp.rigview', []));
+const rigGlb = j => j && j.rig && j.rig.glb ? j.rig.glb : null;
+$('vRig').onclick = () => {
+  const j = current(); if (!rigGlb(j)) return;
+  RIGVIEW.has(j.id) ? RIGVIEW.delete(j.id) : RIGVIEW.add(j.id);
+  try { localStorage.setItem('mp.rigview', JSON.stringify([...RIGVIEW])); } catch (e) { /* no storage */ }
+  keys.view = null; renderView();
+};
 function renderView() {
   const j = current();
-  const glb = j && j.files && j.files.glb ? fileUrl(j, j.files.glb) : null;
+  const rig = rigGlb(j) && RIGVIEW.has(j.id) && !VIEWV;          // the rig carries its own maps; parts are not in it
+  $('vRig').hidden = !rigGlb(j); $('vRig').classList.toggle('on', !!rig);
+  $('vRig').title = rig ? 'Back to the plain model' : 'The rigged model and its animation clips (made with Rig…)';
+  const glb = rig ? fileUrl(j, rigGlb(j)) : j && j.files && j.files.glb ? fileUrl(j, j.files.glb) : null;
   if (VIEWV && (!j || VIEWV.id !== j.id)) viewOld(null);              // another object: back to the latest
   if (CMPV && (!j || CMPV.id !== j.id)) compareOld(null);
   if (window.viewer) {
     const msg = !j ? 'Select an object' : running(j) || j.status === 'queued' ? 'Running…' : 'This object has no 3D model';
-    const partUrls = glb ? (j.parts || []).map(p => fileUrl(j, p.file)) : [];
+    const partUrls = glb && !rig ? (j.parts || []).map(p => fileUrl(j, p.file)) : [];
     const vk = VIEWV ? 'old:' + VIEWV.id + ':' + VIEWV.n : (glb ? glb + '|' + partUrls.join('|') : msg);
     if (keys.view !== vk) {
       keys.view = vk; VIEWV ? window.viewer.show(VIEWV.glb, VIEWV.parts) : glb ? window.viewer.show(glb, partUrls) : window.viewer.clear(msg);

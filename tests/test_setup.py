@@ -598,7 +598,42 @@ class RigTests(unittest.TestCase):
         server.rig_register(self.job, time_now() - 5)
         r = self.job['rig']
         self.assertEqual((r['fbx'], r['bones'], r['clips'], r['pictures']), ('rig/chest_rigged.fbx', ['root', 'lid'], ['Open'], ['pose_open_a.jpg']))
+        self.assertIsNone(r['glb'])                                         # an older report: no GLB, the view stays as it is
         self.assertEqual(self.job['chat'][-1]['role'], 'rig')
+
+    def test_prism_gets_the_rigged_fbx_as_it_is(self):
+        rig_fbx = os.path.join(self.job['out_dir'], 'rig', 'chest_rigged.fbx')
+        open(rig_fbx, 'w').close()
+        self.job['rig'] = {'fbx': 'rig/chest_rigged.fbx', 'bones': ['root', 'lid'], 'clips': ['Open']}
+        sent, made = [], []
+
+        class P:
+            stdout = iter(['RESULT ' + json.dumps({'version': 'v0003', 'project': 'P', 'asset_path': 'Props/chest', 'product': 'chest_model'})])
+            returncode = 0
+
+            def wait(self):
+                return 0
+        req = {'project': 'x/pipeline.json', 'asset_path': 'Props/chest', 'product': 'chest_model', 'rigged': True, 'lods': True}
+        with mock.patch.object(server, 'unity_fbx', lambda *a, **k: made.append(1)), \
+                mock.patch.object(server, 'prism_cmd', lambda *a: list(a)), \
+                mock.patch.object(server.subprocess, 'Popen', lambda cmd, **k: (sent.append(cmd), P())[1]), \
+                mock.patch.object(server, 'log', lambda *a: None), mock.patch.object(server, 'settings_set', lambda **k: None), \
+                mock.patch.object(server, 'prism_library', lambda **k: None):
+            server.run_prism(self.job, req)
+        self.assertEqual(made, [])                                          # no plain Unity FBX was made
+        self.assertEqual(sent[0][sent[0].index('--model') + 1], rig_fbx)
+        self.job['rig'] = None
+        with self.assertRaises(RuntimeError):
+            server.run_prism(self.job, req)
+
+    def test_the_rig_glb_is_kept_for_the_view(self):
+        rig = os.path.join(self.job['out_dir'], 'rig')
+        for f in ('chest_rigged.fbx', 'chest_rigged.glb'):
+            open(os.path.join(rig, f), 'w').close()
+        with open(os.path.join(rig, 'rig_report.json'), 'w', encoding='utf-8') as f:
+            json.dump({'fbx': 'chest_rigged.fbx', 'glb': '../../chest_rigged.glb', 'bones': [], 'clips': []}, f)
+        server.rig_register(self.job, time_now() - 5)
+        self.assertEqual(self.job['rig']['glb'], 'rig/chest_rigged.glb')   # the folder name in the report is dropped
 
 
 def time_now():

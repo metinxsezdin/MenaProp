@@ -2,6 +2,27 @@
  "about": "What's new, newest first. Shown once after an update (the versions newer than settings.json whatsnew_seen); the version number in the top bar and the bell open it again. A tip's target is a CSS selector the Show me button points at; how says where to find it when it is not on the screen.",
  "versions": [
   {
+   "version": "0.34.0",
+   "tips": [
+    {
+     "title": "Animation in the 3D view",
+     "text": "A rigged object (Rig… in the object menu) shows a Rig button in the 3D viewer: the rigged model with a clip bar under it (play, pick a clip, scrub, loop, speed; Space in the full viewer). A turntable recorded while a clip is picked shows the movement too. Rigs made before this version: Rig again once.",
+     "target": "#vRig",
+     "how": "Select a rigged object; the Rig button is in the 3D viewer's bar."
+    },
+    {
+     "title": "Clips without Claude",
+     "text": "Clips… on the chat's rig card: set a clip's length, make a reversed copy (Open to Close), remove one, undo. Blender builds the rig again in a few seconds; no Claude, no credits.",
+     "how": "The rig card in the object's chat, Clips…"
+    },
+    {
+     "title": "Rigged to Prism",
+     "text": "Send to Prism has \"Rigged, with its clips\": the rigged FBX (bones, skin, clips) goes to Prism instead of the plain one. In Unity: Rig tab, Animation Type Generic.",
+     "how": "Send to Prism, on a rigged object."
+    }
+   ]
+  },
+  {
    "version": "0.33.9",
    "tips": [
     {

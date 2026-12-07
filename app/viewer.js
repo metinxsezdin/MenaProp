@@ -182,8 +182,90 @@ function frameAll() {
   if (cmp) b.union(new THREE.Box3().setFromObject(cmp));
   frame(b);
 }
+// ---------------------------------------------------------------- animation (2026-12-07): a rigged GLB's clips
+// (rigging/rig_build.py writes rig/<name>_rigged.glb next to the FBX, one glTF animation per clip)
+let mixer = null, clips = [], action = null, clipIdx = 0, playing = false, lastNow = 0;
+function animReset() {
+  if (mixer) { mixer.stopAllAction(); mixer.uncacheRoot(mixer.getRoot()); }
+  mixer = null; clips = []; action = null; clipIdx = 0; playing = false;
+  animDraw();
+}
+function animSetup(gltf) {
+  animReset();
+  if (!gltf.animations || !gltf.animations.length) return;
+  mixer = new THREE.AnimationMixer(gltf.scene);
+  clips = gltf.animations;
+  clipPick(0, true);
+}
+function clipPick(i, play) {
+  if (!mixer || !clips[i]) return;
+  if (action) action.stop();
+  clipIdx = i; action = mixer.clipAction(clips[i]);
+  action.reset(); action.setLoop(LOOP ? THREE.LoopRepeat : THREE.LoopOnce, Infinity); action.clampWhenFinished = true;
+  action.timeScale = ASPEED; action.play(); playing = !!play; action.paused = !playing;
+  if (!playing) mixer.update(0);
+  animDraw();
+}
+let LOOP = localStorage.getItem('mp.animloop') !== '0', ASPEED = +localStorage.getItem('mp.animspeed') || 1;
+const ASPEEDS = [0.25, 0.5, 1, 2];
+function animStep(now) {
+  const dt = lastNow ? Math.min(0.1, (now - lastNow) / 1000) : 0; lastNow = now;
+  if (!mixer || !action) return;
+  if (playing) mixer.update(dt);
+  if (playing && !LOOP && action.time >= clips[clipIdx].duration - 1e-3) { playing = false; animDraw(); }
+  animTimeDraw();
+}
+// the clip bar: under the small view and in the full viewer (the same element moves with the renderer)
+const abar = document.createElement('div');
+abar.className = 'animbar'; abar.id = 'animBar'; abar.hidden = true;
+abar.innerHTML = '<button type="button" data-an="play" title="Play / pause (Space in the full viewer)"></button>'
+  + '<select data-an="clip" title="Clip" data-native></select><input type="range" data-an="scrub" min="0" max="1000" value="0" title="Scrub">'
+  + '<span class="atime"></span><button type="button" data-an="loop" title="Loop the clip">Loop</button>'
+  + '<button type="button" data-an="speed" title="Playback speed"></button>';
+function animDraw() {
+  abar.hidden = !clips.length;
+  if (abar.parentNode !== host()) host().appendChild(abar);
+  if (!clips.length) return;
+  const sel = abar.querySelector('[data-an="clip"]');
+  const opts = clips.map((c, i) => `<option value="${i}">${esc(c.name || 'Clip ' + (i + 1))} · ${c.duration.toFixed(1)} s</option>`).join('');
+  if (sel.dataset.k !== opts) { sel.innerHTML = opts; sel.dataset.k = opts; }
+  sel.value = String(clipIdx);
+  abar.querySelector('[data-an="play"]').textContent = playing ? '❚❚' : '▶';
+  abar.querySelector('[data-an="loop"]').classList.toggle('on', LOOP);
+  abar.querySelector('[data-an="speed"]').textContent = ASPEED + '×';
+  animTimeDraw();
+}
+function animTimeDraw() {
+  if (!action || abar.hidden) return;
+  const d = clips[clipIdx].duration || 1, t = action.time % (d + 1e-6);
+  const sc = abar.querySelector('[data-an="scrub"]');
+  if (document.activeElement !== sc) sc.value = String(Math.round(t / d * 1000));
+  abar.querySelector('.atime').textContent = `${t.toFixed(2)} / ${d.toFixed(2)} s`;
+}
+function animToggle() {
+  if (!action) return;
+  if (!playing && !LOOP && action.time >= clips[clipIdx].duration - 1e-3) action.time = 0;
+  playing = !playing; action.paused = !playing; animDraw();
+}
+abar.addEventListener('click', e => {
+  const b = e.target.closest('button[data-an]'); if (!b) return;
+  if (b.dataset.an === 'play') animToggle();
+  if (b.dataset.an === 'loop') { LOOP = !LOOP; localStorage.setItem('mp.animloop', LOOP ? '1' : '0'); clipPick(clipIdx, playing); }
+  if (b.dataset.an === 'speed') { ASPEED = ASPEEDS[(ASPEEDS.indexOf(ASPEED) + 1) % ASPEEDS.length]; localStorage.setItem('mp.animspeed', ASPEED); if (action) action.timeScale = ASPEED; animDraw(); }
+});
+abar.addEventListener('change', e => { if (e.target.dataset.an === 'clip') clipPick(+e.target.value, true); });
+abar.addEventListener('input', e => {
+  if (e.target.dataset.an !== 'scrub' || !action) return;
+  playing = false; action.paused = true; action.time = +e.target.value / 1000 * clips[clipIdx].duration; mixer.update(0); animDraw();
+});
+document.addEventListener('keydown', e => {
+  if (full && e.code === 'Space' && clips.length && !e.target.closest('input,textarea,select')) { e.preventDefault(); animToggle(); }
+});
+// for the turntable: put the clip at a time (seconds) and show it, whatever the playing state
+function animAt(t) { if (action) { action.paused = true; action.time = t; mixer.update(0); } }
+
 function drop() {
-  cmpDrop();
+  cmpDrop(); animReset();
   SAVED.clear(); PREVIEW_TEX.forEach(t => t.dispose()); PREVIEW_TEX = []; previewId++;
   if (!model) return;
   scene.remove(model);
@@ -575,13 +657,17 @@ async function turntable(kind) {
   const a0 = controls.getAzimuthalAngle(), id = info.id;
   try {
     let data;
+    // with a clip (animation): it plays during the turn, so one recording shows the prop from every side AND moving.
+    // Over the 8 s of the turn the clip runs as often as it fits whole (at least once), then holds its last frame.
+    const clipLen = clips.length && action ? clips[clipIdx].duration : 0;
+    const clipT = k => !clipLen ? 0 : Math.min(clipLen, (k * Math.max(1, Math.floor(8 / clipLen)) * clipLen) % (clipLen + 1e-6));
     if (kind === 'gif') {
       const N = 48, W = 480, src = renderer.domElement, cv = document.createElement('canvas');
       cv.width = W; cv.height = Math.round(W * src.height / src.width);
       const g = cv.getContext('2d');
       data = [];
       for (let i = 0; i < N; i++) {
-        setAz(a0 + i / N * 2 * Math.PI); renderer.render(scene, camera);
+        setAz(a0 + i / N * 2 * Math.PI); if (clipLen) animAt(clipT(i / N)); renderer.render(scene, camera);
         g.drawImage(src, 0, 0, cv.width, cv.height); data.push(cv.toDataURL('image/png'));
         if (i % 6 === 0) { toast(`Turntable: frame ${i + 1} of ${N}…`); await new Promise(r => setTimeout(r, 0)); }
       }
@@ -596,7 +682,7 @@ async function turntable(kind) {
       rec.start();
       await new Promise(res => {
         const t0 = performance.now();
-        const step = now => { const k = Math.min(1, (now - t0) / 8000); setAz(a0 + k * 2 * Math.PI); if (k < 1) requestAnimationFrame(step); else res(); };
+        const step = now => { const k = Math.min(1, (now - t0) / 8000); setAz(a0 + k * 2 * Math.PI); if (clipLen) animAt(clipT(k)); if (k < 1) requestAnimationFrame(step); else res(); };
         requestAnimationFrame(step);
       });
       rec.stop(); await stopped;
@@ -608,6 +694,7 @@ async function turntable(kind) {
   } catch (err) { toast(err.message || String(err)); }
   [grid.visible, axes.visible, sizeBox.visible, scene.background] = keep;
   setAz(a0); controls.autoRotate = rot; playDraw();
+  if (action) { action.paused = !playing; }                  // the clip goes on as it was before the recording
   recording = false; $('fvTurn').classList.remove('on');
 }
 $('fvPlay').onclick = () => { controls.autoRotate = !controls.autoRotate; playDraw(); };
@@ -679,6 +766,7 @@ function open(on) {
   if (on === full) return;
   full = on; fv.hidden = !on;
   (on ? fvStage : stage).prepend(renderer.domElement);
+  animDraw();                                              // the clip bar follows the view
   if (on) { infoKey = ''; infoSync(); speedDraw(); }
   else {
     if (Object.keys(desDraft).length) window.mpView.previewStop();       // unsaved Designer values: the model goes back
@@ -695,7 +783,7 @@ function open(on) {
 
 renderer.setAnimationLoop(now => {
   if (!model || !host().clientWidth) return;
-  controls.update(); stepAnim(now);
+  controls.update(); stepAnim(now); if (!recording) animStep(now);
   renderer.render(scene, camera);
   if (!full) return;
   fpsN++;
@@ -724,7 +812,7 @@ window.viewer = {
         const m = o.material;                // see-through parts (glass) cast no shadow
         o.castShadow = !(m.transmission > 0 || (m.transparent && m.opacity < 0.6));
       });
-      collect(); helpers(); resize(); frame(model); applyMode(); visuals();
+      collect(); helpers(); resize(); frame(model); applyMode(); visuals(); animSetup(gltf);
       msg.style.display = 'none'; $('fvMsg').hidden = true; lastFrame = -1;
       statsDraw(); renderPane();
     }).catch(err => {

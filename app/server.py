@@ -53,6 +53,7 @@ import notes_plan  # noqa: E402
 import remote  # noqa: E402
 import localllm  # noqa: E402
 import localjobs  # noqa: E402
+import riganim  # noqa: E402
 import unity_agent  # noqa: E402
 import machine  # noqa: E402
 import shared  # noqa: E402
@@ -1951,6 +1952,7 @@ def prism_validate(req):
         raise ValueError('The product name can have letters, digits and _.')
     req['comment'] = str(req.get('comment') or '').strip()[:300]
     req['lods'] = bool(req.get('lods'))
+    req['rigged'] = bool(req.get('rigged'))
     return req
 
 
@@ -2896,9 +2898,18 @@ def run_prism(j, req):
         low, maps = unity_files(j)
     except RuntimeError as e:
         raise RuntimeError(str(e).replace('A file is missing:', 'A file is missing for Prism:'))
-    update(j, status='pipeline', step='Prism: preparing the Unity FBX')
-    log(j, 'Prism: preparing the Unity FBX (textures embedded)')
-    fbx = unity_fbx(j, low, maps, os.path.join(j['out_dir'], 'prism', '%s_unity.fbx' % j['name']), req.get('lods'))
+    if req.get('rigged'):
+        # the rigged model (Rig…): its FBX already carries the armature, the skin, the clips and the material bound to the
+        # three maps by name; it is sent as it is (LODs are for the plain model only)
+        rig = j.get('rig') or {}
+        fbx = os.path.join(j['out_dir'], *str(rig.get('fbx') or '').split('/')) if rig.get('fbx') else ''
+        if not fbx or not os.path.isfile(fbx):
+            raise RuntimeError('This object has no rigged FBX: rig it first (Rig… in the object menu).')
+        log(j, 'Prism: the rigged FBX (%d bones, %d clips)' % (len(rig.get('bones') or []), len(rig.get('clips') or [])))
+    else:
+        update(j, status='pipeline', step='Prism: preparing the Unity FBX')
+        log(j, 'Prism: preparing the Unity FBX (textures embedded)')
+        fbx = unity_fbx(j, low, maps, os.path.join(j['out_dir'], 'prism', '%s_unity.fbx' % j['name']), req.get('lods'))
     update(j, step='Prism: publishing')
     log(j, 'Prism: publishing %s · %s · %s' % (os.path.basename(os.path.dirname(os.path.dirname(req['project']))),
                                               req['asset_path'], req['product']))
@@ -3548,6 +3559,47 @@ def rig_help():
     return os.path.join(ROOT, 'rigging', 'SKILL.md').replace(os.sep, '/')
 
 
+RIG_BUSY = set()
+
+
+def rig_clips(j, d):
+    """POST /api/jobs/<id>/rigclips {action: list | retime | remove | copy | undo, ...}: change the rig's clips
+    without Claude (app/riganim.py), then rebuild the rig from its spec in Blender (a few seconds, free)."""
+    if not (j.get('rig') or {}).get('fbx'):
+        raise ValueError('This object has no rig yet.')
+    a = d.get('action') or 'list'
+    if a == 'list':
+        return {'clips': riganim.clips(riganim.load(j['out_dir'])), 'undo': os.path.isfile(
+            os.path.join(j['out_dir'], 'rig', 'rig_spec.prev.json'))}
+    if j['id'] in RIG_BUSY or j['id'] in CHAT_BUSY:
+        raise ValueError('The rig is being changed already; wait a moment.')
+    cfg = config()
+    if not cfg.get('blender') or not os.path.isfile(cfg['blender']):
+        raise ValueError('Blender not found on this computer.')
+    if a == 'undo':
+        riganim.undo(j['out_dir'])
+    else:
+        riganim.save(j['out_dir'], riganim.change(riganim.load(j['out_dir']), d))
+    RIG_BUSY.add(j['id'])
+    try:
+        started = time.time() - 1
+        p = subprocess.run([cfg['blender'], '--background', '--factory-startup', '--python',
+                            os.path.join(ROOT, 'rigging', 'rig_build.py'), '--', riganim.spec_path(j['out_dir'])],
+                           cwd=os.path.join(j['out_dir'], 'rig'), capture_output=True, text=True, encoding='utf-8',
+                           errors='replace', timeout=300, creationflags=NOWIN)
+        done = next((x for x in p.stdout.splitlines() if x.startswith('RIG DONE')), None)
+        if not done:
+            err = next((x for x in p.stdout.splitlines() if x.startswith('RIG ERROR')), '') or p.stderr.strip()[-200:]
+            if a != 'undo':
+                riganim.undo(j['out_dir'])                       # the spec goes back; the old files are still there
+            raise ValueError('Blender could not build the rig: %s' % err)
+        rig_register(j, started)
+        log(j, 'Rig clips changed (%s): %s' % (a, done[9:]))
+    finally:
+        RIG_BUSY.discard(j['id'])
+    return rig_clips(j, {'action': 'list'})
+
+
 def rig_start(j, d):
     partial_guard(j)
     text = str(d.get('text') or '').strip()
@@ -3589,7 +3641,9 @@ def rig_register(j, since):
         return
     pics = [os.path.basename(str(v)) for k, v in sorted((r.get('pictures') or {}).items())
             if os.path.isfile(os.path.join(j['out_dir'], 'rig', os.path.basename(str(v))))][:12]
+    glb = os.path.basename(str(r.get('glb') or ''))          # the same rig for the 3D view (rig_build.py, 2026-12-07)
     rig = {'t': now_ms(), 'fbx': 'rig/' + fbx,
+           'glb': 'rig/' + glb if glb and os.path.isfile(os.path.join(j['out_dir'], 'rig', glb)) else None,
            'bones': [str(b.get('name'))[:40] for b in r.get('bones') or [] if isinstance(b, dict)][:40],
            'clips': [str(c.get('name'))[:60] for c in r.get('clips') or [] if isinstance(c, dict)][:20],
            'warnings': [str(w)[:200] for w in r.get('warnings') or []][:10], 'pictures': pics}
@@ -5796,7 +5850,9 @@ class Handler(BaseHTTPRequestHandler):
                         raise ValueError('The object is still running; send it when it finishes.')
                     if not os.path.isfile(os.path.join(j['out_dir'], '%s_low.fbx' % j['name'])):
                         raise ValueError('This object has no finished result.')
-                    req = prism_validate({k: d.get(k) for k in ('project', 'asset_path', 'product', 'comment', 'lods')})
+                    req = prism_validate({k: d.get(k) for k in ('project', 'asset_path', 'product', 'comment', 'lods', 'rigged')})
+                    if req['rigged'] and not (j.get('rig') or {}).get('fbx'):
+                        raise ValueError('This object has no rig yet: use Rig… in the object menu first.')
                     update(j, prism_request=req)
                     schedule(j, 'prism', from_chat=False)
                     chat_note(j, 'Sending to Prism: %s · %s · %s' % (
@@ -5842,6 +5898,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(200, threads_act(j, d))
                 if act == 'prismnote':                # the local model's draft of the Prism version note (or none)
                     return self._send(200, local_comment(j))
+                if act == 'rigclips':                 # the rig's clips: list, retime, remove, copy (reverse), undo
+                    return self._send(200, rig_clips(j, d))
                 if act == 'confirm':
                     msg = next((c for c in j.get('chat', []) if c.get('id') == d.get('msg_id') and c.get('role') == 'confirm'), None)
                     if not msg or msg.get('state') != 'pending':

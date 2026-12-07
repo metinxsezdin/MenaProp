@@ -348,9 +348,34 @@ bpy.ops.export_scene.fbx(filepath=fbx, use_selection=True, object_types={"ARMATU
                          mesh_smooth_type="FACE", add_leaf_bones=False, bake_space_transform=False,
                          use_armature_deform_only=True, bake_anim=bool(clips), bake_anim_use_nla_strips=True,
                          bake_anim_use_all_actions=False, bake_anim_use_all_bones=True, bake_anim_simplify_factor=0.0)
+# the same rig as a GLB (2026-12-07) for MenaProp's 3D view, which plays the clips (three.js reads GLB, not FBX);
+# one glTF animation per NLA track, i.e. per clip. A failure here is a warning: the FBX is what Unity uses.
+glb = os.path.join(out, name + "_rigged.glb")
+# glTF wants metal in B and roughness in G; Unity's MetallicSmoothness has metal in R and smoothness in A. For the GLB
+# the material reads the map the app already made for its own preview (<name>_gltf_metalrough.png, run_prop.py) when it
+# is next to the maps; else metal and roughness come from the Unity map through the nodes above (Blender converts them).
+ms = path(maps["metallic_smoothness"]) if maps.get("metallic_smoothness") else None
+gmr = os.path.join(os.path.dirname(ms), name + "_gltf_metalrough.png") if ms else None
+if gmr and os.path.isfile(gmr):
+    for n in [n for n in nt.nodes if n.type in ("SEPARATE_COLOR", "MATH")] + [
+            n for n in nt.nodes if n.type == "TEX_IMAGE" and n.image and os.path.normcase(bpy.path.abspath(n.image.filepath)) == os.path.normcase(ms)]:
+        nt.nodes.remove(n)
+    t = tex(gmr, False)
+    sep = nt.nodes.new("ShaderNodeSeparateColor")
+    nt.links.new(t.outputs["Color"], sep.inputs["Color"])
+    nt.links.new(sep.outputs["Green"], bsdf.inputs["Roughness"])
+    nt.links.new(sep.outputs["Blue"], bsdf.inputs["Metallic"])
+try:
+    bpy.ops.export_scene.gltf(filepath=glb, use_selection=True, export_format="GLB", export_apply=False,
+                              export_animations=bool(clips), export_animation_mode="NLA_TRACKS",
+                              export_force_sampling=True, export_skins=True, export_def_bones=True)
+except Exception as e:  # noqa: BLE001
+    warnings.append("the GLB for the 3D view was not made (%s)" % str(e)[:160])
+    glb = None
 report = {"name": name, "bind": mode, "bones": [{"name": b["name"], "parent": b.get("parent"), "vertices": counts[b["name"]]} for b in bones],
           "vertices": len(verts), "tris": sum(len(p.vertices) - 2 for p in obj.data.polygons), "unweighted": unweighted,
           "clips": clips, "warnings": warnings, "fbx": os.path.basename(fbx), "blend": os.path.basename(blend),
+          "glb": os.path.basename(glb) if glb and os.path.isfile(glb) else None, "fps": sc.render.fps,
           "pictures": pictures, "spec": os.path.basename(spec_path)}
 with open(os.path.join(out, "rig_report.json"), "w", encoding="utf-8") as f:
     json.dump(report, f, indent=1)

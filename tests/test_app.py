@@ -726,7 +726,7 @@ class ApplyActions(AppTest):
         card = [m for m in j['chat'] if m['role'] == 'confirm'][-1]
         self.assertEqual(card['state'], 'pending')
         self.assertEqual(card['action']['params'], {'project': proj, 'asset_path': 'Props/obj', 'product': 'obj_model',
-                                                    'comment': 'v1', 'lods': False})
+                                                    'comment': 'v1', 'lods': False, 'rigged': False})
         self.assertIn('Nameless', card['text'])
         server.apply_actions(j, [{'type': 'publish_prism', 'params': {'asset_path': 'bad path!'}}])
         self.assertTrue(self.notes(j)[-1].startswith('Could not apply (publish_prism)'))
