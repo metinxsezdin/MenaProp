@@ -21,7 +21,7 @@ import shutil
 import time
 
 RECORD = ('id', 'name', 'mode', 'status', 'step', 'error', 'created', 'updated', 'finished', 'settings', 'provider',
-          'prism_asset', 'image', 'chat', 'chat_session', 'chat_rev', 'threads', 'chat_model', 'chat_effort', 'chat_mode', 'chat_usage',
+          'prism_asset', 'image', 'chat', 'chat_session', 'chat_rev', 'threads', 'chat_model', 'chat_effort', 'chat_mode', 'chat_billing', 'chat_usage',
           'material', 'summary', 'prism', 'costs', 'tripo', 'hunyuan', 'export', 'candidates', 'picked', 'low_pick', 'final', 'rig', 'notes', 'material_plan')
 BUSY_FRESH_S = 15 * 60           # a busy mark older than this is from a computer that was switched off mid-work
 OUT = '{OUT}'                    # stands for the object's own folder inside a record

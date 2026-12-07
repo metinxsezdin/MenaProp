@@ -64,6 +64,7 @@ function ago(ms) {
 }
 // ---------------- left: the Prism project as the library (asset folders > assets), with this app's objects on their assets
 let PLIB = {project: null, tree: null, loading: false, error: null, rev: -1}, PPROJ = null, UNITY = {project: '', ok: false, imports: {}};
+let API_KEY_SET = false;           // an Anthropic API key is saved in Settings (the key itself never reaches the page)
 const store = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) || d; } catch (e) { return d; } };
 const closedFolders = new Set(store('mp.closed', [])), pins = new Set(store('mp.pins', []));
 let recent = store('mp.recent', []), lFilter = 'all', lGrid = localStorage.getItem('mp.grid') === '1';
@@ -1071,11 +1072,20 @@ function composerState(h, busy) {
   if (document.activeElement !== $('cModel')) $('cModel').value = model;
   if (document.activeElement !== $('cEffort')) $('cEffort').value = h.chat_effort || '';
   $('cPlan').classList.toggle('on', h.chat_mode === 'plan');
+  const api = h.chat_billing === 'api';
+  $('cApi').textContent = api ? 'API credits' : 'Max plan';
+  $('cApi').classList.toggle('api', api);
+  $('cApi').classList.toggle('nokey', api && !API_KEY_SET);
 }
 async function chatSet(body) { try { await api(chatUrl('chatset'), body); refresh(); } catch (err) { alert(err.message); } }
 $('cModel').onchange = () => chatSet({model: $('cModel').value});
 $('cEffort').onchange = () => chatSet({effort: $('cEffort').value});
 $('cPlan').onclick = () => chatSet({mode: $('cPlan').classList.contains('on') ? '' : 'plan'});
+$('cApi').onclick = async () => {
+  if ($('cApi').classList.contains('api')) return chatSet({billing: ''});
+  if (!API_KEY_SET) { alert('No API key is saved yet.\n\nAdd it in the bell menu, Settings…, then switch this chat to API credits.'); return; }
+  if (await uiConfirm('Use API credits in this chat?\n\nOnly this chat spends API credits (paid per message); the other chats stay on the Max plan.', 'Use API credits')) chatSet({billing: 'api'});
+};
 
 let slashIdx = 0;
 function slashItems() {
@@ -3206,20 +3216,25 @@ async function settingsDialog() {
   const close = () => { el.remove(); document.removeEventListener('keydown', key, true); };
   const key = e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); } };
   document.addEventListener('keydown', key, true);
-  const draw = (st) => {
-    const mode = st.api_key_mode, has = st.api_key_present;
+  const draw = st => {
+    API_KEY_SET = !!st.key_set;
     body.innerHTML = `
-      <div class="cstep"><b>Claude chats: Max plan or API credits</b><small>By default, every chat in MenaProp uses your Max plan subscription. Turn on "Use API credits" and the chats will spend ANTHROPIC_API_KEY of this PC's Windows user (never stored by the app). /api command in a chat can also toggle this.</small>
-        <div class="crow"><label class="cswitch"><input type="checkbox" id="setApiMode"${mode ? ' checked' : ''}> Use API credits</label>${has ? '<span class="cok">Key found</span>' : '<span class="cwarn">No ANTHROPIC_API_KEY set</span>'}</div></div>`;
+      <div class="cstep"><b>Anthropic API key</b><small>Chats use your Max plan. A chat you switch to <b>API credits</b> (the button under its message box, or /api on) spends this key instead; the other chats stay on the Max plan. Make the key in the Claude Console, in the organisation that has the credits. It is kept encrypted on this PC for your Windows user and never shown again.</small>
+        <div class="crow"><input id="setKey" type="password" placeholder="${st.key_set ? 'Saved · paste a new one to change it' : 'sk-ant-…'}" autocomplete="off" spellcheck="false"><button class="btn" data-s="save">Save</button>${st.key_set ? '<button class="btn" data-s="remove">Remove</button>' : ''}</div>
+        <div class="crow">${st.key_set ? '<span class="cok">A key is saved</span>' : '<span class="cwarn">No key saved</span>'}</div></div>`;
   };
   const load = async body2 => {
-    try { const r = await api('/api/settings', body2 || {}); draw(r); }
+    try { const r = await api('/api/settings', body2 || {}); draw(r); if (body2) refresh(); }
     catch (err) { alert(err.message); }
   };
   await load();
   el.addEventListener('mousedown', e => { if (e.target === el) close(); });
-  el.addEventListener('change', e => { if (e.target.id === 'setApiMode') load({api_key_mode: e.target.checked}); });
-  el.addEventListener('click', e => { if (e.target.closest('[data-s="close"]')) close(); });
+  el.addEventListener('click', async e => {
+    const b = e.target.closest('[data-s]'); if (!b) return;
+    if (b.dataset.s === 'close') close();
+    else if (b.dataset.s === 'save') { const v = $('setKey').value.trim(); if (v) load({key: v}); }
+    else if (b.dataset.s === 'remove' && await uiConfirm('Remove the API key?\n\nChats set to API credits stop until a key is saved again or they are switched back to Max.', 'Remove')) load({key: ''});
+  });
 }
 if ($('settingsOpen')) $('settingsOpen').onclick = () => { $('bellPop').hidden = true; settingsDialog(); };
 // on a companion device: which PC this is, and the team's other open PCs to switch to
@@ -3345,7 +3360,7 @@ async function refresh() {
   try {
     const st = await api('/api/state');
     $('ver').textContent = 'v' + st.version;
-    JOBS = st.jobs; loaded = true; MATP = st.material_params || {}; if (st.prices && JSON.stringify(st.prices) !== JSON.stringify(PRICES)) { PRICES = st.prices; setMode(mode); } renderSpend(st.costs_month || {}); renderCredits(st.credits); APP_NOTES = st.app_notes || []; archSet(st.archived); APP_NOTES_SHARED = !!st.app_notes_shared; renderAppNotes(); MASTER = st.master || MASTER; if (st.unity) UNITY = st.unity; if (PRISM !== (st.prism_available !== false)) { PRISM = st.prism_available !== false; keys = {}; } EXPORT_FOLDER = st.export_folder || ''; ZBRUSH = !!st.zbrush; shareDraw(st.share || {}); if (st.claude) CLAUDE = st.claude; hfDirect(!!st.higgsfield_direct); chips(st); remoteBar(st.companion);
+    JOBS = st.jobs; loaded = true; MATP = st.material_params || {}; if (st.prices && JSON.stringify(st.prices) !== JSON.stringify(PRICES)) { PRICES = st.prices; setMode(mode); } renderSpend(st.costs_month || {}); renderCredits(st.credits); APP_NOTES = st.app_notes || []; archSet(st.archived); APP_NOTES_SHARED = !!st.app_notes_shared; renderAppNotes(); MASTER = st.master || MASTER; if (st.unity) UNITY = st.unity; if (PRISM !== (st.prism_available !== false)) { PRISM = st.prism_available !== false; keys = {}; } EXPORT_FOLDER = st.export_folder || ''; ZBRUSH = !!st.zbrush; shareDraw(st.share || {}); if (st.claude) CLAUDE = st.claude; API_KEY_SET = !!st.api_key_set; hfDirect(!!st.higgsfield_direct); chips(st); remoteBar(st.companion);
     if (HUNYUAN !== !!st.hunyuan || HUNYUAN_MODEL !== st.hunyuan_model) { HUNYUAN = !!st.hunyuan; HUNYUAN_MODEL = st.hunyuan_model || ''; setMode(mode); }
     if (st.prism_lib && st.prism_lib.rev !== PLIB.rev) loadLibrary(false);
     if (sel !== 'new' && sel !== 'master' && !/^(asset|cmp):/.test(sel || '') && !current()) sel = JOBS.length ? 'master' : 'new';

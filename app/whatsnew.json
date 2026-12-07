@@ -2,6 +2,17 @@
  "about": "What's new, newest first. Shown once after an update (the versions newer than settings.json whatsnew_seen); the version number in the top bar and the bell open it again. A tip's target is a CSS selector the Show me button points at; how says where to find it when it is not on the screen.",
  "versions": [
   {
+   "version": "0.33.7",
+   "tips": [
+    {
+     "title": "API credits for one chat",
+     "text": "Save your Anthropic API key in Settings (bell menu; kept encrypted on this PC, never shown again). Then the button under a chat's message box shows what that chat spends: Max plan, or API credits (orange). Only the chats you switch spend API credits; the others stay on the Max plan. /api on and /api off do the same.",
+     "target": "#cApi",
+     "how": "Bell menu, Settings… for the key; the Max plan button under the message box for a chat."
+    }
+   ]
+  },
+  {
    "version": "0.33.6",
    "tips": [
     {

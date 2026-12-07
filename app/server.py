@@ -1798,7 +1798,28 @@ def settings_set(**kw):
         json.dump(s, f, ensure_ascii=False, indent=1)
 
 
-tripo_agent.API_KEY_MODE[0] = bool(settings_get().get('api_key_mode'))     # /api on: chats spend API credits
+def anthropic_key(key=None):
+    """The Anthropic API key from Settings, kept encrypted for this Windows user (DPAPI) like the tunnel token; set with
+    key=... ('' removes it), read without. Never sent back to the page. Used only by chats switched to API credits."""
+    if key is not None:
+        enc = base64.b64encode(higgsfield_mcp._dpapi(key.encode('utf-8'), True)).decode() if key else ''
+        settings_set(anthropic_key=enc)
+        return key
+    enc = settings_get().get('anthropic_key') or ''
+    try:
+        return higgsfield_mcp._dpapi(base64.b64decode(enc), False).decode('utf-8') if enc else ''
+    except Exception:  # noqa: BLE001  another Windows user or a broken value: set it again
+        return ''
+
+
+def app_settings(d):
+    """Settings page: save or remove the API key. Answers only whether a key is saved."""
+    if 'key' in d:
+        k = str(d.get('key') or '').strip()
+        if k and not re.fullmatch(r'sk-ant-[A-Za-z0-9_\-]{20,250}', k):
+            raise ValueError('That does not look like an Anthropic API key (it starts with sk-ant-).')
+        anthropic_key(k)
+    return {'key_set': bool(anthropic_key())}
 
 
 def prism_python():
@@ -3373,8 +3394,14 @@ CHAT_STOPPED = set()
 
 
 def chat_options(holder, key, on_tool, raw):
-    """Claude Code options of one chat (its own model / effort / mode), as chat._claude takes them."""
-    return {'model': holder.get('chat_model') or 'sonnet', 'effort': holder.get('chat_effort'),
+    """Claude Code options of one chat (its own model / effort / mode / billing), as chat._claude takes them."""
+    key = None
+    if holder.get('chat_billing') == 'api':
+        key = anthropic_key()
+        if not key:
+            raise RuntimeError('this chat is set to API credits, but no API key is saved (bell menu, Settings). '
+                               'Save a key, or switch the chat back to Max.')
+    return {'model': holder.get('chat_model') or 'sonnet', 'effort': holder.get('chat_effort'), 'api_key': key,
             'mode': holder.get('chat_mode'), 'raw': raw, 'on_tool': on_tool,
             'on_proc': lambda p: CHAT_PROCS.__setitem__(key, p), 'stopped': lambda: key in CHAT_STOPPED}
 
@@ -3418,22 +3445,18 @@ def slash_local(text, get, setv, note, clear):
     elif cmd == 'api':
         a = arg.lower()
         if a in ('on', 'off'):
-            settings_set(api_key_mode=(a == 'on'))
-            tripo_agent.API_KEY_MODE[0] = (a == 'on')
-        on, has = tripo_agent.API_KEY_MODE[0], tripo_agent.api_key_present()
-        if not on:
-            note('API mode **off**: all chats use your claude.ai login. Type `/api on` to spend API credits instead.')
-        elif has:
-            note('API mode **on**: every Claude chat of the app now spends API credits (ANTHROPIC_API_KEY of this PC). Type `/api off` to go back.')
+            setv('chat_billing', 'api' if a == 'on' else None)
+        if get('chat_billing') != 'api':
+            note('This chat uses your **Max plan**. Type `/api on` to make only this chat spend API credits.')
+        elif anthropic_key():
+            note('This chat now spends **API credits**; the other chats stay on the Max plan. `/api off` goes back.')
         else:
-            note('API mode **on**, but this PC has no ANTHROPIC_API_KEY environment variable, so Claude Code still uses your login. '
-                 'Set the variable for your Windows user, then restart MenaProp.')
+            note('This chat is set to **API credits**, but no API key is saved: add one in the bell menu, Settings.')
     elif cmd in ('cost', 'usage'):
         u = get('chat_usage') or {}
         note('This chat: %d messages, %d steps, %.1f min of Claude time. It runs on %s.' % (
             u.get('messages', 0), u.get('turns', 0), u.get('ms', 0) / 60000.0,
-            'API credits (API mode on)' if tripo_agent.API_KEY_MODE[0] and tripo_agent.api_key_present()
-            else 'your claude.ai subscription, not the API'))
+            'API credits' if get('chat_billing') == 'api' else 'your Max plan (claude.ai subscription), not the API'))
     elif cmd == 'help':
         note('App commands: /clear, /model, /effort, /plan, /usage, /api, /help. To stop a reply, press the red button. Other / commands (skills, /compact, '
              '/context, your own commands) go to Claude Code as they are; a list appears when you start typing with /.')
@@ -3579,8 +3602,8 @@ def chat_stop(key):
 # ------------------------------------------------------------------ master chat (sees every object; object chats are its agents)
 MASTER_FILE = os.path.join(APP_DIR, 'master.json')
 MASTER = {'chat': [], 'session': None, 'busy': False, 'thinking': None, 'trace': [],
-          'chat_model': None, 'chat_effort': None, 'chat_mode': None, 'chat_usage': None}
-MASTER_KEEP = ('session', 'chat_model', 'chat_effort', 'chat_mode', 'chat_usage')
+          'chat_model': None, 'chat_effort': None, 'chat_mode': None, 'chat_billing': None, 'chat_usage': None}
+MASTER_KEEP = ('session', 'chat_model', 'chat_effort', 'chat_mode', 'chat_billing', 'chat_usage')
 
 
 def master_load():
@@ -3685,6 +3708,8 @@ def chat_set(d, setv):
         setv('chat_effort', e or None)
     if 'mode' in d:
         setv('chat_mode', 'plan' if d['mode'] == 'plan' else None)
+    if 'billing' in d:
+        setv('chat_billing', 'api' if d['billing'] == 'api' else None)
 
 
 def master_set(k, v):
@@ -4669,7 +4694,7 @@ def share_local_dir(name):
 def share_take(j, rec, sdir, new):
     """Put a record from the drive into job j (a new partial object, or an update of one we already have)."""
     running = rec.get('status') in ('queued', 'tripo', 'pipeline', 'waiting')
-    keep = ('chat', 'chat_session', 'chat_rev', 'threads', 'chat_usage', 'chat_model', 'chat_effort', 'chat_mode', 'prism', 'costs', 'material')
+    keep = ('chat', 'chat_session', 'chat_rev', 'threads', 'chat_usage', 'chat_model', 'chat_effort', 'chat_mode', 'chat_billing', 'prism', 'costs', 'material')
     src = shared.from_record(rec, j['out_dir'])
     for k in keep:
         if k in src:
@@ -5400,7 +5425,8 @@ class Handler(BaseHTTPRequestHandler):
                                     'master': {'chat': MASTER['chat'][-100:], 'busy': MASTER['busy'],
                                                'thinking': MASTER['thinking'], 'trace': MASTER['trace'],
                                                'chat_model': MASTER['chat_model'], 'chat_effort': MASTER['chat_effort'],
-                                               'chat_mode': MASTER['chat_mode']},
+                                               'chat_mode': MASTER['chat_mode'], 'chat_billing': MASTER['chat_billing']},
+                                    'api_key_set': bool(settings_get().get('anthropic_key')),
                                     'claude': dict(chat.INFO, models=chat.MODELS, efforts=chat.EFFORTS),
                                     'higgsfield_direct': higgsfield_mcp.connected(),
                                     'credits': credits.public(tripo_base(), list(COSTS)), 'prices': credits.PRICES,
@@ -5538,13 +5564,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, dict(update_public(), current=VERSION))
             if u.path == '/api/companion':            # this PC for paired devices through a Cloudflare Tunnel
                 return self._send(200, companion_act(d))
-            if u.path == '/api/settings':             # app settings: api_key_mode
-                api_mode = d.get('api_key_mode')
-                if api_mode is not None:
-                    settings_set(api_key_mode=bool(api_mode))
-                    tripo_agent.API_KEY_MODE[0] = bool(api_mode)
-                return self._send(200, {'api_key_mode': settings_get().get('api_key_mode', False),
-                                       'api_key_present': tripo_agent.api_key_present()})
+            if u.path == '/api/settings':             # Settings page: the API key (this PC only, never through the tunnel)
+                return self._send(200, app_settings(d))
             if u.path == '/api/whatsnew':             # the tips of the new versions; action "seen" once they were shown
                 return self._send(200, whatsnew_act(d))
             if u.path == '/api/clean':                # a clean prop image from a scene concept (Higgsfield, paid)

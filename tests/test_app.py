@@ -252,34 +252,53 @@ class SlashLocal(unittest.TestCase):
         self.assertTrue(self.run_cmd('/PLAN'))
         self.assertEqual(self.h['chat_mode'], 'plan')
 
-    def test_api_mode_keeps_or_removes_the_key(self):
-        from unittest import mock
-        with mock.patch.dict(os.environ, {'ANTHROPIC_API_KEY': 'k', 'ANTHROPIC_AUTH_TOKEN': 't'}):
-            self.assertNotIn('ANTHROPIC_API_KEY', tripo_agent.subscription_env())
-            try:
-                self.assertTrue(self.run_cmd('/api on'))
-                self.assertIn('API mode **on**', self.out[-1])
-                env = tripo_agent.subscription_env()
-                self.assertEqual(env['ANTHROPIC_API_KEY'], 'k')
-                self.assertNotIn('ANTHROPIC_AUTH_TOKEN', env)
-                self.assertTrue(server.settings_get()['api_key_mode'])
-                self.assertTrue(self.run_cmd('/api off'))
-                self.assertIn('API mode **off**', self.out[-1])
-                self.assertNotIn('ANTHROPIC_API_KEY', tripo_agent.subscription_env())
-            finally:
-                server.settings_set(api_key_mode=False)
-                tripo_agent.API_KEY_MODE[0] = False
+    KEY = 'sk-ant-api03-' + 'x' * 40          # a made-up key of the right shape
 
-    def test_api_mode_without_a_key_says_so(self):
+    def test_machine_key_is_always_removed(self):
         from unittest import mock
-        env = {k: v for k, v in os.environ.items() if k != 'ANTHROPIC_API_KEY'}
-        with mock.patch.dict(os.environ, env, clear=True):
-            try:
-                self.run_cmd('/api on')
-                self.assertIn('no ANTHROPIC_API_KEY', self.out[-1])
-            finally:
-                server.settings_set(api_key_mode=False)
-                tripo_agent.API_KEY_MODE[0] = False
+        with mock.patch.dict(os.environ, {'ANTHROPIC_API_KEY': 'machine', 'ANTHROPIC_AUTH_TOKEN': 't'}):
+            self.assertNotIn('ANTHROPIC_API_KEY', tripo_agent.subscription_env())
+            env = tripo_agent.subscription_env(self.KEY)                 # only the chat's own key, never the machine's
+            self.assertEqual(env['ANTHROPIC_API_KEY'], self.KEY)
+            self.assertNotIn('ANTHROPIC_AUTH_TOKEN', env)
+
+    def test_api_is_per_chat(self):
+        try:
+            server.anthropic_key(self.KEY)
+            self.assertTrue(self.run_cmd('/api on'))
+            self.assertEqual(self.h['chat_billing'], 'api')
+            self.assertIn('**API credits**', self.out[-1])
+            self.assertEqual(server.chat_options(self.h, 'k', None, raw=False)['api_key'], self.KEY)
+            self.assertIsNone(server.chat_options({}, 'k2', None, raw=False)['api_key'])   # another chat: Max
+            self.run_cmd('/usage')
+            self.assertIn('API credits', self.out[-1])
+            self.assertTrue(self.run_cmd('/api off'))
+            self.assertIsNone(self.h['chat_billing'])
+            self.assertIsNone(server.chat_options(self.h, 'k', None, raw=False)['api_key'])
+        finally:
+            server.anthropic_key('')
+
+    def test_api_chat_without_a_key_stops(self):
+        server.anthropic_key('')
+        self.run_cmd('/api on')
+        self.assertIn('no API key is saved', self.out[-1])
+        with self.assertRaises(RuntimeError):
+            server.chat_options(self.h, 'k', None, raw=False)
+
+    def test_settings_keeps_the_key_secret(self):
+        try:
+            r = server.app_settings({'key': self.KEY})
+            self.assertEqual(r, {'key_set': True})                       # the key never goes back to the page
+            self.assertNotIn(self.KEY, json.dumps(server.settings_get()))  # encrypted on disk
+            self.assertEqual(server.anthropic_key(), self.KEY)
+            with self.assertRaises(ValueError):
+                server.app_settings({'key': 'not a key'})
+            self.assertEqual(server.app_settings({'key': ''}), {'key_set': False})
+        finally:
+            server.anthropic_key('')
+
+    def test_settings_not_allowed_through_the_tunnel(self):
+        self.assertFalse(server.remote.allowed('POST', '/api/settings'))
 
     def test_usage_and_cost(self):
         self.assertTrue(self.run_cmd('/usage'))

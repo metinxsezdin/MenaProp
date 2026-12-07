@@ -469,7 +469,7 @@ def _claude(exe, msg, system, schema, cwd, session, on_progress, opts, timeout_s
     if opts.get('effort') in EFFORTS:
         cmd += ['--effort', opts['effort']]
     p = subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                         env=tripo_agent.subscription_env(),
+                         env=tripo_agent.subscription_env(opts.get('api_key')),
                          encoding='utf-8', errors='replace', creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
     if opts.get('on_proc'):
         opts['on_proc'](p)
