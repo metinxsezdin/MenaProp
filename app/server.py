@@ -3470,7 +3470,19 @@ def usage_add(holder, meta):
     u.pop('cost', None)              # no money figure: the chats run on the claude.ai subscription, not the API
     u.update(ms=u.get('ms', 0) + (meta.get('ms') or 0),
              turns=u.get('turns', 0) + (meta.get('turns') or 0), messages=u.get('messages', 0) + 1)
+    if meta.get('tokens'):           # tokens of every turn so far: read from the cache, written to it, new input, output
+        t = dict(u.get('tokens') or {})
+        for k, v in meta['tokens'].items():
+            t[k] = t.get(k, 0) + (v or 0)
+        u['tokens'] = t
     return u
+
+
+def tokens_text(t):
+    k = lambda n: '%.1fM' % (n / 1e6) if n >= 1e6 else '%dk' % round(n / 1000) if n >= 1000 else str(n)   # noqa: E731
+    return ('%s tokens in (%s read from the cache, %s written to it, %s new), %s out'
+            % (k(t.get('read', 0) + t.get('written', 0) + t.get('fresh', 0)), k(t.get('read', 0)), k(t.get('written', 0)),
+               k(t.get('fresh', 0)), k(t.get('out', 0))))
 
 
 def slash_local(text, get, setv, note, clear):
@@ -3513,9 +3525,12 @@ def slash_local(text, get, setv, note, clear):
             note('This chat is set to **API credits**, but no API key is saved: add one in the bell menu, Settings.')
     elif cmd in ('cost', 'usage'):
         u = get('chat_usage') or {}
-        note('This chat: %d messages, %d steps, %.1f min of Claude time. It runs on %s.' % (
+        ctx = get('chat_ctx')
+        note('This chat: %d messages, %d steps, %.1f min of Claude time. It runs on %s.%s%s' % (
             u.get('messages', 0), u.get('turns', 0), u.get('ms', 0) / 60000.0,
-            'API credits' if get('chat_billing') == 'api' else 'your Max plan (claude.ai subscription), not the API'))
+            'API credits' if get('chat_billing') == 'api' else 'your Max plan (claude.ai subscription), not the API',
+            ' Tokens so far: %s.' % tokens_text(u['tokens']) if u.get('tokens') else '',
+            ' The conversation is about %dk tokens now: every message re-reads it.' % (ctx // 1000) if ctx else ''))
     elif cmd == 'help':
         note('App commands: /clear, /model, /effort, /plan, /usage, /api, /help. To stop a reply, press the red button. Other / commands (skills, /compact, '
              '/context, your own commands) go to Claude Code as they are; a list appears when you start typing with /.')
@@ -4389,6 +4404,16 @@ def update_read():
         UPDATE.update(t=time.time(), data=data, busy=False)
     update_auto_maybe()
     return data
+
+
+def update_watch():
+    """At start, without the page (2026-12-07): read the release folder once, so the auto-update countdown starts even
+    when the page itself cannot run (0.33.5: one missing "async" stopped app.js, and with it every /api/state that
+    used to start the check). The countdown fires on its own (update_auto_fire), also with no window open."""
+    time.sleep(5)
+    if not UPDATE['busy']:
+        UPDATE['busy'] = True
+        update_read()
 
 
 def update_check(force=False):
@@ -5794,8 +5819,10 @@ class Handler(BaseHTTPRequestHandler):
                         raise ValueError('This object is in use on %s right now (%s). Try again when it is done.' % (elsewhere['who'], elsewhere['what']))
                     th = str(d.get('thread') or 'main')
                     thread_get(j, th)                     # the conversation (tab) must exist
+                    # chat_ctx: the size of THIS conversation (a tab keeps its own), for /usage
+                    get = lambda k: thread_get(j, th).get('ctx') if k == 'chat_ctx' else j.get(k)   # noqa: E731
                     if text.startswith('/') and slash_local(
-                            text, j.get, lambda k, v: update(j, **{k: v}), lambda s: chat_add(j, 'note', s, th=th),
+                            text, get, lambda k, v: update(j, **{k: v}), lambda s: chat_add(j, 'note', s, th=th),
                             lambda: thread_clear(j, th)):
                         return self._send(200, {'ok': True})
                     img = chat_image_save(j, d['image']) if d.get('image') else None
@@ -6026,6 +6053,7 @@ def start():
     threading.Thread(target=companion_start, daemon=True).start()
     threading.Thread(target=companion_loop, daemon=True).start()
     threading.Thread(target=localllm.idle_loop, daemon=True).start()
+    threading.Thread(target=update_watch, daemon=True).start()
 
     def stop():
         remote.tunnel_stop()

@@ -370,6 +370,21 @@ class SlashLocal(unittest.TestCase):
         self.assertEqual(self.cleared, [])
 
 
+class TokenUsage(unittest.TestCase):
+    def test_tokens_add_up_and_show(self):
+        h = {}
+        h['chat_usage'] = server.usage_add(h, {'ms': 1000, 'turns': 2, 'tokens': {'read': 30000, 'written': 5000, 'fresh': 2, 'out': 800}})
+        h['chat_usage'] = server.usage_add(h, {'ms': 500, 'turns': 1, 'tokens': {'read': 1200000, 'written': 0, 'fresh': 3, 'out': 200}})
+        self.assertEqual(h['chat_usage']['tokens'], {'read': 1230000, 'written': 5000, 'fresh': 5, 'out': 1000})
+        h['chat_usage'] = server.usage_add(h, {'ms': 1})                  # an old turn without tokens changes nothing
+        self.assertEqual(h['chat_usage']['tokens']['read'], 1230000)
+        h['chat_ctx'] = 64000
+        out = []
+        server.slash_local('/usage', h.get, h.__setitem__, out.append, lambda: None)
+        self.assertIn('1.2M tokens in (1.2M read from the cache, 5k written to it, 5 new), 1k out', out[-1])
+        self.assertIn('about 64k tokens now', out[-1])
+
+
 class ChatSetAndUsage(unittest.TestCase):
     def test_chat_set(self):
         h = {}

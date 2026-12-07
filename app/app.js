@@ -3414,3 +3414,4 @@ refresh().then(() => { if (location.hash === '#new') { history.replaceState(null
 setInterval(refresh, 1500);
 loadLibrary(false).then(loadPrismList);
 loadLooks();
+window.MP_OK = true;               // app.js ran to its end: index.html's "could not start" bar stays away

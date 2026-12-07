@@ -1070,6 +1070,21 @@ class AutoUpdateTests(unittest.TestCase):
         self.assertFalse(rec2['ok'])
         self.assertIn('disk full', rec2['error'])
 
+    def test_update_is_read_at_start_without_the_page(self):
+        """0.33.5 broke app.js, so no /api/state ran and no update was looked for: the server reads it by itself."""
+        import threading
+        self.make_release()
+        fired = threading.Event()
+        server.UPDATE.update(auto=None, postponed=False, result=None, started=time.time(), t=0, busy=False, data=None)
+        with mock.patch.object(server, 'VERSION', '1.0.0'), \
+                mock.patch.object(server, 'FROZEN', True), \
+                mock.patch.object(server, 'UPDATE_AUTO_DELAY', 0.05), \
+                mock.patch.object(server.time, 'sleep', lambda s: None), \
+                mock.patch.object(server, 'update_install', lambda: fired.set()):
+            server.update_watch()                                   # no page, no /api/state
+            self.assertTrue(server.UPDATE['data']['available'])
+            self.assertTrue(fired.wait(2), 'the update was not installed without the page')
+
     def test_auto_update_timer_postponed_and_idle(self):
         import threading
         self.make_release()

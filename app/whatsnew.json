@@ -2,6 +2,22 @@
  "about": "What's new, newest first. Shown once after an update (the versions newer than settings.json whatsnew_seen); the version number in the top bar and the bell open it again. A tip's target is a CSS selector the Show me button points at; how says where to find it when it is not on the screen.",
  "versions": [
   {
+   "version": "0.33.9",
+   "tips": [
+    {
+     "title": "Safer updates",
+     "text": "If the page ever fails to start, a bar at the bottom says why and offers to install the newest version; the app also looks for a new version by itself at start, even when the page does not run. Every release is now checked before it ships (the page opened and clicked through in a browser, all tests run).",
+     "how": "Nothing to do: it shows only when something is wrong."
+    },
+    {
+     "title": "Tokens in /usage",
+     "text": "Type /usage in a chat: besides messages and time it now shows the tokens this chat used (read from the cache, written to it, new, out) and how big the conversation is now.",
+     "target": "#ta",
+     "how": "Type /usage in the message box."
+    }
+   ]
+  },
+  {
    "version": "0.33.8",
    "tips": [
     {

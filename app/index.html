@@ -209,6 +209,31 @@
 </div></div>
 
 <script>const TOKEN = '__TOKEN__';</script>
+<script>
+// the last way out when app.js cannot run (2026-12-07): it sets window.MP_OK at its end; without it, after load, a
+// plain bar with the error and an Update button (POST /api/update install). No other script is used for this.
+window.MP_ERR = '';
+addEventListener('error', e => { if (!window.MP_ERR) window.MP_ERR = (e.message || 'script error') + (e.filename ? ' (' + e.filename.split('/').pop().split('?')[0] + ':' + e.lineno + ')' : ''); });
+addEventListener('load', () => setTimeout(async () => {
+  if (window.MP_OK) return;
+  const b = document.createElement('div'); b.id = 'mpBroken';
+  b.style.cssText = 'position:fixed;left:16px;right:16px;bottom:16px;z-index:9999;padding:14px 16px;border-radius:14px;background:#2a1a12;color:#fff;font:13px system-ui;box-shadow:0 10px 30px rgba(0,0,0,.3)';
+  const say = t => { b.querySelector('span').textContent = t; };
+  b.innerHTML = '<b>MenaProp could not start its page.</b> <span></span><div style="margin-top:10px;display:flex;gap:8px"><button id="mpUpd" style="padding:8px 14px;border:0;border-radius:10px;background:#e8622c;color:#fff;font-weight:600">Install the newest version</button></div>';
+  document.body.appendChild(b);
+  say(window.MP_ERR || 'An error stopped it.');
+  const h = {'X-Token': TOKEN, 'Content-Type': 'application/json'};
+  try {
+    const u = await (await fetch('/api/update', {method: 'POST', headers: h, body: '{}'})).json();
+    if (!u.available) { say((window.MP_ERR || '') + ' No newer version was found yet: ask the team, or run the newest Setup from the project drive.'); document.getElementById('mpUpd').remove(); return; }
+    say((window.MP_ERR || '') + ' Version ' + u.latest + ' is ready.');
+  } catch (e) { say((window.MP_ERR || '') + ' The update could not be checked.'); }
+  document.getElementById('mpUpd').onclick = async ev => {
+    ev.target.disabled = true; say('Updating… MenaProp closes and opens again in a minute.');
+    try { await fetch('/api/update', {method: 'POST', headers: h, body: JSON.stringify({action: 'install'})}); } catch (e) { say('The update could not start: ' + e.message); }
+  };
+}, 1500));
+</script>
 <script src="/ui.js?v=__VER__"></script>
 <script src="/app.js?v=__VER__"></script>
 <script src="/winctl.js?v=__VER__"></script>

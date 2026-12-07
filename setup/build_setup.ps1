@@ -17,11 +17,21 @@ $stage = Join-Path $work 'stage'
 $py = Join-Path $env:LOCALAPPDATA 'PropPipeline\buildenv\Scripts\python.exe'
 New-Item -ItemType Directory -Force $work | Out-Null
 
+if (-not (Test-Path $py)) { throw "Build tools not found: $py" }
+# preflight (setup\preflight.py): JavaScript syntax, whatsnew.json, VERSION, no BOM, the unit tests. Stops here on failure.
+& $py (Join-Path $PSScriptRoot 'preflight.py')
+if ($LASTEXITCODE -ne 0) { throw 'Preflight failed: nothing was built (see above)' }
+# smoke (setup\smoke.py): the page in headless Edge on a scratch data folder; it must load without a script error and
+# the bell menu, Settings and What's new must open. Needs Edge and Node.js (puppeteer-core is fetched once by npm).
+& $py (Join-Path $PSScriptRoot 'smoke.py')
+if ($LASTEXITCODE -ne 0) { throw 'Smoke test failed: nothing was built (see above)' }
 if (-not $KeepApp -or -not (Test-Path (Join-Path $appDist 'MenaProp\MenaProp.exe'))) {
     & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'app\build_exe.ps1') -DistPath $appDist
     if ($LASTEXITCODE -ne 0) { throw "build_exe.ps1 failed ($LASTEXITCODE)" }
 }
-if (-not (Test-Path $py)) { throw "Build tools not found: $py" }
+# the page files in the built app must be the source's (an old app reused with -KeepApp is refused) and must parse
+& $py (Join-Path $PSScriptRoot 'preflight.py') --packed (Join-Path $appDist 'MenaProp')
+if ($LASTEXITCODE -ne 0) { throw 'The built app does not match the source: nothing was packed (build without -KeepApp)' }
 
 if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
 New-Item -ItemType Directory -Force $stage | Out-Null

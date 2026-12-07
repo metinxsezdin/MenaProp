@@ -571,8 +571,11 @@ def _claude(exe, msg, system, schema, cwd, session, on_progress, opts, timeout_s
     if compacted and opts.get('raw'):          # /compact has no text of its own
         return {'reply': 'Conversation compacted: older messages are now a summary.'}, session, {
             'ms': result.get('duration_ms') or 0, 'turns': 0, 'model': INFO.get('model'), 'ctx': None}
+    u = result.get('usage') or {}           # the whole turn (every call), as Claude Code adds it up
     meta = {'ms': result.get('duration_ms') or 0,
-            'turns': result.get('num_turns') or 0, 'model': INFO.get('model'), 'ctx': ctx or None}
+            'turns': result.get('num_turns') or 0, 'model': INFO.get('model'), 'ctx': ctx or None,
+            'tokens': {'read': u.get('cache_read_input_tokens') or 0, 'written': u.get('cache_creation_input_tokens') or 0,
+                       'fresh': u.get('input_tokens') or 0, 'out': u.get('output_tokens') or 0}}
     out = result.get('structured_output')
     if not isinstance(out, dict):
         text = result.get('result') or '\n\n'.join(texts)
