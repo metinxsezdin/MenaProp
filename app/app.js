@@ -3197,7 +3197,7 @@ async function companionDialog() {
   });
 }
 if ($('compOpen')) $('compOpen').onclick = () => { $('bellPop').hidden = true; companionDialog(); };
-function settingsDialog() {
+async function settingsDialog() {
   const el = document.createElement('div');
   el.className = 'dlg'; el.id = 'setDlg';
   el.innerHTML = '<div class="dlgwin setdlg" role="dialog" aria-modal="true"><div class="nhead"><p class="dt">Settings</p><button class="rbtn" data-s="close" title="Close">×</button></div><div class="setbody"><div class="msg">Reading…</div></div></div>';

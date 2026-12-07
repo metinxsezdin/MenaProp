@@ -2,6 +2,17 @@
  "about": "What's new, newest first. Shown once after an update (the versions newer than settings.json whatsnew_seen); the version number in the top bar and the bell open it again. A tip's target is a CSS selector the Show me button points at; how says where to find it when it is not on the screen.",
  "versions": [
   {
+   "version": "0.33.6",
+   "tips": [
+    {
+     "title": "Fix: the app works again",
+     "text": "0.33.5 had an error that stopped the whole page (chats, list, bell menu). Fixed; Settings (bell menu) works too.",
+     "target": "#bellBtn",
+     "how": "Bell menu, Settings…"
+    }
+   ]
+  },
+  {
    "version": "0.33.5",
    "tips": [
     {
