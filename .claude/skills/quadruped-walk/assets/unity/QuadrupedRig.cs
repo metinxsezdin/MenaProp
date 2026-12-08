@@ -34,6 +34,10 @@ public class QuadrupedRig : MonoBehaviour
     public float releaseTime = 0.10f;
     [Tooltip("A lock is dropped when it would pull the paw further than this from where the clip has it (share of leg length).")]
     public float maxPull = 0.35f;
+    [Tooltip("How much higher than in the clip a paw is lifted (1 = as the clip). Raise it when the steps are blended short: a third of the stride is also a third of the lift, 2.5 cm, which never counts as lifted - the lock held on and the paw was dragged round the turn.")]
+    public float stepLift = 1f;
+    [Tooltip("While the body turns, a swinging paw is carried on to where the body will be half a stance later (1 = exactly that, 0 = off). The body then turns from one side of the paw to the other instead of only away from it, and the lock has half as far to pull.")]
+    [Range(0f, 1.5f)] public float turnLead = 1f;
 
     [Header("Ground")]
     [Tooltip("Layers to raycast against. Nothing = flat ground at the root's height.")]
@@ -56,12 +60,12 @@ public class QuadrupedRig : MonoBehaviour
     {
         public string name; public Transform upper, lower, paw, toe;
         public float restBall, length; public bool planted; public Vector3 lockPos, pull, letGo; public float release;
-        public bool down, wasDown; public Vector3 prevLocal;
+        public bool down, wasDown; public Vector3 prevLocal; public float stance = 0.4f, held;
         public bool hasClip; public Vector3 clipLocal; public Quaternion clipPawRot; public float[] low; public int slot = -1;
     }
     public readonly List<Leg> legs = new List<Leg>();
     Transform hips, head; readonly List<Transform> neck = new List<Transform>();
-    Vector3 gazeLocal, gazeDir, facingLocal, lastMove; int gap; float clock; bool gazeInit; float hipHeight, pelvisOffset; Vector3 up = Vector3.up;
+    Vector3 gazeLocal, gazeDir, facingLocal, lastMove; int gap; float clock, turnRate; Vector3 lastFacing; bool gazeInit; float hipHeight, pelvisOffset; Vector3 up = Vector3.up;
     /// The way the animal faces, level (read from hips to head when bound).
     public Vector3 Facing { get { return transform.TransformDirection(facingLocal).normalized; } }
     public float HipHeight { get { return hipHeight; } }
@@ -69,6 +73,21 @@ public class QuadrupedRig : MonoBehaviour
     public System.Action<float> afterGaze;
     /// How many paws the clip has on the ground right now (0 = in the air).
     public int PawsDown { get { int n = 0; foreach (var L in legs) if (L.down) n++; return n; } }
+
+    /// How near the planted paws are to the end of their reach if the body turns on this way (sign: + = clockwise from above,
+    /// as Transform.Rotate about up): 0 = free, 1 = a lock is at its limit and its paw would be dragged.
+    public float TurnStrain(float sign)
+    {
+        float s = 0f;
+        foreach (var L in legs)
+        {
+            if (!L.planted) continue;
+            Vector3 arm = L.toe.position - transform.position; arm -= up * Vector3.Dot(arm, up);
+            Vector3 t = Vector3.Cross(up, arm).normalized * Mathf.Sign(sign);                    // the way the turn carries this paw's place in the clip
+            s = Mathf.Max(s, -Vector3.Dot(L.pull, t) / (maxPull * L.length));                    // the lock pulls the other way = it lags behind
+        }
+        return Mathf.Clamp01(s);
+    }
 
     void Awake() { Bind(); }
 
@@ -131,6 +150,9 @@ public class QuadrupedRig : MonoBehaviour
     {
         if (legs.Count == 0 && !head) return;
         up = transform.up; clock += dt;
+        Vector3 face = transform.forward;                                                       // how fast the body is being turned, degrees per second, evened out
+        if (lastFacing != Vector3.zero && dt > 0f) turnRate = Mathf.Lerp(turnRate, Vector3.SignedAngle(lastFacing, face, up) / dt, 1f - Mathf.Exp(-dt / 0.1f));
+        lastFacing = face;
 
         // 0. travel: the body goes forward by what the planted paws go back in the clip
         Vector3 sum = Vector3.zero; int cnt = 0;
@@ -148,7 +170,7 @@ public class QuadrupedRig : MonoBehaviour
             if (slot != L.slot) { L.slot = slot; L.low[slot] = hb0; } else if (hb0 < L.low[slot]) L.low[slot] = hb0;
             float m = L.low[0]; for (int b = 1; b < 25; b++) if (L.low[b] < m) m = L.low[b];
             L.restBall = m;
-            float h0 = hb0 - L.restBall;
+            float h0 = (hb0 - L.restBall) * stepLift;
             if (!L.down && h0 < plantBelow * hipHeight) L.down = true; else if (L.down && h0 > liftAbove * hipHeight) L.down = false;
             Vector3 loc = transform.InverseTransformPoint(clipToe);
             if (L.down && L.wasDown) { sum += transform.TransformVector(loc - L.prevLocal); cnt++; }
@@ -191,14 +213,18 @@ public class QuadrupedRig : MonoBehaviour
             float hb = Vector3.Dot(refBall - transform.position, up) - pelvisOffset;
             // (The standing height of each paw is learnt from the clips, above. The model's default pose cannot be trusted
             // for it: an FBX with one take stands in that take's first frame, where two paws of a trot are in the air.)
-            float h = hb - L.restBall;                                                           // height in the clip's own terms
+            float h = (hb - L.restBall) * stepLift;                                                           // height in the clip's own terms
             Vector3 want = refBall + up * (ground[i] - pelvisOffset);                           // the clip's paw, on the real ground
+            if (stepLift != 1f) want += up * (h - h / stepLift);                                 // stepping higher than the clip
             if (footLock)
             {
-                if (!L.planted && h < plantBelow * hipHeight) { L.planted = true; L.lockPos = want; }
-                else if (L.planted && h > liftAbove * hipHeight) { L.planted = false; L.release = 1f; L.letGo = L.pull; }
+                Vector3 arm = want - transform.position; arm -= up * Vector3.Dot(arm, up);
+                Vector3 lead = Quaternion.AngleAxis(Mathf.Clamp(turnRate * 0.5f * L.stance * turnLead, -25f, 25f), up) * arm - arm;
+                if (!L.planted && h < plantBelow * hipHeight) { L.planted = true; L.lockPos = want + L.pull; L.held = 0f; }   // where the paw IS, lead and all
+                else if (L.planted && h > liftAbove * hipHeight) { L.planted = false; L.release = 1f; L.letGo = L.pull; L.stance = Mathf.Clamp(L.held, 0.2f, 0.8f); }
                 if (L.planted)
                 {
+                    L.held += dt;
                     Vector3 pull = L.lockPos - want; pull -= up * Vector3.Dot(pull, up);        // hold it sideways and fore-aft; height follows the ground
                     // Too far (the body turned or was pushed a long way over this paw): the lock gives, the paw drags along
                     // at the limit. Dropping the lock instead made the paw jump by the whole limit in one frame.
@@ -208,9 +234,9 @@ public class QuadrupedRig : MonoBehaviour
                 else if (L.release > 0f)
                 {
                     L.release = Mathf.Max(0f, L.release - dt / Mathf.Max(1e-4f, releaseTime));
-                    L.pull = L.letGo * (L.release * L.release * (3f - 2f * L.release));          // eased back to the clip's own path
+                    L.pull = Vector3.Lerp(lead, L.letGo, L.release * L.release * (3f - 2f * L.release));   // eased over to the clip's own path (and the lead)
                 }
-                else L.pull = Vector3.zero;
+                else L.pull = lead;
             }
             else { L.planted = false; L.pull = Vector3.zero; }
             Vector3 shift = (want - ball) + L.pull;

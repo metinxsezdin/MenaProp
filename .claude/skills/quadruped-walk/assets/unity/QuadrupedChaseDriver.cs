@@ -20,6 +20,8 @@ public class QuadrupedChaseDriver : MonoBehaviour
     public float sharpFrom = 25f, sharpTo = 80f;
     [Tooltip("Length of the steps while turning sharply (1 = the gait's own).")]
     public float sharpStride = 0.3f;
+    [Tooltip("How much higher than the (shortened) clip the paws are lifted at that stride, so that they really leave the ground.")]
+    public float sharpLift = 2.5f;
     [Tooltip("Beyond this distance (hip heights) it trots; nearer than walkWithin it walks; in between the two gaits blend.")]
     public float trotBeyond = 6.0f;
     public float walkWithin = 3.4f;
@@ -51,6 +53,15 @@ public class QuadrupedChaseDriver : MonoBehaviour
 
     void Update() { Step(Time.deltaTime); }
 
+    // From standing or sitting into the walk. Towards something at a sharp angle the first steps are already the short
+    // quick ones: easing into them from a slow walk left the last paw standing for 0.8 s while the body turned.
+    void SetOff(float ang)
+    {
+        sharp = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(sharpFrom, sharpTo, Mathf.Abs(ang))); sharpVel = 0f;
+        gait = sharp; gaitVel = 0f; animator.SetFloat("Gait", gait); stride = 0.3f; strideVel = 0f; animator.SetFloat("Stride", stride);
+        dir = 1f; dirVel = 0f; backing = false; animator.SetFloat("Dir", 1f);
+    }
+
     public void Step(float dt)
     {
         if (!animator || !rig || !target) return;
@@ -60,6 +71,7 @@ public class QuadrupedChaseDriver : MonoBehaviour
         float hip = rig.HipHeight, dist = to.magnitude, ang = dist > 1e-4f ? Vector3.SignedAngle(f, to, up) : 0f;
 
         rig.keepSpeedInAir = state == "walk"; rig.travelSmoothing = state == "walk" ? 0.12f : 0f;
+        if (state != "walk") rig.stepLift = Mathf.MoveTowards(rig.stepLift, 1f, 4f * dt);
         bool resting = state == "wait" || state == "sit" || state == "getup";
         rig.lookMaxAngle = Mathf.MoveTowards(rig.lookMaxAngle, resting ? lookAngleResting : lookAngleMoving, 60f * dt);
         if (idle) { idle.weight = resting ? 1f : 0f; idle.liveliness = resting ? 1f : 0.2f; idle.shiftScale = state == "wait" ? 1f : 0.25f; }
@@ -73,6 +85,9 @@ public class QuadrupedChaseDriver : MonoBehaviour
             sharp = Mathf.SmoothDamp(sharp, Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(sharpFrom, sharpTo, Mathf.Abs(ang))), ref sharpVel, 0.15f, 10f, dt);
             float top = Mathf.Lerp(turnSpeed, sharpTurnSpeed, sharp);
             float want = Mathf.Clamp(ang * 2.5f, -top, top);                                 // turn towards it, gently when nearly there
+            // The body waits for its paws: when a planted one is near the end of its reach the turn slows until that paw
+            // has stepped. Without it, setting off from a stand dragged the paw whose turn to step came last.
+            want *= 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.6f, 1f, rig.TurnStrain(want)));
             transform.Rotate(up, want * dt, Space.World);
             float along = Vector3.Dot(to, f);
             // Too close to pounce on (under the chest): step back first. The walk played backwards; the travel follows by
@@ -84,6 +99,7 @@ public class QuadrupedChaseDriver : MonoBehaviour
             float wantGait = Mathf.Max(sharp, Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(walkWithin * hip, trotBeyond * hip, dist)));
             gait = Mathf.SmoothDamp(gait, wantGait, ref gaitVel, gaitTime, 10f, dt); animator.SetFloat("Gait", gait);
             stride = Mathf.SmoothDamp(stride, Mathf.Lerp(1f, sharpStride, sharp), ref strideVel, 0.25f, 10f, dt); animator.SetFloat("Stride", stride);
+            rig.stepLift = Mathf.Lerp(sharpLift, 1f, Mathf.InverseLerp(sharpStride, 1f, stride));
             if (st.IsName("Move") && !trans && !backing && dir > 0.85f && gait < 0.2f && stride > 0.85f && Mathf.Abs(ang) < aimAngle && along < (landAhead + reach) * hip)
             {
                 animator.ResetTrigger("Walk"); animator.SetTrigger("Pounce"); state = "pounce"; pounces++; lastMiss = -1f;
@@ -125,7 +141,7 @@ public class QuadrupedChaseDriver : MonoBehaviour
             else if (inSit && st.normalizedTime <= 0.03f)                                     // up again: off after it
             {
                 animator.SetFloat("SitDir", 0f); animator.ResetTrigger("Pounce"); animator.ResetTrigger("Sit"); animator.SetTrigger("Walk"); state = "walk";
-                gait = 0f; gaitVel = 0f; animator.SetFloat("Gait", 0f); stride = 0.3f; strideVel = 0f; animator.SetFloat("Stride", stride); dir = 1f; dirVel = 0f; backing = false; animator.SetFloat("Dir", 1f);
+                SetOff(ang);
             }
         }
         else if (state == "wait")                                                             // standing over it: off again only when it moves away
@@ -135,7 +151,7 @@ public class QuadrupedChaseDriver : MonoBehaviour
             {
                 animator.SetFloat("SitDir", 1f); animator.SetTrigger("Sit"); state = "sit";
             }
-            else if (moved.magnitude > moveAway * hip) { animator.ResetTrigger("Pounce"); animator.SetTrigger("Walk"); state = "walk"; gait = 0f; gaitVel = 0f; animator.SetFloat("Gait", 0f); stride = 0.3f; strideVel = 0f; animator.SetFloat("Stride", stride); dir = 1f; dirVel = 0f; backing = false; animator.SetFloat("Dir", 1f); }
+            else if (moved.magnitude > moveAway * hip) { animator.ResetTrigger("Pounce"); animator.SetTrigger("Walk"); state = "walk"; SetOff(ang); }
         }
     }
 }

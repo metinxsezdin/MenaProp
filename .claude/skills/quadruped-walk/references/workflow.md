@@ -508,7 +508,14 @@ Without a reference clip (all in this scene):
   and the pounce's landing tips the paw 0.8 cm under the ground; after that standing counted as lifted, for good. It is
   now the lowest of the last 2.5 seconds. (Letting the value creep up instead made paws count as down a centimetre
   early at the end of every swing and lock while still travelling: 2.9 cm slides in the trot.)
-Still there: in a sharp turn a locked paw that the body turns too far over is dragged, about 5 cm in the worst frame.
+A locked paw dragged round a sharp turn (5 cm in the worst frame, sliding for 38 frames on end). Log each paw's height,
+lock and pull per frame before guessing; three causes showed, each with its own cure (worst frame now 0.5 cm):
+- Steps blended down to 0.3 of the stride are also lifted 0.3 as high: 2.5 cm, under the 3.2 cm that counts as lifted, so
+  the lock never opened. `stepLift` raises the paws again (the driver goes to 2.5 as the stride shrinks).
+- A paw landed where the clip has it and the body then turned away from it for the whole stance. `turnLead` carries a
+  swinging paw on to where the body will be half a stance later, so the pull is split to both sides.
+- Setting off from a stand, the body turned at full speed while the last paw still waited for its first step. The
+  driver asks `TurnStrain()` and slows the turn until that paw has stepped, and a sharp set-off starts on quick steps.
 "When it sits its neck stretches": the gaze. Seated over the ball, the ball is at its feet, 55 degrees below the
 head; the gaze turned the head all the way there and gave three quarters of the turn to the neck bones (each bone took
 an equal share of what was left). Now the neck bones take `neckShare` (0.35) of a gaze turn together and the head the
