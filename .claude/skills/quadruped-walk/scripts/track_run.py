@@ -2,7 +2,7 @@
 Plain Python with torch (not Blender).
 
   python track_run.py ref_frames_dir queries.json out_tracks.json --repo path/to/track_on --ckpt checkpoint.pt
-                      [--config path/to/track_on/config/test_dinov2.yaml] [--masks masks_dir]
+                      [--config path/to/track_on/config/test_dinov2.yaml] [--masks masks_dir] [--max-width 1280]
 
 Then put "tracks": "<out_tracks.json>" in that camera's calib.json: fit_pose.py adds a price for every tracked point
 that the posed mesh's same vertex is away from (see fit_pose.py --tracks).
@@ -39,7 +39,11 @@ except Exception: pass
 from model.trackon_predictor import Predictor
 Q = json.load(open(qp)); pts = Q["points"]; t0 = int(Q.get("frame", 0))
 files = sorted(f for f in os.listdir(ref) if f.lower().endswith(".png"))
-vid = np.stack([np.asarray(Image.open(os.path.join(ref, f)).convert("RGB")) for f in files]); T = len(files)
+# The whole clip goes to the graphics card at once, and the tracker works at 512 pixels wide inside anyway: frames wider
+# than --max-width are shrunk for it (a 2560-wide clip of 192 frames would need 8 GB), the result is scaled back.
+MAXW = int(opt("--max-width", 1280)); im0 = Image.open(os.path.join(ref, files[0])); FW, FH = im0.size; SC = min(1.0, MAXW / FW)
+size = (int(round(FW * SC)), int(round(FH * SC)))
+vid = np.stack([np.asarray(Image.open(os.path.join(ref, f)).convert("RGB").resize(size, Image.BILINEAR) if SC < 1 else Image.open(os.path.join(ref, f)).convert("RGB")) for f in files]); T = len(files)
 dev = "cuda" if torch.cuda.is_available() else "cpu"
 if cfg:
     import yaml
@@ -47,7 +51,7 @@ if cfg:
     model = Predictor(Namespace(**yaml.safe_load(open(cfg))), checkpoint_path=ckpt)
 else: model = Predictor(checkpoint_path=ckpt)
 model = model.to(dev).eval()
-q = torch.tensor([[0.0, p["xy"][0], p["xy"][1]] for p in pts], dtype=torch.float32)[None].to(dev)
+q = torch.tensor([[0.0, p["xy"][0] * SC, p["xy"][1] * SC] for p in pts], dtype=torch.float32)[None].to(dev)
 def run(frames):
     v = torch.from_numpy(np.ascontiguousarray(frames)).permute(0, 3, 1, 2)[None].float().to(dev)
     with torch.no_grad(): tr, vs = model(v, q)
@@ -56,9 +60,10 @@ xy = np.zeros((T, len(pts), 2), dtype=np.float32); ok = np.zeros((T, len(pts)), 
 xy[t0:], ok[t0:] = run(vid[t0:])
 if t0 > 0:
     a, b = run(vid[t0::-1]); xy[:t0 + 1] = a[::-1]; ok[:t0 + 1] = b[::-1]
+xy /= SC
 if masks:
     for t, f in enumerate(files):
-        M = np.asarray(Image.open(os.path.join(masks, f)).convert("L").resize((vid.shape[2], vid.shape[1]))) > 128
+        M = np.asarray(Image.open(os.path.join(masks, f)).convert("L").resize((FW, FH))) > 128
         for i in range(len(pts)):
             x, y = int(round(float(xy[t, i, 0]))), int(round(float(xy[t, i, 1])))
             ok[t, i] &= bool(0 <= x < M.shape[1] and 0 <= y < M.shape[0] and M[max(0, y - 3):y + 4, max(0, x - 3):x + 4].any())

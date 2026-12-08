@@ -375,6 +375,55 @@ What it gave on the fox's three-camera pounce (50 points per camera):
   and still reports itself visible. Past 12 cm a point pulls only a fifth as hard, which is what keeps these harmless;
   read the per-part residuals before trusting a camera.
 
+- Check any tracked clip with `track_check.py` (part-by-part distances in cm, `--draw` for the picture). **A trot or a
+  run fools the tracker on the legs**: two identical legs cross twice a cycle, and the tracker stays on whichever paw
+  is on the ground and hops to the other leg every half cycle (the fox's "near hind paw" track was a sawtooth with
+  half the cycle's period). Head, trunk and tail tracks stay good (fox trot: 2.0, 1.7, 4.0 cm). For legs in a fast
+  gait use `--either-side` to read them, and do not feed them to a fit as they are.
+- `track_run.py` shrinks frames wider than `--max-width` (1280) for the tracker: a 2560-wide clip does not fit on a
+  12 GB card otherwise, and the tracker works at 512 pixels inside anyway.
+
+### A gait, then an action
+
+```bash
+B S/chain_clips.py -- W/trot.blend W/pounce.blend W/out trot_pounce --period 30 --repeat 3 --blend 24
+B S/render_clip.py -- W/out/trot_pounce.blend W/out/r --follow 4.5
+```
+
+`chain_clips.py` makes one clip of a cycle and a one-off action on the same rig: the cycle travelling (the pelvis moves
+at the speed the planted paws were sliding back, measured from the cycle itself), a blend in which the steps die out
+while the pelvis moves by exactly what keeps the planted paws still, then the action where the animal has got to. Fox,
+trot then pounce: 352 frames, 3.8 m travelled, no slide in the trot (0.01 cm), 2 cm in the worst frame of the stop.
+Easing the speed by the blend factor instead slid the paws 5 cm a frame. `render_clip.py --follow` moves the camera
+with the animal and stripes the ground, without which it looks like running in place. For a game keep the clips
+separate and let the engine blend them; this is for seeing them together.
+
+`--crossfade` skips the stop: the action already runs while the gait fades out. It joins the clips without paw slide,
+but it cannot make an action authored from a standing start right for a moving one. Fox, trot straight into the
+pounce: joined in the crouch (`--action-from 92 --blend 8`) the body dips as it should but runs 13 cm BACKWARDS first,
+because the standing crouch rocks back onto the hind legs; joined at the launch (`--action-from 98 --blend 8`) nothing
+goes backwards but there is no dip either, the trot just hops. A running take-off needs its own keys (body still going
+forward over the planted hind paws while it sinks); print the pelvis' speed through the join to see which you have.
+
+**A running take-off** (fox: `assets/clip_fox_running_takeoff.json`, trot frame 26 -> launch in 18 frames). What made
+it work, after two tries that still ran backwards:
+- The standing launch pose has the hind paws 25 cm AHEAD of the hips. From a gait the body cannot get there by moving;
+  the hind paws have to: one after the other they swing forward and plant under the body (a gather, as in a bound),
+  while the front paws take one short step and then lift.
+- The body's x is a straight line at the gait's own speed up to the launch key, so it never slows below the gait. Its
+  height sinks over the same frames and is lowest when the second hind paw has just landed.
+- The first key is the gait's own pose at the take-over frame, read from the baked cycle (pelvis place, each toe tip,
+  pastern and toe angles) and moved to where the action needs it. Pick the frame by which paws are down: here a diagonal
+  pair has just landed, so the other two are free to swing into the gather. Every planted paw keeps the x it has there.
+- Join with `--last <that frame - 1> --crossfade --blend 3 --lead-in 55`. The lead-in is for the head: "the gaze
+  should slide to the ground, but it snaps there all at once" - the head had gone from level to 75 degrees nose-down
+  inside the 16 frames of the gather (5.5 degrees a frame). With the lead-in the neck and head start down during the
+  last cycle of the gait, slowly at first, and the take-off's own neck keys carry on from where that ends: 9 -> 37
+  degrees over 48 frames, then on to 75, never more than 3.6 a frame. Space the neck keys so the head's angle in the
+  world rises evenly; the spine's arch in the crouch adds to it.
+Fox: pelvis 3.4-3.6 cm a frame through the gather (trot 3.6), 2.9 at the lowest point, 6.0 in the leap; hips 80 -> 59 cm
+-> launch; planted paws slide 0.2 cm at the join.
+
 ## 9. Videos
 
 ```bash
