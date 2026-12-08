@@ -79,6 +79,12 @@ shell they are on. Use it over the neck and mane of any furred animal, but keep 
 the box reaching down over the upper arm, the mane's neck weights leaked into the arm and a hole opened at the shoulder
 when the leg folded (fox: box from z 0.50 -> hole, from z 0.60 -> none).
 
+`skull_rigid` (on unless set to `false`): the skull is bone and must not bend. After all the smoothing the head's own
+vertices carry neck weight (fox: ears 46-76 % head, the rest the last neck bone); the builder ends by giving everything
+in front of the skull-base joint to the head bone alone, with a 10 cm fade behind it (`skull_blend`) whose fur shells
+are averaged by distance so that the cheek tufts do not tear. Check with a hard pose: head 45 degrees down and 30 to
+the side against a still neck - the ears must keep their shape.
+
 `joint_blend` (`0.03`): the wrist and the hock bend at one place. After the smoothing passes the forearm's weights
 fade into the paw bone's over 12 cm of a leg that is 4 cm thick, and a wrist folded 70 degrees turns the lower leg
 into a curved hose. This re-splits the two bones' weight by distance from the joint itself, over +- that many metres.
@@ -423,6 +429,101 @@ it work, after two tries that still ran backwards:
   world rises evenly; the spine's arch in the crouch adds to it.
 Fox: pelvis 3.4-3.6 cm a frame through the gather (trot 3.6), 2.9 at the lowest point, 6.0 in the leap; hips 80 -> 59 cm
 -> launch; planted paws slide 0.2 cm at the join.
+
+### In Unity: corrections at run time
+
+The FBX clips are plain FK. `assets/unity/QuadrupedRig.cs` is what a control rig would add on top of them in the
+engine, as one component on the model's root (import the FBX as Generic; the bones are found by this skill's names):
+
+- **Foot lock**: a paw the clip has on the ground stays where it landed, by two-bone IK on that leg (the paw bone keeps
+  the turn the clip gave it - the same split the clips were authored with). So paws do not slide while two clips blend,
+  or while code moves the body at a speed that is not the clip's.
+- **Ground**: with a layer mask set, paws are raycast onto uneven ground and the pelvis comes down by what the lowest
+  paw needs.
+- **Gaze**: neck bones and head turn towards `lookTarget` at no more than `lookSpeed` degrees a second, so the gaze
+  slides there. This replaces baking "looks at the ground before the pounce" into a clip.
+
+- **Travel** (`rootFromPaws`): the object moves by exactly what keeps the planted paws still. A gait made in place then
+  travels at its own speed with no speed number anywhere, and a crossfade into a clip that starts somewhere else (the
+  running take-off starts 0.9 m behind the origin) carries the body there instead of dragging the paws. No root-motion
+  import settings are needed. With no paw down the object stands still (a leap carries its travel in the clip) unless
+  `keepSpeedInAir` is set.
+
+`assets/unity/Editor/QuadrupedDemoBuilder.cs` (menu MenaProp / Quadruped / Build demo scene, or
+`-executeMethod QuadrupedDemoBuilder.BuildAndTest`) builds a scene from an FBX named `*trot*` and one named `*pounce*`:
+an Animator with a looping Trot (one cycle cut from the take: first frame + 30, so the loop is exact) and the Pounce,
+joined by a transition with exit time at the take-over frame; `QuadrupedDemoDriver` puts a mouse on the ground where the
+pounce will come down, the gaze slides to it, the animal pounces, trots on. Fox, 24 s stepped by hand in batch mode:
+three pounces, front paws 8-9 cm from the mouse, planted paws slide 0.00 cm, pelvis 3-4 cm a frame through the gather
+and 6 in the leap. Screenshots from the scene camera were looked at. Known: in one take-off of three the pelvis
+stood back 2 cm for a single frame; the scene was never run in Play mode by a person.
+
+A second scene (Build chase scene; FBX named `*walk*` and `*pounce_stand*`): the player moves a ball
+(`QuadrupedBall`: left mouse button in the Game view, or arrow keys), the animal walks after it, turning at up to 45
+degrees a second, and pounces on it when it has caught up (`QuadrupedChaseDriver`). The pounce is the standing one,
+entered at the end of its listening; while the animal is in the air the driver adds up to 0.6 hip heights of travel so
+that it comes down ON the ball - in the air no paw can slide. Stepped in batch with the ball put in three places:
+three pounces, paws 3-6 cm from the ball; where the clip alone lands (1.15 hip heights ahead) was measured at
+touch-down, not at the end of the clip, where the animal has stepped back. Turning while paws are planted is what the
+foot lock is for, up to a point: a lock that would have to pull a paw more than a third of the leg's length now gives
+and the paw drags (2-3 cm a frame at worst); dropping the lock instead made the paw jump 24 cm in one frame.
+Far from the ball it trots, near it it walks: walk and trot sit in one 1D blend tree driven by a float `Gait`
+that the driver eases (never switches) by distance. This works because both cycles start with the same front paw and
+their hind paws are 5 % of a cycle apart, so the tree's time-matching keeps the steps together; check the `swing_mid`
+phases of two gaits before blending them. While two gaits blend, which paw counts as down flickers and the raw travel
+speed jitters, so the driver sets `travelSmoothing` (0.12 s) while moving and 0 for the pounce. Fox: 0.7 m/s walking to
+1.5 m/s trotting in about 1.5 s, never more than 0.15 m/s of change between two frames. The trot is played 1.35 times
+faster here: at its matched rate it is only a sixth faster than the walk, which does not read as running.
+"On near turns it turns far too wide": a gait clip only goes straight, so the turning circle is speed / turning
+speed - 0.9 m at a walk and 45 degrees a second, and a ball nearer than that was circled. For a target at a sharp
+angle (25 to 80 degrees off the nose) the driver now shortens the steps to a third (`Stride`: the gait blended with a
+held standing pose of the same length, so the rhythm stays), quickens them (trot rhythm) and turns at 95 degrees a
+second: a circle of about 0.3 m. Quick short steps are the point - each planted paw is held where it is while the body
+turns over it, and a long stance would have to drag it. Fox, ball put 2.2-2.6 hip heights away beside and behind it:
+on it in 1.6-2.0 s having moved one hip height; worst paw drag 2.3 cm in a frame.
+Without a reference clip (all in this scene):
+- **Idle** (`QuadrupedIdle`, no clip): breathing, weight shifting from side to side, a swaying tail, and a head that
+  glances away and back, tips to one side and holds it, and shakes now and then. The body part runs before the rig (the
+  pelvis shifts, the foot lock holds the paws: 0.00 cm), the head part after the rig's gaze through `afterGaze`, or the
+  gaze cancels it. There are no ear bones in this skeleton.
+- **Backing away**: the walk played backwards by a state speed parameter (`Dir`); the travel follows by itself because
+  the planted paws now move forward under the body. Used when the ball is under the chest, too close to pounce on.
+- **Sit** (`assets/clip_fox_sit.json`, FBX named `*sit*`): authored from the joints' geometry, checked by eye. The
+  rump goes onto the hocks (hip joint from z 0.75 to 0.20, hind pasterns flat on the ground: paw angle -84), the front
+  paws go back in two steps each. Getting up is the same clip backwards. What was wrong on the way:
+  "the shoulders come forward" - a flat back tipped 40 degrees pushes chest and shoulders out over the front legs. A
+  sitting animal's back is ROUND: pelvis 68 degrees nose-up, spine bent back 10 / 10 / 8, so the chest is at 40 and the
+  shoulders sit 10 cm further back, over the paws. And the pelvis has to go DOWN ahead of its tipping: tipping first
+  lifted the shoulders 7 cm and neither front paw reached the ground.
+  "Is the head too far back?" - yes: with the trunk tipped up, a neck key that only cancels the tip (neck 4, head 32)
+  stands the neck straight up, skull base 14 cm BEHIND the front paws. A sitting fox carries its skull over its front
+  paws: bring the neck forward and take the turn out of the head (neck 36, head 6 - skull base at x 0.01, paws 0.02).
+  Measure it: skull base x against the front paws' ball x at the seated frame.
+"The front paws are in the air while it sits": two faults behind one symptom.
+- Anything layered on the Animator's pose (the idle's breath tips the chest one degree) moves the paws with it - 1.5 cm
+  up and down at the front paws. The overlay now calls `QuadrupedRig.BeginOverlay()` first; the rig then knows where
+  the clip itself has every paw and puts it back there, planted or not. Seated: ball height 3.5 cm after the Animator,
+  2.6-5.3 after the idle, 3.5 after the rig.
+- The foot lock was not holding those paws at all, because a paw's standing height was "the lowest its ball ever got"
+  and the pounce's landing tips the paw 0.8 cm under the ground; after that standing counted as lifted, for good. It is
+  now the lowest of the last 2.5 seconds. (Letting the value creep up instead made paws count as down a centimetre
+  early at the end of every swing and lock while still travelling: 2.9 cm slides in the trot.)
+Still there: in a sharp turn a locked paw that the body turns too far over is dragged, about 5 cm in the worst frame.
+"When it sits its neck stretches": the gaze. Seated over the ball, the ball is at its feet, 55 degrees below the
+head; the gaze turned the head all the way there and gave three quarters of the turn to the neck bones (each bone took
+an equal share of what was left). Now the neck bones take `neckShare` (0.35) of a gaze turn together and the head the
+rest, and the driver limits the turn to 30 degrees while it stands or sits over the target (70 while moving). Neck
+bones 11 / 23 / 34 degrees off the clip before, 3 / 6 / 9 after.
+An editor that is already open can be asked to build this scene by putting a file `build_chase.flag` next to Assets.
+
+`assets/unity/Editor/QuadrupedRigTest.cs` checks it in batch mode
+(`Unity.exe -batchmode -nographics -projectPath <p> -executeMethod QuadrupedRigTest.Run -quit`). Fox trot in Unity
+6000.6, body moved at 70 % of the clip's ground speed: planted paws slide 1.12 cm a frame without the component, 0.00
+with it, bone lengths unchanged; the gaze reaches a ground target 58 degrees away in a second at the set 2 degrees a
+frame and stays within 1 degree. Two things learnt on the way: the fox faces Unity's -X after import (the component
+does not care, it reads the facing from hips to head); and an FBX with one take stands in that take's FIRST FRAME by
+default, not in the rest pose, so a paw's standing height must be learnt from the clips (the lowest its ball gets),
+not read at start-up. Not tested: uneven ground (the raycast path), and nothing was looked at in the editor's view.
 
 ## 9. Videos
 

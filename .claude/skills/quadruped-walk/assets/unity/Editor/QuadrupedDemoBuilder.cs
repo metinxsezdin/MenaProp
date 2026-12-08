@@ -1,0 +1,334 @@
+// Builds a scene that shows QuadrupedRig at work: trot -> gaze slides to a mouse -> running pounce -> trot again.
+// Menu: MenaProp / Quadruped / Build demo scene.  Batch: -executeMethod QuadrupedDemoBuilder.BuildAndTest
+// Needs two FBX under Assets/: one whose name contains "trot" (a 30-frame cycle made in place, the take may hold several
+// cycles) and one whose name contains "pounce_run" (the running take-off made for that trot). Edit TAKEOVER for other clips.
+//
+// Second scene, MenaProp / Quadruped / Build chase scene: the player moves a ball, the animal walks after it and pounces
+// on it when it has caught up. Needs an FBX named *walk* (a 40-frame cycle in place) and one named *pounce_stand* (the
+// standing pounce; it is entered at frame STAND_FROM, the end of its listening).
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text;
+using UnityEditor;
+using UnityEditor.Animations;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using UnityEngine.Rendering;
+
+public static class QuadrupedDemoBuilder
+{
+    const int CYCLE = 30;              // frames in one trot cycle
+    const int TAKEOVER = 25;           // trot frame (from 0) after which the take-off clip takes over
+    const int WALK_CYCLE = 40;         // frames in one walk cycle
+    const int STAND_FROM = 61;         // frame of the standing pounce to come in at (from 0)
+    const float TROT_RATE = 1.35f;     // the trot is played this much faster in the chase (a game choice: at its matched rate it is only a sixth faster than the walk)
+    const string DIR = "Assets/QuadrupedDemo";
+    static readonly StringBuilder log = new StringBuilder();
+    static void Say(string s) { log.AppendLine(s); Debug.Log("DEMO " + s); }
+
+    static string Model(string word)
+    {
+        return AssetDatabase.FindAssets("t:Model").Select(AssetDatabase.GUIDToAssetPath).FirstOrDefault(p => Path.GetFileName(p).ToLower().Contains(word));
+    }
+    static AnimationClip Setup(string path, string clipName, bool loop, int frames, int from = 0)
+    {
+        var imp = (ModelImporter)AssetImporter.GetAtPath(path); imp.animationType = ModelImporterAnimationType.Generic;
+        var c = imp.defaultClipAnimations[0]; c.name = clipName; c.loopTime = loop; c.firstFrame += from;
+        if (frames > 0) c.lastFrame = c.firstFrame + frames;           // one cycle, first pose again at the end: an exact loop
+        imp.clipAnimations = new[] { c }; imp.SaveAndReimport();
+        return AssetDatabase.LoadAllAssetsAtPath(path).OfType<AnimationClip>().First(a => a.name == clipName);
+    }
+    static Material Mat(string name, Color col, Texture2D tex = null)
+    {
+        var sh = Shader.Find(GraphicsSettings.currentRenderPipeline != null ? "Universal Render Pipeline/Lit" : "Standard");
+        var m = new Material(sh) { color = col }; if (tex) m.mainTexture = tex;
+        AssetDatabase.CreateAsset(m, DIR + "/" + name + ".mat"); return m;
+    }
+
+    [MenuItem("MenaProp/Quadruped/Build demo scene")]
+    public static void Build()
+    {
+        string trotPath = Model("trot"), pouncePath = Model("pounce_run");
+        if (trotPath == null || pouncePath == null) { Say("need an FBX named *trot* and one named *pounce_run* under Assets"); return; }
+        if (!AssetDatabase.IsValidFolder(DIR)) AssetDatabase.CreateFolder("Assets", "QuadrupedDemo");
+        var trot = Setup(trotPath, "Trot", true, CYCLE); var pounce = Setup(pouncePath, "Pounce", false, 0);
+        Say("clips: Trot " + trot.length.ToString("0.00") + " s (loop), Pounce " + pounce.length.ToString("0.00") + " s");
+
+        var ctrl = AnimatorController.CreateAnimatorControllerAtPath(DIR + "/Fox.controller");
+        ctrl.AddParameter("Pounce", AnimatorControllerParameterType.Trigger);
+        var sm = ctrl.layers[0].stateMachine;
+        var sTrot = sm.AddState("Trot"); sTrot.motion = trot; var sPounce = sm.AddState("Pounce"); sPounce.motion = pounce; sm.defaultState = sTrot;
+        var go = sTrot.AddTransition(sPounce); go.hasExitTime = true; go.exitTime = TAKEOVER / (float)CYCLE; go.hasFixedDuration = true; go.duration = 0.1f;
+        go.AddCondition(AnimatorConditionMode.If, 0, "Pounce");
+        var back = sPounce.AddTransition(sTrot); back.hasExitTime = true; back.exitTime = 0.97f; back.hasFixedDuration = true; back.duration = 0.35f;
+
+        var scene = EditorSceneManager.NewScene(NewSceneSetup.DefaultGameObjects, NewSceneMode.Single);
+        var tex = new Texture2D(64, 64, TextureFormat.RGB24, true);
+        for (int y = 0; y < 64; y++) for (int x = 0; x < 64; x++)
+            tex.SetPixel(x, y, (x < 2 || y < 2) ? new Color(0.20f, 0.20f, 0.22f) : (((x / 32) + (y / 32)) % 2 == 0 ? new Color(0.42f, 0.44f, 0.42f) : new Color(0.37f, 0.39f, 0.37f)));
+        tex.Apply(); tex.wrapMode = TextureWrapMode.Repeat; AssetDatabase.CreateAsset(tex, DIR + "/Ground.asset");
+        var ground = GameObject.CreatePrimitive(PrimitiveType.Plane); ground.name = "Ground"; ground.transform.localScale = new Vector3(60, 1, 60);
+        var gm = Mat("Ground", Color.white, tex); gm.mainTextureScale = new Vector2(300, 300); ground.GetComponent<Renderer>().sharedMaterial = gm;   // 2 m squares
+
+        var fox = (GameObject)PrefabUtility.InstantiatePrefab(AssetDatabase.LoadAssetAtPath<GameObject>(trotPath)); fox.name = "Fox";
+        var anim = fox.GetComponent<Animator>(); if (!anim) anim = fox.AddComponent<Animator>();
+        anim.runtimeAnimatorController = ctrl; anim.applyRootMotion = false; anim.cullingMode = AnimatorCullingMode.AlwaysAnimate;
+        var rig = fox.AddComponent<QuadrupedRig>(); rig.rootFromPaws = true; rig.footLock = true; rig.lookSpeed = 70f; rig.lookMaxAngle = 80f; rig.Bind();
+        var mouse = GameObject.CreatePrimitive(PrimitiveType.Sphere); mouse.name = "Mouse"; mouse.transform.localScale = Vector3.one * 0.12f * rig.HipHeight / 0.8f;
+        Object.DestroyImmediate(mouse.GetComponent<Collider>()); mouse.GetComponent<Renderer>().sharedMaterial = Mat("Mouse", new Color(0.85f, 0.2f, 0.15f)); mouse.SetActive(false);
+        var drv = fox.AddComponent<QuadrupedDemoDriver>(); drv.animator = anim; drv.rig = rig; drv.mouse = mouse.transform; drv.takeOverPhase = TAKEOVER / (float)CYCLE;
+
+        Vector3 f = rig.Facing, side = Vector3.Cross(Vector3.up, f), h = Vector3.up * rig.HipHeight;
+        var cam = Camera.main; var fc = cam.gameObject.AddComponent<QuadrupedFollowCam>(); fc.target = fox.transform;
+        fc.offset = side * (5.5f * rig.HipHeight) + h * 1.6f + f * (1.2f * rig.HipHeight);
+        cam.transform.position = fox.transform.position + fc.offset; cam.transform.LookAt(fox.transform.position + h * 0.7f + f * (1.2f * rig.HipHeight)); cam.fieldOfView = 40f;
+        EditorSceneManager.SaveScene(scene, DIR + "/FoxDemo.unity");
+        EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene(DIR + "/FoxDemo.unity", true) };
+        AssetDatabase.SaveAssets();
+        Say("scene saved: " + DIR + "/FoxDemo.unity (press Play)");
+    }
+
+    static GameObject Ground()
+    {
+        var tex = new Texture2D(64, 64, TextureFormat.RGB24, true);
+        for (int y = 0; y < 64; y++) for (int x = 0; x < 64; x++)
+            tex.SetPixel(x, y, (x < 2 || y < 2) ? new Color(0.20f, 0.20f, 0.22f) : (((x / 32) + (y / 32)) % 2 == 0 ? new Color(0.42f, 0.44f, 0.42f) : new Color(0.37f, 0.39f, 0.37f)));
+        tex.Apply(); tex.wrapMode = TextureWrapMode.Repeat; AssetDatabase.CreateAsset(tex, DIR + "/ChaseGround.asset");
+        var ground = GameObject.CreatePrimitive(PrimitiveType.Plane); ground.name = "Ground"; ground.transform.localScale = new Vector3(60, 1, 60);
+        var gm = Mat("ChaseGround", Color.white, tex); gm.mainTextureScale = new Vector2(300, 300); ground.GetComponent<Renderer>().sharedMaterial = gm;
+        return ground;
+    }
+
+    [MenuItem("MenaProp/Quadruped/Build chase scene")]
+    public static void BuildChase()
+    {
+        string walkPath = Model("walk"), pouncePath = Model("pounce_stand"), trotPath = Model("trot"), sitPath = Model("sit");
+        if (walkPath == null || pouncePath == null || trotPath == null || sitPath == null) { Say("need FBX named *walk*, *trot*, *pounce_stand* and *sit* under Assets"); return; }
+        if (!AssetDatabase.IsValidFolder(DIR)) AssetDatabase.CreateFolder("Assets", "QuadrupedDemo");
+        var walk = Setup(walkPath, "Walk", true, WALK_CYCLE); var trot = Setup(trotPath, "Trot", true, CYCLE); var pounce = Setup(pouncePath, "Pounce", false, 0, STAND_FROM);
+        var sit = Setup(sitPath, "Sit", false, 0);
+        Say("clips: Walk " + walk.length.ToString("0.00") + " s (loop), Trot " + trot.length.ToString("0.00") + " s (loop, played x" + TROT_RATE + "), Pounce " + pounce.length.ToString("0.00") + " s");
+        var ctrl = AnimatorController.CreateAnimatorControllerAtPath(DIR + "/FoxChase.controller");
+        ctrl.AddParameter("Pounce", AnimatorControllerParameterType.Trigger); ctrl.AddParameter("Walk", AnimatorControllerParameterType.Trigger);
+        ctrl.AddParameter("Gait", AnimatorControllerParameterType.Float);
+        ctrl.AddParameter(new AnimatorControllerParameter { name = "Stride", type = AnimatorControllerParameterType.Float, defaultFloat = 1f });
+        ctrl.AddParameter(new AnimatorControllerParameter { name = "Dir", type = AnimatorControllerParameterType.Float, defaultFloat = 1f });
+        ctrl.AddParameter(new AnimatorControllerParameter { name = "SitDir", type = AnimatorControllerParameterType.Float, defaultFloat = 1f });
+        ctrl.AddParameter("Sit", AnimatorControllerParameterType.Trigger);
+        // A standing pose as a clip of the gaits' length: the pounce's last frame, held. Blending a gait with it shortens
+        // every step by the same share without changing the rhythm - short quick steps for turning on the spot.
+        var stand = new AnimationClip { frameRate = 30, name = "Stand" };
+        foreach (var b in AnimationUtility.GetCurveBindings(pounce))
+            AnimationUtility.SetEditorCurve(stand, b, AnimationCurve.Constant(0f, 1f, AnimationUtility.GetEditorCurve(pounce, b).Evaluate(pounce.length)));
+        var ss = AnimationUtility.GetAnimationClipSettings(stand); ss.loopTime = true; AnimationUtility.SetAnimationClipSettings(stand, ss);
+        AssetDatabase.CreateAsset(stand, DIR + "/Stand.anim");
+        var sm = ctrl.layers[0].stateMachine;
+        // Walk and trot in one blend tree: both cycles start with the same front paw and their hind paws are 5 % of a cycle
+        // apart, so the tree's own time-matching keeps the steps together while the weight slides from one to the other.
+        BlendTree topTree; var sWalk = ctrl.CreateBlendTreeInController("Move", out topTree, 0);
+        topTree.blendType = BlendTreeType.Simple1D; topTree.blendParameter = "Stride"; topTree.useAutomaticThresholds = false;
+        topTree.AddChild(stand, 0f); var tree = topTree.CreateBlendTreeChild(1f); tree.name = "Gait";
+        tree.blendType = BlendTreeType.Simple1D; tree.blendParameter = "Gait"; tree.useAutomaticThresholds = false;
+        tree.AddChild(walk, 0f); tree.AddChild(trot, 1f);
+        var kids = tree.children; kids[1].timeScale = TROT_RATE; tree.children = kids;
+        sWalk.speedParameterActive = true; sWalk.speedParameter = "Dir";                 // -1 plays the gaits backwards: backing away
+        var sPounce = sm.AddState("Pounce"); sPounce.motion = pounce; sm.defaultState = sWalk;
+        var go = sWalk.AddTransition(sPounce); go.hasExitTime = false; go.hasFixedDuration = true; go.duration = 0.25f; go.AddCondition(AnimatorConditionMode.If, 0, "Pounce");
+        var back = sPounce.AddTransition(sWalk); back.hasExitTime = false; back.hasFixedDuration = true; back.duration = 0.35f; back.AddCondition(AnimatorConditionMode.If, 0, "Walk");
+        // sitting down is the clip forwards, getting up the same clip backwards (SitDir -1); the driver holds it at either end
+        var sSit = sm.AddState("Sit"); sSit.motion = sit; sSit.speedParameterActive = true; sSit.speedParameter = "SitDir";
+        var toSit = sPounce.AddTransition(sSit); toSit.hasExitTime = false; toSit.hasFixedDuration = true; toSit.duration = 0.3f; toSit.AddCondition(AnimatorConditionMode.If, 0, "Sit");
+        var up = sSit.AddTransition(sWalk); up.hasExitTime = false; up.hasFixedDuration = true; up.duration = 0.35f; up.AddCondition(AnimatorConditionMode.If, 0, "Walk");
+
+        var scene = EditorSceneManager.NewScene(NewSceneSetup.DefaultGameObjects, NewSceneMode.Single); Ground();
+        var fox = (GameObject)PrefabUtility.InstantiatePrefab(AssetDatabase.LoadAssetAtPath<GameObject>(walkPath)); fox.name = "Fox";
+        var anim = fox.GetComponent<Animator>(); if (!anim) anim = fox.AddComponent<Animator>();
+        anim.runtimeAnimatorController = ctrl; anim.applyRootMotion = false; anim.cullingMode = AnimatorCullingMode.AlwaysAnimate;
+        var rig = fox.AddComponent<QuadrupedRig>(); rig.rootFromPaws = true; rig.footLock = true; rig.lookSpeed = 120f; rig.lookMaxAngle = 70f; rig.maxPull = 0.4f; rig.Bind();
+        Vector3 f = rig.Facing, side = Vector3.Cross(Vector3.up, f); float hip = rig.HipHeight;
+        var ball = GameObject.CreatePrimitive(PrimitiveType.Sphere); ball.name = "Ball"; ball.transform.localScale = Vector3.one * 0.22f * hip;
+        Object.DestroyImmediate(ball.GetComponent<Collider>()); ball.GetComponent<Renderer>().sharedMaterial = Mat("Ball", new Color(0.9f, 0.25f, 0.15f));
+        ball.AddComponent<QuadrupedBall>(); ball.transform.position = f * (4.5f * hip) + side * (2.0f * hip) + Vector3.up * 0.11f * hip;
+        var idle = fox.AddComponent<QuadrupedIdle>(); idle.rig = rig; idle.weight = 0f; idle.Bind();
+        var drv = fox.AddComponent<QuadrupedChaseDriver>(); drv.animator = anim; drv.rig = rig; drv.idle = idle; drv.target = ball.transform;
+        var cam = Camera.main; var fc = cam.gameObject.AddComponent<QuadrupedFollowCam>(); fc.target = fox.transform; fc.lag = 0.6f;
+        fc.offset = -f * (7.5f * hip) + Vector3.up * (5.0f * hip) + side * (2.0f * hip);
+        cam.transform.position = fox.transform.position + fc.offset; cam.transform.LookAt(fox.transform.position + f * (1.5f * hip)); cam.fieldOfView = 50f;
+        EditorSceneManager.SaveScene(scene, DIR + "/FoxChase.unity");
+        var list = EditorBuildSettings.scenes.Where(x => !x.path.EndsWith("FoxChase.unity")).ToList(); list.Add(new EditorBuildSettingsScene(DIR + "/FoxChase.unity", true));
+        EditorBuildSettings.scenes = list.ToArray(); AssetDatabase.SaveAssets();
+        Say("scene saved: " + DIR + "/FoxChase.unity (press Play; hold the left mouse button in the Game view to move the ball, or use the arrow keys)");
+    }
+
+    // Steps the chase scene by hand with the ball put in three places, and measures it.
+    public static void BuildChaseAndTest()
+    {
+        BuildChase();
+        var fox = GameObject.Find("Fox"); if (!fox) { Finish(1, "chase_test.txt"); return; }
+        var anim = fox.GetComponent<Animator>(); var rig = fox.GetComponent<QuadrupedRig>(); var drv = fox.GetComponent<QuadrupedChaseDriver>();
+        var idl = fox.GetComponent<QuadrupedIdle>(); Transform hipsT = fox.GetComponentsInChildren<Transform>().First(x => x.name == "hips"), tailT = fox.GetComponentsInChildren<Transform>().First(x => x.name == "tail_e"), headT = fox.GetComponentsInChildren<Transform>().First(x => x.name == "head");
+        var ball = GameObject.Find("Ball").transform; var cam = Camera.main; var fc = cam.GetComponent<QuadrupedFollowCam>();
+        float dt = 1f / 30f, hip = rig.HipHeight; string root = Directory.GetParent(Application.dataPath).FullName; int shots = 0;
+        for (int pass = 0; pass < 2; pass++)                 // pass 0: no stretch, to read where the clip alone comes down; pass 1: as shipped
+        {
+            fox.transform.SetPositionAndRotation(Vector3.zero, Quaternion.identity); anim.Rebind(); anim.Update(0f); rig.Bind();
+            drv.state = "walk"; drv.pounces = 0; drv.lastMiss = -1f; drv.gait = 0f; float keep = drv.stretch; if (pass == 0) drv.stretch = 0f;
+            Vector3 f0 = rig.Facing, s0 = Vector3.Cross(Vector3.up, f0); var prof = new List<string>(); Vector3 lastRoot = Vector3.zero; float jerk = 0f, lastSp = 0f;
+            // far ahead; then close beside and behind; then right behind; then far to the side
+            // far ahead (then it waits 13 s: the idle is measured); then right under its chest (it has to back away); then close beside and behind; then far to the side
+            var spots = new[] { f0 * 14f * hip + s0 * 3.0f * hip, Vector3.zero, f0 * 12.5f * hip + s0 * 5.2f * hip, f0 * 9.0f * hip - s0 * 4.0f * hip };
+            Vector3 fromPos = Vector3.zero; float path = 0f, widest = 0f, backed = 0f, idleSlide = 0f; int fromI = 0, sitAt = -1, upAt = -1, upDone = -1; var idleHips = new[] { 9f, -9f }; var idleTail = new[] { 9f, -9f };
+            Quaternion headRef = Quaternion.identity, lastHead = Quaternion.identity; float seatY = 0f, headTilt = 0f, headSpeed = 0f; var headYaw = new[] { 0f, 0f };
+            int spot = 0; ball.position = spots[0] + Vector3.up * 0.11f * hip; int seen = 0, waited = 0; Vector3 trigPos = Vector3.zero, trigF = f0;
+            Vector3 lastRoot2 = Vector3.zero; var lastToe = rig.legs.Select(l => l.toe.position).ToArray(); var lastDown = new bool[4]; string worstAt = ""; float slideSum = 0, slideMax = 0, pullMax = 0, turnMax = 0; int slideN = 0; var res = new List<string>(); float lastYaw = 0; bool bad = false;
+            for (int i = 0; i < 30 * 70 && spot < spots.Length; i++)
+            {
+                anim.Update(dt); drv.Step(dt); idl.Apply(dt); rig.Solve(dt);
+                if (float.IsNaN(fox.transform.position.x)) bad = true;
+                if (drv.state == "sit" || drv.state == "getup")
+                {
+                    if (sitAt < 0) { sitAt = i; headRef = Quaternion.Inverse(headT.rotation); }
+                    if (i - sitAt == 60) { seatY = hipsT.position.y; headRef = Quaternion.Inverse(headT.rotation); }
+                    if (i - sitAt > 60 && drv.state == "sit")
+                    {
+                        Vector3 e = (headT.rotation * headRef).eulerAngles; float ya = Mathf.DeltaAngle(0, e.y), ro = Mathf.Max(Mathf.Abs(Mathf.DeltaAngle(0, e.x)), Mathf.Abs(Mathf.DeltaAngle(0, e.z)));
+                        headYaw[0] = Mathf.Min(headYaw[0], ya); headYaw[1] = Mathf.Max(headYaw[1], ya); headTilt = Mathf.Max(headTilt, ro);
+                        headSpeed = Mathf.Max(headSpeed, Quaternion.Angle(lastHead, headT.rotation) / dt);
+                    }
+                    if (drv.state == "getup" && upAt < 0) upAt = i;
+                }
+                else if (upAt >= 0 && upDone < 0) upDone = i;
+                lastHead = headT.rotation;
+                if (drv.state == "wait" && waited > 30)
+                {
+                    Vector3 sd = Vector3.Cross(Vector3.up, rig.Facing); float hx = Vector3.Dot(hipsT.position - fox.transform.position, sd), tx = Vector3.Dot(tailT.position - fox.transform.position, sd), hy = hipsT.position.y;
+                    idleHips[0] = Mathf.Min(idleHips[0], hx); idleHips[1] = Mathf.Max(idleHips[1], hx); idleTail[0] = Mathf.Min(idleTail[0], tx); idleTail[1] = Mathf.Max(idleTail[1], tx);
+                    idleSlide = Mathf.Max(idleSlide, rig.legs.Max(l => { Vector3 d = l.toe.position - l.lockPos; d.y = 0; return l.planted ? d.magnitude : 0f; }));
+                }
+                if (drv.dir < -0.3f) backed += Vector3.Dot(lastRoot - fox.transform.position, rig.Facing) > 0 ? (lastRoot - fox.transform.position).magnitude : 0f;
+                float sp = (fox.transform.position - lastRoot).magnitude / dt; lastRoot = fox.transform.position;
+                if (i > 5 && drv.state == "walk") jerk = Mathf.Max(jerk, Mathf.Abs(sp - lastSp)); lastSp = sp;
+                if (pass == 1 && seen == 0 && i % 10 == 0) prof.Add(drv.gait.ToString("0.0") + ":" + sp.ToString("0.0"));
+                float yaw = fox.transform.eulerAngles.y; turnMax = Mathf.Max(turnMax, Mathf.Abs(Mathf.DeltaAngle(lastYaw, yaw)) / dt); lastYaw = yaw;
+                path += (fox.transform.position - lastRoot2).magnitude; lastRoot2 = fox.transform.position;
+                if (drv.state == "walk") { Vector3 tb = ball.position - fox.transform.position; tb.y = 0; widest = Mathf.Max(widest, tb.magnitude); }
+                if (drv.pounces > seen)
+                {
+                    seen = drv.pounces; trigPos = fox.transform.position; trigF = rig.Facing; Vector3 st0 = ball.position - fromPos; st0.y = 0;
+                    res.Add("ball " + (st0.magnitude / hip).ToString("0.0") + " hip heights away: " + ((i - fromI) * dt).ToString("0.0") + " s, walked " + (path / hip).ToString("0.0") + ", never further than " + (widest / hip).ToString("0.0"));
+                }
+                for (int k = 0; k < 4; k++)
+                {
+                    var L = rig.legs[k]; Vector3 d = L.toe.position - lastToe[k]; d.y = 0; pullMax = Mathf.Max(pullMax, L.pull.magnitude);
+                    if (i > 30 && L.planted && lastDown[k]) { slideSum += d.magnitude; if (d.magnitude > slideMax) { slideMax = d.magnitude; worstAt = (i * dt).ToString("0.0") + " s, " + drv.state + ", " + L.name + ", gait " + drv.gait.ToString("0.0") + " stride " + drv.stride.ToString("0.0") + " dir " + drv.dir.ToString("0.0"); } slideN++; }
+                    lastToe[k] = L.toe.position; lastDown[k] = L.planted;
+                }
+                if (pass == 1 && (i % 45 == 20) && shots < 24)
+                {
+                    cam.transform.position = fox.transform.position + fc.offset;
+                    var rt = new RenderTexture(640, 360, 24); cam.targetTexture = rt; cam.Render(); RenderTexture.active = rt;
+                    var img = new Texture2D(640, 360, TextureFormat.RGB24, false); img.ReadPixels(new Rect(0, 0, 640, 360), 0, 0); img.Apply();
+                    File.WriteAllBytes(Path.Combine(root, "chase_shot_" + (shots++).ToString("00") + ".png"), img.EncodeToPNG()); cam.targetTexture = null; RenderTexture.active = null;
+                }
+                if (drv.state == "wait" || drv.state == "sit")
+                {
+                    if (waited == 0)
+                    {
+                        Vector3 paws = Vector3.zero; int n = 0; foreach (var L in rig.legs) if (L.name.StartsWith("arm_")) { paws += L.toe.position; n++; }
+                        res[res.Count - 1] += ": paws " + (drv.lastMiss * 100).ToString("0") + " cm from the ball, came down " + drv.landedAhead.ToString("0.00") + " hip heights ahead of where it set off";
+                    }
+                    if (++waited > (spot == 0 ? 400 : 20)) { waited = 0; spot++; if (spot < spots.Length) { ball.position = (spot == 1 ? fox.transform.position + rig.Facing * 0.3f * hip : spots[spot]) + Vector3.up * 0.11f * hip; fromPos = fox.transform.position; path = 0f; widest = 0f; fromI = i; } }
+                }
+            }
+            drv.stretch = keep;
+            if (pass == 1) Say("   idle while waiting 12 s: pelvis sways " + ((idleHips[1] - idleHips[0]) * 100).ToString("0.0") + " cm side to side, tail tip " + ((idleTail[1] - idleTail[0]) * 100).ToString("0.0") + " cm, a planted paw at most " + (idleSlide * 100).ToString("0.00") + " cm from where it stands | backed away " + (backed * 100).ToString("0") + " cm in all");
+            if (pass == 1) Say("   sitting: pelvis " + (seatY * 100).ToString("0") + " cm above the ground (standing " + (hip * 100).ToString("0") + "); head while seated turns " + headYaw[0].ToString("0") + " .. " + headYaw[1].ToString("0") + " deg, tips up to " + headTilt.ToString("0") + " deg, fastest " + headSpeed.ToString("0") + " deg/s; got up in " + ((upDone - upAt) * dt).ToString("0.0") + " s");
+            if (pass == 1) Say("   to the first ball, every 10 frames, gait:speed m/s  " + string.Join(" ", prof) + " | biggest change of speed between two frames while moving " + jerk.ToString("0.00") + " m/s");
+            Say((pass == 0 ? "NO STRETCH " : "AS SHIPPED ") + "pounces " + drv.pounces + (bad ? " NaN!" : "") + " | " + string.Join(" | ", res));
+            Say("   planted paws slide " + (slideN > 0 ? slideSum / slideN * 100 : 0).ToString("0.00") + " cm/frame on average, " + (slideMax * 100).ToString("0.00") + " worst (" + worstAt + ") | largest pull on a locked paw " + (pullMax * 100).ToString("0") + " cm | fastest turn " + turnMax.ToString("0") + " deg/s");
+        }
+        EditorSceneManager.OpenScene(DIR + "/FoxChase.unity");
+        Finish(0, "chase_test.txt");
+    }
+
+    // Opens the demo scene (for starting the editor straight into it: -executeMethod QuadrupedDemoBuilder.OpenDemo).
+    [MenuItem("MenaProp/Quadruped/Open demo scene")]
+    public static void OpenDemo()
+    {
+        if (File.Exists(DIR + "/FoxDemo.unity")) EditorSceneManager.OpenScene(DIR + "/FoxDemo.unity"); else Build();
+    }
+
+    // Steps the scene by hand, as Play would, and measures what should be true of it.
+    public static void BuildAndTest()
+    {
+        Build();
+        var fox = GameObject.Find("Fox"); if (!fox) { Finish(1); return; }
+        var anim = fox.GetComponent<Animator>(); var rig = fox.GetComponent<QuadrupedRig>(); var drv = fox.GetComponent<QuadrupedDemoDriver>();
+        Transform hips = fox.GetComponentsInChildren<Transform>().First(t => t.name == "hips");
+        anim.Rebind(); anim.Update(0f); rig.Bind(); Vector3 f = rig.Facing; float dt = 1f / 30f, hip = rig.HipHeight;
+        Vector3 lastHips = hips.position, takePos = Vector3.zero; var lastToe = rig.legs.Select(l => l.toe.position).ToArray(); var lastDown = new bool[4];
+        float minV = 9f, slideSum = 0f, slideMax = 0f; int slideN = 0, lastPounces = 0; bool measured = false, shotSpot = false; int entered = 0, tookAt = 0, shots = 0; var vel = new List<string>(); var miss = new List<string>(); var states = new HashSet<string>();
+        for (int i = 0; i < 30 * 24; i++)
+        {
+            anim.Update(dt); drv.Step(dt); rig.Solve(dt);
+            int since = drv.pounces > 0 ? i - tookAt : -1;
+            if (i == 45 || (drv.pounces == 1 && (since == 14 || since == 24 || since == 60)) || (drv.pounces == 0 && drv.mouse.gameObject.activeSelf && !shotSpot))
+            {
+                if (drv.pounces == 0 && i != 45) shotSpot = true;
+                var cam = Camera.main; var fc = cam.GetComponent<QuadrupedFollowCam>(); cam.transform.position = fox.transform.position + fc.offset;
+                var rt = new RenderTexture(960, 540, 24); cam.targetTexture = rt; cam.Render(); RenderTexture.active = rt;
+                var img = new Texture2D(960, 540, TextureFormat.RGB24, false); img.ReadPixels(new Rect(0, 0, 960, 540), 0, 0); img.Apply();
+                File.WriteAllBytes(Path.Combine(Directory.GetParent(Application.dataPath).FullName, "demo_shot_" + (shots++) + ".png"), img.EncodeToPNG());
+                cam.targetTexture = null; RenderTexture.active = null; Object.DestroyImmediate(rt); Object.DestroyImmediate(img);
+            }
+            var st = anim.GetCurrentAnimatorStateInfo(0); states.Add(st.IsName("Trot") ? "Trot" : st.IsName("Pounce") ? "Pounce" : "?");
+            float v = Vector3.Dot(hips.position - lastHips, f); lastHips = hips.position;
+            if (i > 40) { minV = Mathf.Min(minV, v); }
+            if (drv.pounces > lastPounces) { tookAt = i; lastPounces = drv.pounces; takePos = fox.transform.position; measured = false; vel.Add("|"); }
+            if (st.IsName("Pounce") && st.normalizedTime < 0.02f) entered++;
+            if (drv.pounces > 0 && vel.Count < 400 && st.IsName("Pounce") && st.normalizedTime < 0.30f) vel.Add((v * 100).ToString("0"));
+            if (drv.pounces > 0 && !measured && drv.lastMiss >= 0f)
+            {
+                measured = true; Vector3 paws = Vector3.zero; int n = 0;
+                foreach (var L in rig.legs) if (L.name.StartsWith("arm_")) { paws += L.toe.position; n++; }
+                miss.Add((drv.lastMiss * 100).ToString("0") + " cm off (paws " + (Vector3.Dot(paws / n - takePos, f) / hip).ToString("0.00") + " hip heights ahead of the take-over place)");
+            }
+            for (int k = 0; k < 4; k++)
+            {
+                var L = rig.legs[k]; Vector3 d = L.toe.position - lastToe[k]; d.y = 0;
+                if (i > 40 && L.planted && lastDown[k]) { slideSum += d.magnitude; slideMax = Mathf.Max(slideMax, d.magnitude); slideN++; }
+                lastToe[k] = L.toe.position; lastDown[k] = L.planted;
+            }
+        }
+        Say("24 s stepped: states seen " + string.Join("+", states) + ", pounces " + drv.pounces + " (Pounce state entered for " + entered + " frames at its start), travelled " + Vector3.Dot(fox.transform.position, f).ToString("0.0") + " m (root) ");
+        Say("hips forward speed never below " + (minV * 100).ToString("0.0") + " cm/frame (after the first second)");
+        Say("planted paws slide " + (slideN > 0 ? slideSum / slideN * 100 : 0).ToString("0.00") + " cm/frame on average, " + (slideMax * 100).ToString("0.00") + " worst");
+        Say("landing: " + string.Join("; ", miss));
+        Say("hips cm/frame through each take-off: " + string.Join(" ", vel));
+        // The stepped scene is NOT saved: it holds the animal mid-stride, the mouse where it last was and the rig's locks.
+        EditorSceneManager.OpenScene(DIR + "/FoxDemo.unity");
+        Finish(0);
+    }
+    static void Finish(int code, string file = "demo_test.txt")
+    {
+        File.WriteAllText(Path.Combine(Directory.GetParent(Application.dataPath).FullName, file), log.ToString());
+        if (Application.isBatchMode) EditorApplication.Exit(code);
+    }
+}
+
+// When the project holds a file build_chase.flag next to Assets, the chase scene is built as soon as the scripts have
+// compiled, and the file is removed. This lets a tool outside the editor ask an open editor to build the scene.
+[InitializeOnLoad]
+public static class QuadrupedAutoBuild
+{
+    static QuadrupedAutoBuild()
+    {
+        EditorApplication.delayCall += () =>
+        {
+            string flag = Path.Combine(Directory.GetParent(Application.dataPath).FullName, "build_chase.flag");
+            if (!File.Exists(flag) || EditorApplication.isPlayingOrWillChangePlaymode || Application.isBatchMode) return;
+            File.Delete(flag); QuadrupedDemoBuilder.BuildChase();
+        };
+    }
+}

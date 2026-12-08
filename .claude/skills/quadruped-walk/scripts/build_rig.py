@@ -146,13 +146,12 @@ if J.get("smooth_regions"):
 #     mesh is often several shells pushed into each other (mane tufts over the neck, the ruff over the back). The
 #     smoothing above runs along edges, so it never crosses from one shell to the one under it: bend the neck and the
 #     ruff's edge lifts off the back and a hole opens. Averaging by distance makes overlapping shells move as one skin.
-for R in J.get("spatial_smooth", []):
-    ids = [v.index for v in me.vertices if R["x"][0] < v.co.x < R["x"][1] and R["z"][0] < v.co.z < R["z"][1]]
+def spatial_avg(ids, r, repeat):
     kd = kdtree.KDTree(len(me.vertices))
     for v in me.vertices: kd.insert(v.co, v.index)
     kd.balance()
-    near = {i: [(j, 1.0 - d / R["r"]) for _, j, d in kd.find_range(me.vertices[i].co, R["r"])] for i in ids}
-    for _ in range(R.get("repeat", 1)):
+    near = {i: [(j, 1.0 - d / r) for _, j, d in kd.find_range(me.vertices[i].co, r)] for i in ids}
+    for _ in range(repeat):
         W = [{g.group: g.weight for g in v.groups} for v in me.vertices]
         for i in ids:
             acc = {}; tot = 0.0
@@ -165,6 +164,9 @@ for R in J.get("spatial_smooth", []):
     bpy.context.view_layer.objects.active = lion
     bpy.ops.object.vertex_group_limit_total(group_select_mode="ALL", limit=4)
     bpy.ops.object.vertex_group_normalize_all(group_select_mode="ALL", lock_active=False)
+for R in J.get("spatial_smooth", []):
+    ids = [v.index for v in me.vertices if R["x"][0] < v.co.x < R["x"][1] and R["z"][0] < v.co.z < R["z"][1]]
+    spatial_avg(ids, R["r"], R.get("repeat", 1))
     print("RIG spatial smooth", len(ids), "vertices, r", R["r"])
 # --- "joint_blend": 0.03 (metres): the wrist and the hock bend at ONE place. After all the smoothing above the
 #     forearm's weights fade into the paw bone's over 12 cm of a leg that is 4 cm thick, so a wrist folded 70 degrees
@@ -184,6 +186,35 @@ if J.get("joint_blend"):
                 t = ss((v.co - jn).dot(n), -h, h)
                 gb.add([v.index], tot * (1 - t), "REPLACE"); gc.add([v.index], tot * t, "REPLACE")
     print("RIG joint blend", h)
+# --- the skull is bone: it must not bend. Bone heat and every smoothing pass above let the neck bones into it - on the
+#     fox the ears followed the head bone by only 46-76 % (the rest was the last neck bone) and even the muzzle carried
+#     2-7 % of neck. Whenever head and neck turned against each other (a gaze, a nod, a sit) the head itself bent and
+#     the ears leaned ("no, it is deformed - the skull must be rigid"). Everything on the head's side of a plane through
+#     the skull-base joint, square to the last neck bone, now follows the head bone alone; over "skull_blend" metres
+#     behind that plane the old weights fade in. "skull_back" moves the plane back (the jaw's corner and the nape belong
+#     to the skull). "skull_rigid": false turns it off.
+if J.get("skull_rigid", True):
+    hb = arm.bones["head"]; nbone = hb.parent
+    jn = Vector(hb.head_local); nrm = (jn - Vector(nbone.head_local)).normalized()
+    back, blend = float(J.get("skull_back", 0.02)), float(J.get("skull_blend", 0.10)); gh = lion.vertex_groups["head"]
+    def harden():
+        n = 0
+        for v in me.vertices:
+            sd = (v.co - jn).dot(nrm) + back                   # > 0: skull; -blend .. 0: fading into the neck
+            if sd <= -blend: continue
+            t = ss(sd, -blend, 0.0); w = {g.group: g.weight for g in v.groups}
+            for gi, wt in w.items():
+                if gi != gh.index: lion.vertex_groups[gi].add([v.index], wt * (1.0 - t), "REPLACE")
+            gh.add([v.index], w.get(gh.index, 0.0) * (1.0 - t) + t, "REPLACE"); n += t >= 0.999
+        bpy.context.view_layer.objects.active = lion
+        bpy.ops.object.vertex_group_normalize_all(group_select_mode="ALL", lock_active=False)
+        return n
+    harden()
+    # The fade-out band is fur in separate shells (cheek tufts, the mane's top): averaged by distance so that they turn
+    # together, or a tuft half on the skull tears away from the one under it. Then the skull is made hard again.
+    band = [v.index for v in me.vertices if -blend - 0.05 < (v.co - jn).dot(nrm) + back < 0.0]
+    spatial_avg(band, 0.05, 2); cnt = harden()
+    print("RIG skull rigid:", cnt, "vertices follow the head bone alone")
 lr = 0; dom = {}
 for v in me.vertices:
     ns = [N[g.group] for g in v.groups if g.weight > 0.05]

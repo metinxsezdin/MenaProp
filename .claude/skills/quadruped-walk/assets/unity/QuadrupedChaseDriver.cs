@@ -1,0 +1,141 @@
+// The animal follows a target over the ground, turning towards it: at a trot while it is far away, slowing to a walk as
+// it gets near, and it pounces on the target when it has caught up.
+// When the target is at a sharp angle it does not walk a wide arc: it shortens its steps, quickens them and turns
+// nearly on the spot, then sets off.
+// Animator: a "Move" state that blends walk and trot by the float "Gait" (0 = walk, 1 = trot) and all of that with a
+// standing pose by the float "Stride" (1 = full steps, 0 = standing), a "Sit" (played forwards to sit down, backwards
+// to get up, by the float "SitDir"), and a "Pounce" (a
+// standing pounce: crouch, leap, land, stand up), triggers "Pounce" and "Walk" (QuadrupedDemoBuilder.BuildChase sets it up). QuadrupedRig on the same object does the travel (rootFromPaws),
+// keeps the planted paws still while the body turns (footLock) and turns the head to the target.
+using UnityEngine;
+
+public class QuadrupedChaseDriver : MonoBehaviour
+{
+    public Animator animator; public QuadrupedRig rig; public QuadrupedIdle idle; public Transform target;
+    [Header("Following")]
+    [Tooltip("Fastest the body turns while walking, degrees per second.")]
+    public float turnSpeed = 45f;
+    [Tooltip("Turning speed when the target is at a sharp angle (sharpFrom .. sharpTo degrees off the nose), on short quick steps.")]
+    public float sharpTurnSpeed = 75f;
+    public float sharpFrom = 25f, sharpTo = 80f;
+    [Tooltip("Length of the steps while turning sharply (1 = the gait's own).")]
+    public float sharpStride = 0.3f;
+    [Tooltip("Beyond this distance (hip heights) it trots; nearer than walkWithin it walks; in between the two gaits blend.")]
+    public float trotBeyond = 6.0f;
+    public float walkWithin = 3.4f;
+    [Tooltip("Seconds the change of gait takes. Longer = it breaks into the trot more gently.")]
+    public float gaitTime = 0.6f;
+    [Tooltip("A target nearer than this in front (hip heights) is too close to pounce on: it backs away first, to backTo.")]
+    public float backWithin = 0.55f;
+    public float backTo = 0.95f;
+    [Header("Pounce (from the clip)")]
+    [Tooltip("How far ahead of where it stands the front paws come down, in hip heights.")]
+    public float landAhead = 1.15f;
+    [Tooltip("It pounces when the target is this close to that spot (hip heights) and nearly straight ahead.")]
+    public float reach = 0.35f;
+    public float aimAngle = 12f;
+    [Tooltip("The leap is stretched or shortened by up to this much (hip heights) so that it comes down ON the target.")]
+    public float stretch = 0.6f;
+    [Tooltip("After a pounce it waits until the target has moved this far (hip heights) before it sets off again.")]
+    public float moveAway = 0.6f;
+    [Tooltip("Seconds it stands over the target before it sits down. It gets up again when the target moves.")]
+    public float sitAfter = 3f;
+    [Header("Gaze")]
+    [Tooltip("Furthest the head turns to the target while moving, and while standing or sitting over it. Over it the target is at its feet: turning all the way there bends the neck 55 degrees down and its skin stretches; a sitting animal mostly looks down with its eyes.")]
+    public float lookAngleMoving = 70f;
+    public float lookAngleResting = 30f;
+
+    [System.NonSerialized] public int pounces; [System.NonSerialized] public float lastMiss = -1f, landedAhead; [System.NonSerialized] public string state = "walk";
+    [System.NonSerialized] public float gait, stride = 1f, dir = 1f; float dirVel, waitT; bool backing;
+    Vector3 extra, pouncedAt, setOff, setOffFacing; float flown, gaitVel, strideVel, sharp, sharpVel; bool airSeen, landed;
+
+    void Update() { Step(Time.deltaTime); }
+
+    public void Step(float dt)
+    {
+        if (!animator || !rig || !target) return;
+        rig.lookTarget = target;
+        var st = animator.GetCurrentAnimatorStateInfo(0); bool trans = animator.IsInTransition(0);
+        Vector3 up = transform.up, f = rig.Facing, to = target.position - transform.position; to -= up * Vector3.Dot(to, up);
+        float hip = rig.HipHeight, dist = to.magnitude, ang = dist > 1e-4f ? Vector3.SignedAngle(f, to, up) : 0f;
+
+        rig.keepSpeedInAir = state == "walk"; rig.travelSmoothing = state == "walk" ? 0.12f : 0f;
+        bool resting = state == "wait" || state == "sit" || state == "getup";
+        rig.lookMaxAngle = Mathf.MoveTowards(rig.lookMaxAngle, resting ? lookAngleResting : lookAngleMoving, 60f * dt);
+        if (idle) { idle.weight = resting ? 1f : 0f; idle.liveliness = resting ? 1f : 0.2f; idle.shiftScale = state == "wait" ? 1f : 0.25f; }
+        if (state == "walk")
+        {
+            // How sharp the turn is. A gait clip only goes straight, so the turning circle is speed / turning speed: at a
+            // walk and 45 degrees a second that is 0.9 m, and a ball nearer than that was circled. For a sharp turn the
+            // steps are made short and quick (trot rhythm, a third of the stride) and the body turns twice as fast:
+            // a circle of about 0.3 m. Quick steps matter - each planted paw is held where it is while the body turns
+            // over it, and a long stance would have to drag it.
+            sharp = Mathf.SmoothDamp(sharp, Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(sharpFrom, sharpTo, Mathf.Abs(ang))), ref sharpVel, 0.15f, 10f, dt);
+            float top = Mathf.Lerp(turnSpeed, sharpTurnSpeed, sharp);
+            float want = Mathf.Clamp(ang * 2.5f, -top, top);                                 // turn towards it, gently when nearly there
+            transform.Rotate(up, want * dt, Space.World);
+            float along = Vector3.Dot(to, f);
+            // Too close to pounce on (under the chest): step back first. The walk played backwards; the travel follows by
+            // itself, because the planted paws now move forward under the body.
+            if (!backing && Mathf.Abs(ang) < 70f && along < backWithin * hip) backing = true;
+            else if (backing && (along > backTo * hip || Mathf.Abs(ang) > 100f)) backing = false;
+            dir = Mathf.SmoothDamp(dir, backing ? -0.8f : 1f, ref dirVel, 0.2f, 20f, dt); animator.SetFloat("Dir", dir);
+            // far away: trot. The gait is eased, never switched, so it breaks into the trot and drops back to the walk softly.
+            float wantGait = Mathf.Max(sharp, Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(walkWithin * hip, trotBeyond * hip, dist)));
+            gait = Mathf.SmoothDamp(gait, wantGait, ref gaitVel, gaitTime, 10f, dt); animator.SetFloat("Gait", gait);
+            stride = Mathf.SmoothDamp(stride, Mathf.Lerp(1f, sharpStride, sharp), ref strideVel, 0.25f, 10f, dt); animator.SetFloat("Stride", stride);
+            if (st.IsName("Move") && !trans && !backing && dir > 0.85f && gait < 0.2f && stride > 0.85f && Mathf.Abs(ang) < aimAngle && along < (landAhead + reach) * hip)
+            {
+                animator.ResetTrigger("Walk"); animator.SetTrigger("Pounce"); state = "pounce"; pounces++; lastMiss = -1f;
+                Vector3 land = transform.position + f * (landAhead * hip);                    // where the clip alone would come down
+                extra = target.position - land; extra -= up * Vector3.Dot(extra, up); extra = Vector3.ClampMagnitude(extra, stretch * hip);
+                flown = 0f; airSeen = false; landed = false; setOff = transform.position; setOffFacing = f;
+            }
+        }
+        else if (state == "pounce")
+        {
+            bool inPounce = st.IsName("Pounce");
+            if (inPounce && !airSeen && rig.PawsDown > 0 && Mathf.Abs(ang) > 2f && st.normalizedTime < 0.2f)
+                transform.Rotate(up, Mathf.Clamp(ang * 3f, -60f, 60f) * dt, Space.World);     // still crouching: square up to it
+            if (inPounce && rig.PawsDown == 0) airSeen = true;
+            if (inPounce && airSeen && !landed)
+            {
+                if (rig.PawsDown == 0 && flown < 1f)                                          // in the air: the stretch is added here, where no paw can slide
+                {
+                    float step = Mathf.Min(1f - flown, dt / 0.40f); flown += step; transform.position += extra * step;
+                }
+                else if (rig.PawsDown >= 2)
+                {
+                    landed = true; pouncedAt = target.position;
+                    Vector3 paws = Vector3.zero; int n = 0;
+                    foreach (var L in rig.legs) if (L.name.StartsWith("arm_")) { paws += L.toe.position; n++; }
+                    if (n > 0) { Vector3 d = paws / n - target.position; d -= up * Vector3.Dot(d, up); lastMiss = d.magnitude; landedAhead = Vector3.Dot(paws / n - setOff, setOffFacing) / hip; }
+                }
+            }
+            if (inPounce && !trans && st.normalizedTime >= 0.98f) { state = "wait"; waitT = 0f; }
+        }
+        else if (state == "sit" || state == "getup")
+        {
+            Vector3 moved = target.position - pouncedAt; moved -= up * Vector3.Dot(moved, up); bool inSit = st.IsName("Sit") && !trans;
+            if (state == "sit")
+            {
+                if (inSit && st.normalizedTime >= 1f) animator.SetFloat("SitDir", 0f);        // down: hold there (the state's clock would run on)
+                if (moved.magnitude > moveAway * hip && inSit) { animator.SetFloat("SitDir", -1.2f); state = "getup"; }
+            }
+            else if (inSit && st.normalizedTime <= 0.03f)                                     // up again: off after it
+            {
+                animator.SetFloat("SitDir", 0f); animator.ResetTrigger("Pounce"); animator.ResetTrigger("Sit"); animator.SetTrigger("Walk"); state = "walk";
+                gait = 0f; gaitVel = 0f; animator.SetFloat("Gait", 0f); stride = 0.3f; strideVel = 0f; animator.SetFloat("Stride", stride); dir = 1f; dirVel = 0f; backing = false; animator.SetFloat("Dir", 1f);
+            }
+        }
+        else if (state == "wait")                                                             // standing over it: off again only when it moves away
+        {
+            Vector3 moved = target.position - pouncedAt; moved -= up * Vector3.Dot(moved, up); waitT += dt;
+            if (moved.magnitude <= moveAway * hip && waitT > sitAfter && st.IsName("Pounce") && !trans)
+            {
+                animator.SetFloat("SitDir", 1f); animator.SetTrigger("Sit"); state = "sit";
+            }
+            else if (moved.magnitude > moveAway * hip) { animator.ResetTrigger("Pounce"); animator.SetTrigger("Walk"); state = "walk"; gait = 0f; gaitVel = 0f; animator.SetFloat("Gait", 0f); stride = 0.3f; strideVel = 0f; animator.SetFloat("Stride", stride); dir = 1f; dirVel = 0f; backing = false; animator.SetFloat("Dir", 1f); }
+        }
+    }
+}
