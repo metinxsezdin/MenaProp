@@ -50,6 +50,7 @@ problems were met. "Measured by" says how to confirm it instead of guessing.
 | Legs flung forward, floating | IK targets taken from `pose_bone.tail` (stale posed value) | Use `bone.tail_local` / `head_local` |
 | A fitted clip looks mechanical although the overlap is high | Every body channel zigzags from key to key, all motion is in the side plane, both shoulder blades and all tail bones move as one | workflow.md, "The gallop", step 5 |
 | The tail (or fur, an elbow) is under the ground in a sitting or lying pose | Angles set by eye; the ground plane hides it in every render | Print the lowest skin of each part; `lay_tail.py` for the tail |
+| A forearm is under the ground in a landing or a play bow | The shoulder is lower than the upper arm is long, so IK puts the elbow under the floor (it shows after a change of the elbow joint) | Swing the shoulder blade back and lift the chest a little together: fox pounce scap +18, pitch -2 took 5.9 cm to 0.9 and the overlap from 0.851 to 0.839; lifting the chest alone (5 degrees) cost 0.08. Measure every frame |
 | "Very stiff walk" | Only the legs moved | Pelvis and chest counter-rotation, separate bobs for each end, shoulder blade, head nod, travelling tail wave, 30 fps |
 | "The head is too upright" then "make it look ahead again" | Lowering the neck also pitched the face down | Lower the neck, turn the head bone back up by about the same angle |
 | Front paws through the ground after lowering the head | `spine_c` was pitched: the front legs hang from it | Never pitch `spine_c` for head carriage; use neck and head |
@@ -86,6 +87,8 @@ Details and numbers: `workflow.md`, "In Unity: corrections at run time".
 | Paws under or over the ground on hills | `groundMask` is empty, or the ground has no collider on that layer | Set it on the rig (and on the ball); the body then follows height and slope by itself |
 | It slows to a crawl when the target moves aside during a run | The short-step turn for standing took over, or the target passed close by and it braked | Turn in an arc at speed (`runTurnSpeed`), no braking for a moving target (`movingTarget`) |
 | It drops from a full gallop into a trot as if braked by hand | The gaits differ four times in speed and only the blend eased it | Ease the tempo before the blend (`gallopSlow`, `gallopWindUp`, `gallopBrake`) |
+| The tail is under the ground for a few frames while it sits or lies down | The clip's keys are clear of it, the frames between are not | Soft motion (`SpringChain` on the tail): it rests on the ground and is flattened there |
+| No soft motion after Build chase scene | No ear bones in the FBX, or the FBX is not in `Assets/Fox` or `Assets/FoxChase` (no masks) | `add_ears.py` and build the clips again; move the FBX |
 | A changed script default does nothing | The scene holds the old value | Build the scene again from the menu |
 | Test pictures show a straight back and the same leg pose in every frame | The skin is not updated inside one stepped loop | `forceMatrixRecalculationPerRender = true` on the SkinnedMeshRenderer |
 
@@ -141,7 +144,7 @@ Details and numbers: `workflow.md`, "In Unity: corrections at run time".
 ## Still open
 
 - The lion's clip is in place (no root motion) and was not tried in Unity; the fox's clips were.
-- Mane, belly and loose skin move rigidly; there are no secondary bones.
+- The lion's mane, belly and loose skin move rigidly. The fox has soft motion in Unity, for one animal at a time.
 - The point of the elbow is still sharper than in the reference.
 - The fox has a walk, a trot and a mousing pounce. Run, turn, idle and sleep clips do not exist yet.
 - Hip joint placement cannot be measured from the silhouette: moving the fox's hip 3.5 cm forward and down and the

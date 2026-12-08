@@ -622,6 +622,26 @@ does not care, it reads the facing from hips to head); and an FBX with one take 
 default, not in the rest pose, so a paw's standing height must be learnt from the clips (the lowest its ball gets),
 not read at start-up. Not tested: uneven ground (the raycast path), and nothing was looked at in the editor's view.
 
+### In Unity: soft motion (tail, ears, throat, cheeks, belly)
+
+`assets/unity/SecondaryMotion`, made by Naci on the fox. The chase and hills scene builders put it on when the rig has ear bones;
+MenaProp > Quadruped > Add soft motion to the fox in the scene does it by hand.
+
+- Rig: `blender --background --factory-startup --python add_ears.py -- rig.blend out.blend` adds `ear_left_a/b`, `ear_right_a/b`. Its ear
+  positions are the fox's, in the script; another animal needs its own. Clips need no change, they are built again on the new rig.
+- `SpringChain`: springs on the tail's five bones and on each ear, on top of the animated pose (it runs after `QuadrupedIdle` and
+  `QuadrupedRig`). The tail rests on the ground. `tail_r1` and `tail_r2` stay animated.
+- `SoftSpots`: one spring each for throat, cheeks and belly, no bones; the shader moves the masked skin.
+- `SquishLit.shader` flattens the tail where it lies on the ground. It has a part for URP and one for the Built-in pipeline.
+- `SoftMaskPostprocessor` writes the masks into FBX files in `Assets/Fox` and `Assets/FoxChase` only. Its soft areas and the
+  centres are the fox's, in model space.
+- `SoftMotionSetup` makes the settings in `Assets/QuadrupedDemo/Soft` once and keeps them afterwards (tune them there). The tail's
+  thickness is measured from the mesh at every build: it depends on where the bones run, and numbers from another rig float the tail or sink it.
+
+Measured in a stepped chase (gallop, pounce, sit, lie): lowest tail skin 6.3 cm under the ground without it, 0.2 cm above with it; on
+the hills 6.3 cm and 1.2 cm under (the ground under the tail counts as one plane). Paws and landings do not change.
+Limits: one animal at a time (the shader data is global), one flat colour (the shader reads no texture), no phone or GPU timing.
+
 ## 9. Videos
 
 ```bash

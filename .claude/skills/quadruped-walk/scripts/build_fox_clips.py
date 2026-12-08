@@ -4,7 +4,7 @@ Unity project with them. Plain Python, no packages; it only starts Blender.
   python build_fox_clips.py out_dir [--blender path/to/blender.exe] [--unity path/to/UnityProject] [--only walk,sit]
 
 Reads (all inside the skill):
-  assets/fox/rig.blend                              the fox: mesh + 31-bone rig (three neck bones, rigid skull)
+  assets/fox/rig.blend                              the fox: mesh + 37-bone rig (three neck bones, rigid skull, ears)
   assets/params_fox_reference_match.json            walk      -> walk.py
   assets/params_fox_trot_reference_match.json       trot      -> walk.py
   assets/clip_fox_gallop.json                       gallop, 3 cycles of 39 frames at 72 fps -> pose_clip.py
@@ -20,7 +20,8 @@ editor: menu MenaProp > Quadruped > Build chase scene (or Build demo scene), and
 Input Manager (Project Settings > Player > Active Input Handling), the ball reads it.
 
 FBX files are not kept in the repository (.gitignore has *.fbx); this script is how they are made again.
-The rig itself is rebuilt with build_rig.py from assets/fox/mesh.blend and assets/joints_fox_example.json.
+The rig itself is rebuilt with build_rig.py from assets/fox/mesh.blend and assets/joints_fox_example.json,
+then add_ears.py puts the ear bones on.
 The five ref_*.mp4 beside the rig are the clips these were matched against (walk, trot, pounce from the side, pounce
 and gallop from four cameras in one 2x2 picture)."""
 import os, sys, shutil, subprocess

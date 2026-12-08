@@ -36,7 +36,7 @@ Read the reference file for the stage you are in; do not load them all up front.
 
 A finished animal ships with the skill, so nobody starts from nothing (and nothing is paid for to try it):
 
-- `assets/fox/rig.blend` - the fox, mesh and 33-bone rig (three neck bones, two helper bones at the tail's root, rigid skull). `assets/fox/mesh.blend` is
+- `assets/fox/rig.blend` - the fox, mesh and 37-bone rig (three neck bones, two helper bones at the tail's root, rigid skull, two bones per ear from `scripts/add_ears.py`). `assets/fox/mesh.blend` is
   the mesh before rigging, `assets/joints_fox_example.json` the joints it was built from.
 - `assets/fox/ref_walk.mp4`, `ref_trot.mp4`, `ref_pounce.mp4`, `ref_pounce_4cam.mp4`, `ref_gallop_4cam.mp4` - the reference clips its
   animations were matched against.
@@ -47,6 +47,7 @@ A finished animal ships with the skill, so nobody starts from nothing (and nothi
 
   With `--unity` it also copies the FBX and the run-time scripts into the project; then menu
   MenaProp > Quadruped > Build chase scene, and Play. `references/workflow.md` ("In Unity") says what the scripts do.
+  Tail, ears, throat, cheeks and belly move by themselves there ("In Unity: soft motion"); a button in the Game view switches it off.
 
 Use it to learn the route on something that works, to try a change to a script (rebuild, compare), or as the animal
 when the user only wants the Unity side.
