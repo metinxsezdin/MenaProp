@@ -1,17 +1,19 @@
 """Measure a reference walk clip and compare our render with it. Plain Python with Pillow and numpy (not Blender).
 
-  python refmatch.py calib    ref_frames_dir rest_frame calib.json [--mesh-length 2.0 --mesh-height H]
+  python refmatch.py calib    ref_frames_dir rest_frame calib.json [--mesh-length 2.0 --mesh-height H] [--diff]
   python refmatch.py paws     ref_frames_dir calib.json first last [step]        # or a render dir instead of ref frames
   python refmatch.py iou      ref_frames_dir render_dir calib.json n [--tiles out.jpg]
   python refmatch.py bones    ref_frames_dir joints.json calib.json out.jpg front|hind f1 f2 ...
   python refmatch.py overlay  ref_frames_dir render_dir calib.json out_dir n [--joints joints.json]
   python refmatch.py head     ref_frames_dir render_dir calib.json n             # nose and ear height per frame, both
+  python refmatch.py sync     ref_frames_dir render_dir calib.json n [--span 3]  # best time offset (start, ref_fps)
 
 ref_frames_dir holds the reference as 0001.png ... (ffmpeg -i ref.mp4 dir/%04d.png). The animal must face LEFT, be
 darker than a plain backdrop, and be seen from the side. render_dir is what match_cam.py wrote.
 
 calib.json: width, height, pxm (reference pixels per model metre), nose_px, ground_py, scale (render scale, 0.5),
-dark (how much darker than the backdrop counts as the animal, default 45), ref_fps, anim_fps, start (reference frame,
+dark (how much darker than the backdrop counts as the animal, default 45; with "mode": "diff" how much it must
+differ, darker or brighter - use that with dark 10 when the backdrop is mid-grey), ref_fps, anim_fps, start (reference frame,
 0-based and may be fractional, that our frame 1 lines up with).
 
 Why measure instead of looking: reading a half-transparent overlay by eye gets left/right and ahead/behind wrong.
@@ -27,8 +29,22 @@ def ref_img(d, i, K):
     im = Image.open(os.path.join(d, "%04d.png" % (i + 1))).convert("RGB")
     return im.resize((int(K["width"] * K["scale"]), int(K["height"] * K["scale"])))
 def ref_mask(im, K):
-    a = np.asarray(im).astype(float); bg = a[:20, :20].mean()
-    return a.mean(axis=2) < bg - K["dark"]
+    a = np.asarray(im).astype(float); bg = a[:20, :20].mean(); g = a.mean(axis=2)
+    if K.get("mode") != "diff": return g < bg - K["dark"]
+    # "mode": "diff" - for a mid-grey backdrop, where the lit parts of the animal are BRIGHTER than the backdrop and the
+    # shaded parts darker: anything that differs from the backdrop counts, and the holes this leaves in the body (where
+    # the animal happens to be the backdrop's own grey) are filled. Only above the belly: a gap between two crossing
+    # legs is a real hole.
+    m = np.abs(g - bg) > K["dark"]
+    try:
+        from scipy.ndimage import binary_fill_holes                        # fast; Pillow's flood fill takes ~1 s a frame
+        holes = binary_fill_holes(m) & ~m
+    except ImportError:
+        f = Image.fromarray((np.pad(m, 1) * 255).astype(np.uint8)).copy()  # .copy(): fromarray alone is read-only and the fill does nothing
+        ImageDraw.floodfill(f, (0, 0), 128)                                 # padded by 1, so the flood starts outside the picture
+        holes = np.asarray(f)[1:-1, 1:-1] == 0
+    holes[int((K["ground_py"] - 0.45 * K["pxm"]) * K["scale"]):] = False
+    return m | holes
 def our_mask(d, f): return np.asarray(Image.open(os.path.join(d, "%04d.png" % (f + 1))).convert("RGBA"))[:, :, 3] > 128
 def ref_index(f, K): return int(round(K["start"] + f * K["ref_fps"] / K["anim_fps"]))
 def opt(name, default=None):
@@ -38,11 +54,13 @@ cmd = sys.argv[1]
 if cmd == "calib":
     d, rest, outp = sys.argv[2], int(sys.argv[3]), sys.argv[4]
     im = Image.open(os.path.join(d, "%04d.png" % (rest + 1))).convert("RGB"); a = np.asarray(im).astype(float)
-    m = a.mean(axis=2) < a[:40, :40].mean() - 45
+    diff = "--diff" in sys.argv                    # mid-grey backdrop: the animal is partly brighter than it
+    m = (np.abs(a.mean(axis=2) - a[:40, :40].mean()) > 10) if diff else (a.mean(axis=2) < a[:40, :40].mean() - 45)
     ys, xs = np.nonzero(m); L = float(opt("--mesh-length", 2.0)); H = opt("--mesh-height")
     pxm_len = float(xs.max() - xs.min()) / L
     K = {"width": im.width, "height": im.height, "pxm": round(pxm_len, 1), "nose_px": int(xs.min()), "ground_py": int(ys.max()) - 3, "scale": 0.5, "dark": 45,
          "ref_fps": 24, "anim_fps": 30, "start": 0.0}
+    if diff: K.update({"mode": "diff", "dark": 10})
     if H:
         pxm_h = float(ys.max() - ys.min()) / float(H); K["pxm"] = round((pxm_len + pxm_h) / 2, 1)
         print("CALIB pixels per metre: by length %.0f, by height %.0f -> using %.0f (they differ when the generated mesh is not the same shape as the picture)" % (pxm_len, pxm_h, K["pxm"]))
@@ -65,6 +83,28 @@ elif cmd == "paws":
             else: i += 1
         print("PAWS f%03d" % f, " ".join(segs))
     print("PAWS each [front..rear] is a paw on the ground, in model x. A paw appearing = touch-down, disappearing = lift-off;\nPAWS its speed while planted is the treadmill speed. Far-side paws show late and narrow (perspective): trust the near ones.")
+
+elif cmd == "sync":
+    # Find the time offset: which reference frame our frame 1 lines up with ("start"), and how many reference frames
+    # one of our seconds covers ("ref_fps"). The paws reading gets start to within a frame or two; one frame off costs
+    # several points of overlap, and a generated clip does not repeat evenly, so sweep it on the first render.
+    d, rd, K = sys.argv[2], sys.argv[3], load_calib(sys.argv[4]); n = int(sys.argv[5]); span = float(opt("--span", 3.0))
+    O = [our_mask(rd, f) for f in range(n)]; cache = {}
+    def rmask(ri):
+        if ri not in cache: cache[ri] = ref_mask(ref_img(d, ri, K), K)
+        return cache[ri]
+    res = []
+    for fps in sorted({K["ref_fps"], round(K["ref_fps"] - 0.5, 2), round(K["ref_fps"] + 0.5, 2)}):
+        for ds in np.arange(-span, span + 0.01, 0.25):
+            st = K["start"] + ds
+            if st < 0 or not os.path.exists(os.path.join(d, "%04d.png" % (int(round(st + (n - 1) * fps / K["anim_fps"])) + 1))): continue
+            v = [(rmask(int(round(st + f * fps / K["anim_fps"]))) & O[f]).sum() / max(1, (rmask(int(round(st + f * fps / K["anim_fps"]))) | O[f]).sum()) for f in range(n)]
+            res.append((float(np.mean(v)), st, fps))
+    res.sort(reverse=True)
+    now = [r for r in res if abs(r[1] - K["start"]) < 1e-6 and abs(r[2] - K["ref_fps"]) < 1e-6]
+    print("SYNC now: start %.2f ref_fps %.2f -> whole %.3f" % (K["start"], K["ref_fps"], now[0][0] if now else -1))
+    for r in res[:5]: print("SYNC start %.2f ref_fps %.2f -> whole %.3f" % (r[1], r[2], r[0]))
+    print("SYNC put the best pair in calib.json if it is clearly better; a different ref_fps means the cycle length is a little off")
 
 elif cmd in ("iou", "overlay"):
     d, rd, K = sys.argv[2], sys.argv[3], load_calib(sys.argv[4])

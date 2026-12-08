@@ -78,7 +78,7 @@ What the builder does after Blender's automatic weights, and why:
 ## 5. Calibrate the camera
 
 ```bash
-PY S/refmatch.py calib W/ref <stand_frame> W/calib.json --mesh-height <z size from inspect>
+PY S/refmatch.py calib W/ref <stand_frame> W/calib.json --mesh-height <z size from inspect>   # add --diff on a mid-grey backdrop
 B  S/match_cam.py -- W/rig.blend W/rest W/calib.json
 PY S/refmatch.py iou W/ref W/rest W/calib.json 1
 ```
@@ -88,6 +88,10 @@ the clip's frame rate. Above 0.90: go on. Below: nudge `pxm`, `nose_px`, `ground
 
 If the model was NOT generated from the reference, proportions differ: align on the legs (midpoint of the paws), not
 on the nose, and expect head and tail not to overlap.
+
+On a mid-grey backdrop the lit parts of the animal are brighter than the backdrop and the plain "darker than" mask
+loses half the body: `--diff` (it writes `"mode": "diff"`, `"dark": 10` into the calibration) counts anything that
+differs and fills the holes. A light backdrop needs neither.
 
 ## 6. Read the gait from the reference
 
@@ -114,6 +118,20 @@ A paw that appears exactly where and when another one disappears is a hind paw s
 (the fox did this): read it as two paws, not as one very long stance.
 
 Expect a lateral sequence in walking cats: hind lands, the front on the same side lands about 0.2 of a cycle later.
+
+Do not trust one reading of `paws`. After the first bake run `paws` on OUR matched render too and list the two side
+by side, frame by frame: a wrong touch-down shows at once as a segment that exists in one column and not the other.
+(On the fox's trot a narrow segment left by a front paw lifting off was read as the hind paw landing, two frames
+early; the side-by-side list showed it.)
+
+### Other gaits: the trot
+
+Same tools, different numbers. In a trot the diagonal pairs move together (near front with far hind). Which is near:
+crop two or three frames where the legs cross and see which leg covers the other; segment width did not tell on the
+fox's trot clip. From the silhouette alone a trot and a pace (same-side pairs) look identical, so this check decides
+the gait. The fox's trot: cycle 0.98 s, duty 0.60 front and 0.62 hind, the hind paw lands two frames after its
+diagonal front paw, body 1-2 cm lower than in the walk and 2 cm further forward over the paws, back bobbing 2-3 cm
+twice a cycle, tail carried higher. `assets/params_fox_trot_reference_match.json` is the set that matched.
 
 ## 7. Author the walk
 
@@ -148,6 +166,14 @@ How each leg is driven, and why it is built this way:
   "Steady" is measured, not assumed: see `head` in step 8.
   Keep `drop` small and `scap_amp` at about 4 degrees.
 
+- **Body height and lean are measured too**: `drop` (how much lower than standing), `bob_h` / `bob_c` (how far the
+  hips and the chest bob), `bob_phase` (where in the cycle the back is highest) and `body_x` (how far forward the body
+  sits over the paws). Read the reference's back line and nose position against ours; the walk's defaults (1 cm bob,
+  no lean) are wrong for a trot.
+- **A shorter stance needs a gentler toe roll.** `toe_up` / `toe_start` made for a walk flip the toes at 37 degrees a
+  frame on a trot's stance. Lower `toe_up` (95 -> 70) and start earlier (`toe_start` 0.8 -> 0.72) until `pops.py`
+  shows a ramp, not a spike.
+
 Equal `speed_arm` and `speed_leg` is the default because a game with root motion needs it. A reference may show them
 different; matching that is a choice to state.
 
@@ -159,6 +185,7 @@ PY S/refmatch.py iou W/ref W/match W/calib.json 90 --tiles W/worst.jpg
 B  S/joints2d.py -- W/walk.blend W/calib.json W/j2d.json 90
 PY S/refmatch.py bones W/ref W/j2d.json W/calib.json W/bones_hind.jpg hind 0 10 20 30 40 50
 PY S/refmatch.py bones W/ref W/j2d.json W/calib.json W/bones_front.jpg front 0 10 20 30 40 50
+PY S/refmatch.py sync W/ref W/match W/calib.json 60          # on the FIRST render: best start / ref_fps
 B  S/pops.py -- W/walk.blend 60
 B  S/pawheight.py -- W/walk.blend 60
 PY S/refmatch.py head W/ref W/match W/calib.json 80
@@ -175,6 +202,9 @@ PY S/refmatch.py head W/ref W/match W/calib.json 80
   `head_phase` (where in the cycle the nose is highest; two bobs a cycle) in the params: `walk.py` then turns the
   neck each frame so the nose follows that line, whatever the chest does underneath. Set `nod` to 0 with it. The fox's
   nose bobbed 6 cm against the reference's 3 and at another moment; after this it stayed within 1 cm in every frame.
+- `sync` sweeps the time offset. The paws reading gets `start` to within a frame or two, and one frame off cost the
+  fox's trot 2.4 points of whole-animal overlap (0.792 -> 0.816 with nothing else changed). A generated clip does not
+  repeat evenly either: the best `ref_fps` may differ by half a frame per second from one part of the clip to another.
 - `pops` lists degrees turned per frame. Smooth: `4 6 5 5 5 4`. Click: `15 3 14 4`.
 - Compare where the wrist IS, not only how far it is folded: read the wrist's position off three or four close-up
   reference frames after lift-off and print ours for the same frames from the `joints2d.py` JSON.

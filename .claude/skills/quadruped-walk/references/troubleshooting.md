@@ -49,6 +49,9 @@ problems were met. "Measured by" says how to confirm it instead of guessing.
 | "There is no wrist motion" although the wrist angle is keyed (fox) | The paw's fold was there (68 degrees mid-swing), but the wrist itself stayed 5-13 cm behind the reference in the first half of the swing, so the forearm leaned back with the paw and the leg read as one stiff stick. Also the landing leg kept a forward kink at the wrist where the reference lands on a straight leg. Measured by reading the wrist's position off close-up reference frames and printing ours from `joints2d.py` | `reach` 0.5 in the leg's params (the wrist does most of its forward travel early, then the paw unfolds under it; replaces `lead`), a quick fold right after lift-off (`swing` 42 -> 66 -> 68 in the first fifth), and the pastern in line with the forearm at landing (`swing` ends at -22, `stance` starts at -22). Front-leg overlap 0.610 -> 0.632. `reach` 0.65 and a stance that keeps the heel down to the end were both worse or out of reach |
 | "Look, the wrist does not turn at all" (user drew the lines: reference = one bend at the wrist, then a straight paw; ours = a small bend at the wrist and a sharp one at the toes) | The `toes` keys were world angles close to the paw's own angle, so the toes kept their standing L-shape against the pastern (110 degrees all through the swing) and hung down: the eye reads the toe joint as the bend, not the wrist. Measured from the `joints2d.py` JSON: angle at the ball of the paw per frame | A lifted paw hangs limp: toes in line with the pastern. `toes` = the `swing` angle + the rest angle between the paw bone and the toe bone (fox: 73 degrees), back to 0 only at landing; `toe_up` 95 so the paw stands on its toe tips before it leaves. After: paw angle 171-180 for the whole swing, wrist bend 78 degrees, front legs 0.632 -> 0.641 |
 | Hind paw floats flat and level through the swing | Same fault as the front paw: toes kept their standing angle. Also the hock rose 7-10 cm less than the reference early in the swing, and the lower leg reached forward less before landing | Limp toes (`toes` = `swing` + rest angle, up to 110), `lift` 0.11 with `lift_peak` 0.32, `swing` ending at -38 (lower leg well forward) and `stance` starting there. Ease the toes to under 30 by 0.86 of the swing or the toe tip dips 1-2 cm into the ground before landing (`pawheight.py`) |
+| Overlap low on a first bake although the bones sit inside the reference limbs | The time offset is a frame off, or a touch-down was misread | `refmatch.py sync`, and list `paws` of the reference and of our render side by side |
+| Trot looks high-stepping, stiff in the body | Walk values kept: 14 cm front paw lift, 1 cm body bob, body upright over the paws | Measure them on the clip: fox trot front lift 0.10, `bob_h` 0.027, `bob_c` 0.017, `body_x` 0.02 |
+| Toes flip in one or two frames at lift-off on a faster gait (37 degrees a frame) | The toe-roll keys were made for the walk's longer stance | `toe_up` 70, `toe_start` 0.72, slower first `toes` keys: 25 degrees a frame, as a ramp |
 | Kink in the paw's path near the ground | Hard clamp against the ground | Soft maximum instead |
 | Paw slides 5 mm at full stretch | Leg cannot reach: body too high for the stride | Raise `drop` a little or shorten the stride; the miss line in `walk.py` must read 0.0000 |
 | Wanted 40 % slower | - | `retime.py`, or a longer `cycle_frames` |
@@ -71,6 +74,13 @@ problems were met. "Measured by" says how to confirm it instead of guessing.
   each finished in 15-19 minutes with its own render-check rounds and obeyed the output rules. Argon's motion was
   the user's favourite once it read the gait correctly; neither folded the wrist. Useful as a second opinion and as
   a source of ideas, not as a replacement for the measuring loop.
+- **A second model on the same brief, working blind** (Opus 5.5 as a sub-agent, fox trot): same rig, clip, skill and
+  starting params, no sight of the first attempt. Scored with one camera and one script, each at its best time
+  offset, the two came out level (0.816 and 0.815 whole) with different strengths: one had the better legs, the
+  other the better body (lean, bob, time offset) - and the user preferred the second by eye. Taking the body of one
+  and the legs of the other gave 0.828. Worth doing when a result has stalled: it costs no credits, about 30 minutes,
+  and it reviews the skill as well (it found that `calib` ignored the grey backdrop and that the time offset was
+  never swept).
 - **Tripo's own quadruped rig and its one "Walk" preset**: not tried on the final model. Worth one test now that the
   pose is right; it costs credits.
 
@@ -79,4 +89,7 @@ problems were met. "Measured by" says how to confirm it instead of guessing.
 - The clip is in place: no root motion, not tried in Unity.
 - Mane, belly and loose skin move rigidly; there are no secondary bones.
 - The point of the elbow is still sharper than in the reference.
-- Trot, run, turn, idle and sleep clips do not exist yet; the same rig and measuring tools apply.
+- The fox has a walk and a trot. Run, turn, idle and sleep clips do not exist yet; the same rig and measuring tools apply.
+- Hip joint placement cannot be measured from the silhouette: moving the fox's hip 3.5 cm forward and down and the
+  knee 5 cm forward (so that the shin is 13 % longer than the thigh, as in real foxes) changed no overlap number,
+  because the hock is driven by IK. It only changes how the haunch deforms; judge it from pictures with the user.

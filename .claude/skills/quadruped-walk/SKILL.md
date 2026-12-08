@@ -1,6 +1,6 @@
 ---
 name: quadruped-walk
-description: Take a four-legged animal or creature (lion, wolf, horse, dragon on four legs...) from a generated mesh to a rigged, weight-cleaned, hand-keyed walk cycle in Blender, matched against a reference walk clip and exported as FBX for Unity. Use this whenever the user asks to rig or animate a quadruped or creature, wants a walk cycle or locomotion clip for an animal, asks what pose a character model must be generated in, wants our animation compared with or matched to a reference video, or complains about a creature rig ("stiff walk", "bones are wrong", "weights are off", "the wrist does not fold", "the shoulder slides", "the legs click", "the paws float", "the head bobs"). Also use it before generating any animal model with Tripo, because the pose rules decide whether the rig can work at all. Not for props with moving parts (that is rig-prop) and not for two-legged humanoids.
+description: Take a four-legged animal or creature (lion, wolf, horse, dragon on four legs...) from a generated mesh to a rigged, weight-cleaned, hand-keyed walk or trot cycle in Blender, matched against a reference walk clip and exported as FBX for Unity. Use this whenever the user asks to rig or animate a quadruped or creature, wants a walk cycle or locomotion clip for an animal, asks what pose a character model must be generated in, wants our animation compared with or matched to a reference video, or complains about a creature rig ("stiff walk", "bones are wrong", "weights are off", "the wrist does not fold", "the shoulder slides", "the legs click", "the paws float", "the head bobs"). Also use it before generating any animal model with Tripo, because the pose rules decide whether the rig can work at all. Not for props with moving parts (that is rig-prop) and not for two-legged humanoids.
 ---
 
 # Quadruped: model, rig, walk cycle, match to a reference
@@ -48,7 +48,8 @@ Read the reference file for the stage you are in; do not load them all up front.
    each paw. From these come cycle length, duty, swing phases, stride and the stance offset.
 7. **Walk.** `walk.py` with a params JSON. Planted-paw miss and target miss must both print 0.0000.
 8. **Match and diagnose.** `match_cam.py` for the clip, then `refmatch.py iou` (one number per region),
-   `joints2d.py` + `refmatch.py bones` (our bones on the reference), `pops.py` (clicks), `pawheight.py` (paws on
+   `refmatch.py sync` (time offset, on the first render), `joints2d.py` + `refmatch.py bones` (our bones on the
+   reference), `pops.py` (clicks), `pawheight.py` (paws on
    the ground), `refmatch.py head` (head height against the reference). Change one thing, measure
    again, keep it only if the number or the picture improved.
 9. **Show.** `refmatch.py overlay` + ffmpeg for the overlay video, `render_views.py` for our model alone. Send both.

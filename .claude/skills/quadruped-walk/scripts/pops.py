@@ -25,3 +25,5 @@ print("POP arm_left_b turn per frame:", " ".join("%.0f" % x for x in [math.degre
 print("POP arm_left_a turn per frame:", " ".join("%.0f" % x for x in [math.degrees(dirs["arm_left_a"][i].angle(dirs["arm_left_a"][i + 1])) for i in range(N)]))
 print("POP arm_left_c turn per frame:", " ".join("%.0f" % x for x in [math.degrees(dirs["arm_left_c"][i].angle(dirs["arm_left_c"][i + 1])) for i in range(N)]))
 print("POP arm_left_finger turn per frame:", " ".join("%.0f" % x for x in [math.degrees(dirs["arm_left_finger"][i].angle(dirs["arm_left_finger"][i + 1])) for i in range(N)]))
+for b in ("leg_left_a", "leg_left_b", "leg_left_c", "leg_left_d"):        # the hind leg clicks too
+    print("POP %s turn per frame:" % b, " ".join("%.0f" % x for x in [math.degrees(dirs[b][i].angle(dirs[b][i + 1])) for i in range(N)]))

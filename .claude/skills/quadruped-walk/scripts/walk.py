@@ -169,13 +169,16 @@ for f in range(1, N + 1):
         set_rot(TOE[limb], f, (Y, toes))
     # body: pelvis and shoulders counter-rotate a little, each end bobs with its own pair of legs
     yaw_p = -P["pelvis_yaw"] * C(t, touchdown("leg_left")); roll_p = -P["pelvis_roll"] * C(t, SWING_MID["leg_left"])
-    z_h = -P["drop"] + 0.011 * C(t, stance_mid("leg_left"), 2); y_h = 0.018 * C(t, stance_mid("leg_left"))
+    # "bob_h" / "bob_c": how far the hips and the chest bob (metres), "bob_phase": where in the cycle the back is highest.
+    # A walk bobs about 1 cm, timed by the legs; a trot bobs 2-3 cm at its own moment: measure it on the reference.
+    z_h = -P["drop"] + P.get("bob_h", 0.011) * C(t, P.get("bob_phase", stance_mid("leg_left")), 2); y_h = 0.018 * C(t, stance_mid("leg_left"))
     yaw_s = -P["chest_yaw"] * C(t, touchdown("arm_left")); roll_s = P["chest_roll"] * C(t, stance_mid("arm_left"))
-    z_c = -P["drop"] + 0.013 * C(t, stance_mid("arm_left"), 2)
+    z_c = -P["drop"] + P.get("bob_c", 0.013) * C(t, P.get("bob_phase", stance_mid("arm_left")), 2)
     span = (rig.pose.bones["spine_c"].bone.tail_local - rig.pose.bones["hips"].bone.head_local).length
     pitch = -math.degrees((z_c - z_h) / span)
     hp = rig.pose.bones["hips"]; inv = hp.bone.matrix_local.to_3x3().inverted()
-    hp.location = inv @ Vector((0.005 * C(t, 0.1, 2), y_h, z_h)); hp.keyframe_insert("location", frame=f)
+    # "body_x": the body's place over the paws (metres forward). A trotting animal leans a few cm ahead of where it stands.
+    hp.location = inv @ Vector((P.get("body_x", 0.0) + 0.005 * C(t, 0.1, 2), y_h, z_h)); hp.keyframe_insert("location", frame=f)
     set_rot("hips", f, (Z, yaw_p), (X, roll_p), (Y, pitch))
     set_rot("spine_a", f, (Z, -0.45 * yaw_p), (X, -0.5 * roll_p))
     set_rot("spine_b", f, (Z, -0.55 * yaw_p + 0.45 * yaw_s), (X, -0.5 * roll_p + 0.4 * roll_s), (Y, 1.0 * C(t, 0.2, 2)))
