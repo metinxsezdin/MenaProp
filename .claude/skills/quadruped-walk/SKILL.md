@@ -1,0 +1,73 @@
+---
+name: quadruped-walk
+description: Take a four-legged animal or creature (lion, wolf, horse, dragon on four legs...) from a generated mesh to a rigged, weight-cleaned, hand-keyed walk cycle in Blender, matched against a reference walk clip and exported as FBX for Unity. Use this whenever the user asks to rig or animate a quadruped or creature, wants a walk cycle or locomotion clip for an animal, asks what pose a character model must be generated in, wants our animation compared with or matched to a reference video, or complains about a creature rig ("stiff walk", "bones are wrong", "weights are off", "the wrist does not fold", "the shoulder slides", "the legs click", "the paws float", "the head bobs"). Also use it before generating any animal model with Tripo, because the pose rules decide whether the rig can work at all. Not for props with moving parts (that is rig-prop) and not for two-legged humanoids.
+---
+
+# Quadruped: model, rig, walk cycle, match to a reference
+
+This is the route that worked for the MenaProp lion (December 2026), with every mistake that was made on the way
+turned into a check. The short version of what was learned:
+
+- **The model decides everything.** A mesh generated mid-stride, with the tail against a leg, or with a turned head
+  cannot be fixed in the rig. Generate it in a neutral stand; best of all, generate it from the first frame of the
+  reference clip, so it has the reference's proportions.
+- **Measure, do not eyeball.** Reading gait and overlap by eye was wrong three times (near and far legs swapped,
+  "ahead" read as "behind"). The scripts here measure paw contacts, silhouette overlap and frame-to-frame jumps.
+- **Draw our bones on the reference.** That one picture shows whether a fault is in the rig (joint off in every
+  frame) or in the animation (off in some frames). It found the hock joint, the elbow joint and the hind-leg motion.
+- **Show the user early and often.** Every real improvement came from the user looking at a video and naming one
+  thing. Send a video after each change and say what was measured and what was not.
+
+Everything runs headless: `blender --background --factory-startup --python <script> -- <args>`. The measuring script
+`refmatch.py` is plain Python and needs Pillow and numpy. Use ffmpeg to split and join frames. Work in a scratch
+folder outside the repository, never in the user's running app or their runs folder.
+
+Read the reference file for the stage you are in; do not load them all up front.
+
+| Stage | Read |
+| --- | --- |
+| Before generating a model, or judging one | `references/model.md` |
+| Rigging, animating, matching | `references/workflow.md` |
+| Something looks wrong, or the user names a fault | `references/troubleshooting.md` |
+| Judging whether a walk is right at all (gait, weight, overlap) | `references/animation-checklist.md` |
+
+## The route
+
+1. **Reference clip.** A side-view walk cycle, animal facing left, plain backdrop, walking in place. If there is
+   none, write prompts for one (`references/model.md` has the image and video prompts). Split it into frames.
+2. **Model.** Generate from the clip's first (standing) frame with Tripo image-to-model: Smart Mesh P2
+   (`Nexus-v2.0-20260801`), quad, `face_limit` 25000, `symmetry` true. Paid: only with the user's go-ahead, and
+   never retry a paid step on your own.
+3. **Inspect.** `inspect_mesh.py`. Every CHECK line must pass and the ten pictures must look right. If one fails,
+   regenerate; do not rig a bad model.
+4. **Joints.** Write a joints JSON from the PROF lines and the reference (`assets/joints_lion_example.json` is the
+   lion's). `build_rig.py` builds 29 bones, binds, and cleans the weights. Look at its four check pictures.
+5. **Calibrate the camera.** `refmatch.py calib` on the standing frame, then `match_cam.py` for the rest pose and
+   `refmatch.py iou` on that one frame. Above 0.90 means the camera and the model match the reference.
+6. **Read the gait.** `refmatch.py paws` on the reference gives touch-down and lift-off frames and positions for
+   each paw. From these come cycle length, duty, swing phases, stride and the stance offset.
+7. **Walk.** `walk.py` with a params JSON. Planted-paw miss and target miss must both print 0.0000.
+8. **Match and diagnose.** `match_cam.py` for the clip, then `refmatch.py iou` (one number per region),
+   `joints2d.py` + `refmatch.py bones` (our bones on the reference), `pops.py` (clicks), `pawheight.py` (paws on
+   the ground), `refmatch.py head` (head height against the reference). Change one thing, measure
+   again, keep it only if the number or the picture improved.
+9. **Show.** `refmatch.py overlay` + ffmpeg for the overlay video, `render_views.py` for our model alone. Send both.
+10. **Deliver.** `walk.py` already wrote the FBX. Say plainly: in place (no root motion), how many cycles, whether
+    front and hind speeds are equal, and that it has not been tried in Unity unless it has.
+
+## What to tell the user, every time
+
+- What was measured: overlap per region, paw slide, the biggest per-frame turn.
+- What was only looked at, and what was not checked at all.
+- What it cost (Tripo generations, Higgsfield images) and what is still wrong.
+- One question about the next thing, not a list.
+
+## Conventions the scripts share
+
+- Mesh object `Lion`, armature `LionRig` (the names are historical; any quadruped uses them).
+- Z up, facing +X, nose at x = +1, tail tip at x = -1, feet on z = 0, left side = +Y. Units are "body lengths / 2",
+  so the thresholds in `build_rig.py` (a few centimetres here and there) hold for any animal of similar build.
+- Bones: `hips` (root), `spine_a/b/c`, `neck`, `head`, `tail_a..e`,
+  `arm_{left,right}_{shoulder,a,b,c,finger}` (shoulder blade, upper arm, forearm, paw, toes),
+  `leg_{left,right}_{a,b,c,d}` (thigh, shin, paw, toes). Front legs hang from `spine_c`, hind legs and tail from `hips`.
+- Angles in `walk.py` are degrees about the sideways axis, positive = folded back.

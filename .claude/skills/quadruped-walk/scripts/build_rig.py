@@ -1,0 +1,170 @@
+"""Quadruped rig builder: 29 bones from a joints JSON, automatic weights, then the weight clean-up that bone heat needs.
+
+  blender --background --factory-startup --python build_rig.py -- mesh.blend joints.json out_dir name
+
+mesh.blend comes from inspect_mesh.py (object "Lion": Z up, facing +X, nose at x=+1, tail tip at x=-1, feet on z=0).
+Writes out_dir/name.blend plus name_bones_side/top.jpg (bones over the x-ray mesh) and name_pose_side/top.jpg (a test pose).
+LOOK at those four pictures before animating: every joint must sit inside the limb, at the place the limb really bends.
+
+joints.json: spine (5 x [x,z]: hips head, hips tail, spine_a/b/c tails), neck (2 x [x,z]: neck tail, head tail),
+tail (6 x [x,z]), arm (6 x [x,y,z]: scapula top, shoulder, elbow, wrist, paw ball, toe tip), leg (5 x [x,y,z]: hip, knee, hock, ball, toe)."""
+import bpy, sys, math, json
+from mathutils import Vector, Quaternion, kdtree
+
+mesh_blend, jfile, out, name = sys.argv[sys.argv.index("--") + 1:][:4]
+J = json.load(open(jfile))
+bpy.ops.wm.open_mainfile(filepath=mesh_blend)
+lion = bpy.data.objects["Lion"]; me = lion.data
+B = {}
+def chain(names, pts, parent):
+    for i, n in enumerate(names):
+        B[n] = (parent if i == 0 else names[i - 1], tuple(pts[i]), tuple(pts[i + 1]))
+sp = [(p[0], 0.0, p[1]) for p in J["spine"]]
+B["hips"] = (None, sp[0], sp[1])
+chain(["spine_a", "spine_b", "spine_c"], sp[1:], "hips")
+chain(["neck", "head"], [sp[4]] + [(p[0], 0.0, p[1]) for p in J["neck"]], "spine_c")
+chain(["tail_a", "tail_b", "tail_c", "tail_d", "tail_e"], [(p[0], 0.0, p[1]) for p in J["tail"]], "hips")
+for side, s in (("left", 1), ("right", -1)):
+    chain([f"arm_{side}_shoulder", f"arm_{side}_a", f"arm_{side}_b", f"arm_{side}_c", f"arm_{side}_finger"], [(p[0], p[1] * s, p[2]) for p in J["arm"]], "spine_c")
+    chain([f"leg_{side}_a", f"leg_{side}_b", f"leg_{side}_c", f"leg_{side}_d"], [(p[0], p[1] * s, p[2]) for p in J["leg"]], "hips")
+
+arm = bpy.data.armatures.new("LionRig"); rig = bpy.data.objects.new("LionRig", arm)
+bpy.context.scene.collection.objects.link(rig)
+bpy.context.view_layer.objects.active = rig
+bpy.ops.object.mode_set(mode="EDIT")
+for n, (p, h, t) in B.items():
+    e = arm.edit_bones.new(n); e.head = h; e.tail = t
+for n, (p, h, t) in B.items():
+    if p:
+        e = arm.edit_bones[n]; e.parent = arm.edit_bones[p]
+        e.use_connect = (Vector(arm.edit_bones[p].tail) - Vector(h)).length < 1e-4
+bpy.ops.object.mode_set(mode="OBJECT")
+bpy.ops.object.select_all(action="DESELECT")
+lion.select_set(True); rig.select_set(True); bpy.context.view_layer.objects.active = rig
+bpy.ops.object.parent_set(type="ARMATURE_AUTO")
+weighted = [v.index for v in me.vertices if v.groups]
+print("RIG bones", len(B), "verts", len(me.vertices), "weighted by bone heat", len(weighted))
+if weighted and len(weighted) < len(me.vertices):
+    kd = kdtree.KDTree(len(weighted))
+    for i in weighted: kd.insert(me.vertices[i].co, i)
+    kd.balance()
+    for v in me.vertices:
+        if not v.groups:
+            _, src, _ = kd.find(v.co)
+            for g in me.vertices[src].groups: lion.vertex_groups[g.group].add([v.index], g.weight, "REPLACE")
+def smooth(rep):
+    bpy.context.view_layer.objects.active = lion
+    bpy.ops.object.mode_set(mode="WEIGHT_PAINT")
+    bpy.ops.object.vertex_group_smooth(group_select_mode="ALL", factor=0.5, repeat=rep)
+    bpy.ops.object.mode_set(mode="OBJECT")
+    bpy.ops.object.vertex_group_limit_total(group_select_mode="ALL", limit=4)
+    bpy.ops.object.vertex_group_normalize_all(group_select_mode="ALL", lock_active=False)
+smooth(3)
+
+# --- clean-up: torso and mane belong to the spine, limb bones keep only the limb, no pulling across the midline
+G = {g.name: g.index for g in lion.vertex_groups}; N = {i: n for n, i in G.items()}
+def ss(v, a, b):
+    t = min(1.0, max(0.0, (v - a) / (b - a))); return t * t * (3 - 2 * t)
+ST, SH, EL = J["arm"][0], J["arm"][1], J["arm"][2]; HIP, KN = J["leg"][0], J["leg"][1]
+new = []
+for v in me.vertices:
+    w = {N[g.group]: g.weight for g in v.groups}
+    x, y, z = v.co; ay = abs(y); side = "left" if y > 0 else "right"; other = "right" if y > 0 else "left"
+    def give(src, keep, to):
+        if src in w and keep < 0.999:
+            d = w[src] * (1 - keep); w[src] *= keep; w[to] = w.get(to, 0) + d
+    if ay > 0.03:
+        for n in list(w):
+            if f"_{other}_" in n: give(n, 0.0, "spine_c" if n.startswith("arm") else "hips")
+    k = 0.45 * ss(x, ST[0] - 0.17, ST[0] - 0.09) * (1 - ss(x, SH[0] - 0.03, SH[0] + 0.05)) * ss(z, SH[2] - 0.05, SH[2] + 0.03) * (1 - ss(z, ST[2], ST[2] + 0.08)) * ss(ay, 0.09, 0.15)
+    give(f"arm_{side}_shoulder", k, "spine_c")
+    k = (1 - ss(z, EL[2] + 0.04, EL[2] + 0.18)) * (1 - ss(x, SH[0] + 0.04, SH[0] + 0.11)) * ss(ay, 0.04, 0.09)
+    give(f"arm_{side}_a", k, "spine_c")
+    give(f"arm_{side}_b", 1 - ss(z, EL[2] + 0.02, EL[2] + 0.10), "spine_c")
+    k = (1 - ss(z, HIP[2] - 0.06, HIP[2] + 0.06)) * (1 - ss(x, KN[0] + 0.07, KN[0] + 0.17)) * ss(ay, 0.03, 0.08)
+    hx, hz, kx, kz = HIP[0], HIP[2], KN[0], KN[2]
+    tt = max(0.0, min(1.0, ((x - hx) * (kx - hx) + (z - hz) * (kz - hz)) / ((kx - hx) ** 2 + (kz - hz) ** 2)))
+    d = ((x - (hx + tt * (kx - hx))) ** 2 + (z - (hz + tt * (kz - hz))) ** 2) ** 0.5
+    k *= 1 - ss(d, 0.11, 0.21) * ss(x, kx - 0.11, kx + 0.01)
+    give(f"leg_{side}_a", k, "hips" if x < (hx + kx) / 2 else "spine_a")
+    new.append(w)
+# --- the shoulder is muscle that moves with the leg: give the triceps / shoulder mass on the side of the chest to the upper arm,
+#     and the shoulder-blade area above it partly to the scapula, so the leg does not hinge out of a frozen chest
+if J.get("arm_masks"):
+    def d2(x, z, A, Bp):
+        ax, az, bx, bz = A[0], A[2], Bp[0], Bp[2]
+        t = max(0.0, min(1.0, ((x - ax) * (bx - ax) + (z - az) * (bz - az)) / ((bx - ax) ** 2 + (bz - az) ** 2)))
+        return ((x - (ax + t * (bx - ax))) ** 2 + (z - (az + t * (bz - az))) ** 2) ** 0.5
+    for v, w in zip(me.vertices, new):
+        x, y, z = v.co; ay = abs(y); side = "left" if y > 0 else "right"
+        soft = J.get('mask_soft')
+        Ma = (0.7 if soft else 0.8) * ss(ay, 0.07 if soft else 0.09, 0.16 if soft else 0.15) * (1 - ss(d2(x, z, SH, EL), 0.03 if soft else 0.05, 0.24 if soft else 0.19)) * (1 - ss(x, SH[0] + J.get('arm_front', 0.03), SH[0] + J.get('arm_front', 0.03) + 0.07)) * ss(z, EL[2] - 0.06, EL[2])
+        Ms = 0.45 * ss(ay, 0.07, 0.13) * (1 - ss(d2(x, z, ST, SH), 0.05, 0.17)) * (1 - ss(z, 0.86, 0.93)) * (1 - ss(x, SH[0] - 0.02, SH[0] + 0.06))
+        Mb = 0.0
+        if J.get("elbow_tip"):       # the point of the elbow is part of the forearm bone (ulna): it must swing with the forearm
+            et = J["elbow_tip"]; er = J.get('elbow_r', 0.13); Mb = J.get('elbow_w', 0.6) * ss(ay, 0.05, 0.10) * (1 - ss(((x - et[0]) ** 2 + (z - et[1]) ** 2) ** 0.5, 0.02, er))
+        for bname, target in ((f"arm_{side}_a", Ma), (f"arm_{side}_shoulder", Ms), (f"arm_{side}_b", Mb)):
+            cur = w.get(bname, 0.0)
+            if target > cur + 1e-4:
+                tot = sum(w.values()); cur_n = cur / tot if tot else 0.0
+                k = (1 - target) / max(1e-6, 1 - cur_n)
+                for n in list(w): w[n] = (w[n] / tot) * k if n != bname else 0.0
+                w[bname] = target
+for g in lion.vertex_groups: g.remove(range(len(me.vertices)))
+for i, w in enumerate(new):
+    for n, val in w.items():
+        if val > 1e-4: lion.vertex_groups[n].add([i], val, "REPLACE")
+smooth(2)
+# --- extra smoothing only around the shoulder / elbow and the hip / knee, so the muscle mass blends instead of moving as a plate
+for R in J.get("smooth_regions", []):
+    bpy.context.view_layer.objects.active = lion
+    for v in me.vertices: v.select = R["x"][0] < v.co.x < R["x"][1] and R["z"][0] < v.co.z < R["z"][1]
+    for p_ in me.polygons: p_.select = False
+    for e_ in me.edges: e_.select = False
+    me.use_paint_mask_vertex = True
+    bpy.ops.object.mode_set(mode="WEIGHT_PAINT")
+    bpy.ops.object.vertex_group_smooth(group_select_mode="ALL", factor=0.5, repeat=R["repeat"])
+    bpy.ops.object.mode_set(mode="OBJECT")
+    me.use_paint_mask_vertex = False
+if J.get("smooth_regions"):
+    bpy.ops.object.vertex_group_limit_total(group_select_mode="ALL", limit=4)
+    bpy.ops.object.vertex_group_normalize_all(group_select_mode="ALL", lock_active=False)
+lr = 0; dom = {}
+for v in me.vertices:
+    ns = [N[g.group] for g in v.groups if g.weight > 0.05]
+    if any("_left_" in n for n in ns) and any("_right_" in n for n in ns): lr += 1
+    d = N[max(v.groups, key=lambda g: g.weight).group]; dom[d] = dom.get(d, 0) + 1
+print("RIG unweighted", sum(1 for v in me.vertices if not v.groups), "shared left+right", lr)
+print("RIG dominant", dict(sorted(dom.items())))
+
+# --- check renders: bones over x-ray mesh (side, top) and a test pose
+scn = bpy.context.scene
+scn.render.engine = "BLENDER_WORKBENCH"; sh = scn.display.shading; sh.light = "STUDIO"; sh.show_cavity = True; sh.color_type = "MATERIAL"
+cam = bpy.data.objects.new("cam", bpy.data.cameras.new("cam")); scn.collection.objects.link(cam); scn.camera = cam
+cam.data.type = "ORTHO"; scn.render.image_settings.file_format = "JPEG"
+sticks = []
+for n in B:
+    pb = rig.pose.bones[n]; h = rig.matrix_world @ pb.head; t = rig.matrix_world @ pb.tail
+    bpy.ops.mesh.primitive_cone_add(vertices=6, radius1=0.016, radius2=0.004, depth=(t - h).length, location=(h + t) / 2)
+    o = bpy.context.object; o.rotation_euler = (t - h).to_track_quat("Z", "Y").to_euler()
+    m = bpy.data.materials.new("s"); m.diffuse_color = (1, 0.15, 0.1, 1); o.data.materials.append(m); sticks.append(o)
+VIEWS = {"side": ((0, 6, 0.6), (math.radians(90), 0, math.radians(180)), 2.3, (1600, 1050)), "top": ((0, 0, 6), (0, 0, math.radians(180)), 2.3, (1600, 700))}
+def shot(tag, xray):
+    sh.show_xray = xray; sh.xray_alpha = 0.3
+    for k, (loc, rot, sc, res) in VIEWS.items():
+        cam.location = loc; cam.rotation_euler = rot; cam.data.ortho_scale = sc
+        scn.render.resolution_x, scn.render.resolution_y = res
+        scn.render.filepath = f"{out}/{name}_{tag}_{k}.jpg"; bpy.ops.render.render(write_still=True)
+shot("bones", True)
+for o in sticks: bpy.data.objects.remove(o)
+def swing(n, deg, axis=(0, 1, 0)):
+    pb = rig.pose.bones[n]; pb.rotation_mode = "QUATERNION"
+    pb.rotation_quaternion = Quaternion(pb.bone.matrix_local.to_3x3().inverted() @ Vector(axis), math.radians(deg))
+for pb in rig.pose.bones: pb.rotation_mode = "QUATERNION"
+for n, a in {"arm_left_a": -35, "arm_left_b": 50, "arm_left_c": 60, "arm_right_a": 25, "leg_right_a": 30, "leg_right_b": -35, "leg_right_c": 30,
+             "leg_left_a": -25, "neck": 20, "head": 10, "tail_a": -20, "tail_c": -25, "spine_b": 5}.items(): swing(n, a)
+bpy.context.view_layer.update(); shot("pose", False)
+for pb in rig.pose.bones: pb.rotation_quaternion = (1, 0, 0, 0)
+bpy.data.objects.remove(cam)
+bpy.ops.wm.save_as_mainfile(filepath=f"{out}/{name}.blend")
+print("RIG DONE")

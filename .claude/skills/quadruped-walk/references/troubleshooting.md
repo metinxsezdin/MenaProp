@@ -1,0 +1,82 @@
+# What went wrong on the lion, and what fixed it
+
+Find the symptom (often in the user's own words), read the cause, apply the fix. The order is roughly the order the
+problems were met. "Measured by" says how to confirm it instead of guessing.
+
+## Model
+
+| Symptom | Cause | Fix |
+| --- | --- | --- |
+| Tail tip stretches to a hind foot in every frame | Model generated with the tail against the leg: the mesh joins them. No weight edit helps | Regenerate in a neutral stand with the tail clear |
+| One hind leg shorter, lifted in the rest pose | Model generated mid-stride | Regenerate. Straightening the leg in Blender and applying it as rest pose never fully worked |
+| Two animals in one model | Text prompt | Keep the bigger loose part, or regenerate from an image |
+| "The head is crooked" | Text-to-model, even with symmetry on. Paw symmetry checks still passed | Generate from an image with the head in line with the spine; look at the head close-ups |
+| Mane and muzzle in shards | P2 at the default 5000 faces | `face_limit` 25000 |
+| Hind paws 14 cm staggered | Pure side image whose prompt asked for the far legs to be offset | Use the slightly angled view, or the reference's first frame |
+| Head turned in the model | Reference image had the body at three-quarter view and the animal looking at the camera | Head in profile, same direction as the chest |
+
+## Rig and weights
+
+| Symptom | Cause | Fix |
+| --- | --- | --- |
+| "There is a problem with the bones" and the mane swings with every step | Bone heat gave the whole mane and chest to the shoulder-blade and upper-arm bones | The clean-up in `build_rig.py` (torso and mane to the spine). Measured by colouring vertices by dominant bone |
+| Leg hinges out of a frozen chest, hard crease at the elbow | That clean-up cut the upper arm too hard | `arm_masks`: shoulder and triceps muscle follows the upper arm, softly |
+| "The shoulder comes too far forward" | Shoulder blade swung 14 degrees with the reaching leg (7 cm at the shoulder), and the upper-arm weights reached past the point of shoulder | `scap_amp` 4, `arm_front` -0.05 |
+| Sharp spike behind the elbow | The point of the elbow stayed with the chest while the forearm turned | `elbow_tip` bound to the forearm with a wide soft radius |
+| Forearm bone runs along the back edge of the leg | Elbow joint placed on the point of the elbow | Joint inside the leg, 4-5 cm ahead of the point |
+| "The wrist does not fold" | Three-bone IK to the paw: the solver keeps the wrist nearly straight; only the toes were curled | Two-bone IK to the wrist, paw bone aimed separately, wrist angle keyed |
+| Only the paw flips, low down | Wrist joint on top of the paw | Wrist at about 40 % of elbow height |
+| "The lower hind legs do not rotate right" | Hock joint 4 cm too high, and the hind leg was animated flat-footed | Hock on the rear-most point of the leg; hind stance and swing rewritten from the reference (see workflow 7) |
+| Hind paw curls into a hook when the toes fold; only its tip turns | The paw-ball joint sat in the middle of the paw pad (5 cm ahead of the leg), so the toe bone held only the front half of the paw. Seen when the hind toes were let hang limp (fox) | Ball joint where the paw meets the leg: x at the leg column's middle (PROF H lines above the paw), z at the top of the paw (0.07 on the fox, not 0.035). The whole paw then turns as one piece. Hind overlap 0.686 -> 0.703, and the 1 cm sink after landing went away |
+| Skin stretched like a sheet from belly to knee | The mesh has a flank fold there; it stretches when the knee goes far back | Not a weight problem. Shorter hind stride lessens it; otherwise leave it and say so |
+| Rig file saved under a bone's name | A loop variable named `name` overwrote the script's `name` argument | Fixed in `build_rig.py`; do not reuse argument names in loops |
+
+## Animation
+
+| Symptom | Cause | Fix |
+| --- | --- | --- |
+| Legs flung forward, floating | IK targets taken from `pose_bone.tail` (stale posed value) | Use `bone.tail_local` / `head_local` |
+| "Very stiff walk" | Only the legs moved | Pelvis and chest counter-rotation, separate bobs for each end, shoulder blade, head nod, travelling tail wave, 30 fps |
+| "The head is too upright" then "make it look ahead again" | Lowering the neck also pitched the face down | Lower the neck, turn the head bone back up by about the same angle |
+| Front paws through the ground after lowering the head | `spine_c` was pitched: the front legs hang from it | Never pitch `spine_c` for head carriage; use neck and head |
+| Elbow thrown far out behind, shoulder lump | Body lowered too much, so the foreleg had to fold | `drop` about 0.014. (The reference does swing the elbow back at lift-off: that part is right) |
+| Paw looks dragged, lands like a stick | Wrist moved at even speed; toes did not hang | `lead` 0.8 (the wrist reaches forward early), `toes` keys so the paw hangs limp mid-swing |
+| Hind paw flat until it leaves | No roll onto the toes | `toe_up` 70 from `toe_start` 0.70 |
+| "The front legs click" | Two causes: keys joined with ease-in-out (motion stops at every key), and the paw ball drove the wrist (the wrist jerked whenever the paw flipped). Measured with `pops.py`: 15, 3, 14, 4 degrees per frame | Smooth spline through the keys; drive the wrist / hock and derive the paw. After: 4, 6, 5, 5 |
+| "The front legs click" again, on a faster cycle (fox, 40 frames) | Three things. The swing started and ended at zero speed while the planted paw slides at ground speed: a jolt at every lift-off and touch-down. The paw-flip keys were made for a 19-frame swing and turn 30 degrees a frame in an 11-frame one. And the stride was at the leg's full reach, where the elbow snaps straight | Swing leaves and meets the ground at the ground's speed (built into `walk.py`); gentler `swing` / `toes` keys for short swings; stride under full reach (shorter stride or a little more `drop`). Measured with `pops.py` |
+| "The hind paws do not touch the ground" | The generated mesh had the hind paws 3 cm in the air in the REST pose (front paws on the ground). Measured with `pawheight.py`: 3 in every planted frame | `walk.py` plants each paw where its own skin meets the ground. Do not rotate the body level: that fixed the paws and dropped the body match from 0.91 to 0.83 |
+| "The head does not stay like in the reference" | The head rode on the chest: it took the chest's bob (6 cm) plus a nod, while the reference keeps the head nearly still (3 cm) and at a different moment of the step. Measured with `refmatch.py head` | `head_z`, `head_bob`, `head_phase` in the params (the neck corrects each frame so the nose follows the reference's line), `nod` 0. After: nose height within 1 cm of the reference in every frame |
+| "There is no wrist motion" although the wrist angle is keyed (fox) | The paw's fold was there (68 degrees mid-swing), but the wrist itself stayed 5-13 cm behind the reference in the first half of the swing, so the forearm leaned back with the paw and the leg read as one stiff stick. Also the landing leg kept a forward kink at the wrist where the reference lands on a straight leg. Measured by reading the wrist's position off close-up reference frames and printing ours from `joints2d.py` | `reach` 0.5 in the leg's params (the wrist does most of its forward travel early, then the paw unfolds under it; replaces `lead`), a quick fold right after lift-off (`swing` 42 -> 66 -> 68 in the first fifth), and the pastern in line with the forearm at landing (`swing` ends at -22, `stance` starts at -22). Front-leg overlap 0.610 -> 0.632. `reach` 0.65 and a stance that keeps the heel down to the end were both worse or out of reach |
+| "Look, the wrist does not turn at all" (user drew the lines: reference = one bend at the wrist, then a straight paw; ours = a small bend at the wrist and a sharp one at the toes) | The `toes` keys were world angles close to the paw's own angle, so the toes kept their standing L-shape against the pastern (110 degrees all through the swing) and hung down: the eye reads the toe joint as the bend, not the wrist. Measured from the `joints2d.py` JSON: angle at the ball of the paw per frame | A lifted paw hangs limp: toes in line with the pastern. `toes` = the `swing` angle + the rest angle between the paw bone and the toe bone (fox: 73 degrees), back to 0 only at landing; `toe_up` 95 so the paw stands on its toe tips before it leaves. After: paw angle 171-180 for the whole swing, wrist bend 78 degrees, front legs 0.632 -> 0.641 |
+| Hind paw floats flat and level through the swing | Same fault as the front paw: toes kept their standing angle. Also the hock rose 7-10 cm less than the reference early in the swing, and the lower leg reached forward less before landing | Limp toes (`toes` = `swing` + rest angle, up to 110), `lift` 0.11 with `lift_peak` 0.32, `swing` ending at -38 (lower leg well forward) and `stance` starting there. Ease the toes to under 30 by 0.86 of the swing or the toe tip dips 1-2 cm into the ground before landing (`pawheight.py`) |
+| Kink in the paw's path near the ground | Hard clamp against the ground | Soft maximum instead |
+| Paw slides 5 mm at full stretch | Leg cannot reach: body too high for the stride | Raise `drop` a little or shorten the stride; the miss line in `walk.py` must read 0.0000 |
+| Wanted 40 % slower | - | `retime.py`, or a longer `cycle_frames` |
+
+## Reading the reference
+
+| Mistake | What happened | Rule |
+| --- | --- | --- |
+| Near and far legs swapped | From a real video I read the gait a half cycle off; a second model read the hind legs swapped and produced a diagonal gait | Decide near/far from which leg covers the other, and from `paws` segment width |
+| Overlay misread | I read "ours is ahead" from a half-transparent overlay, shifted the feet, and the overlap got worse | Do not tune from the overlay by eye. Use `paws` and `iou` |
+| Far-leg phase off | Far paws enter the ground band late (perspective) | Check far-leg phase against the overlay; the lion's far hind moved 0.05 earlier |
+| Chasing a non-rigid reference | A generated clip stretched the swinging leg ~30 % and ran front paws 18 % faster than hind | Match timing and shape; do not expect a rigid skeleton to overlap every frame |
+| Tuning that made it worse | Two plausible tweaks dropped the front-leg overlap from 0.70 to 0.66 | One change at a time; keep only what measures or looks better |
+
+## Things tried and set aside
+
+- **MoCapAnything V2** (video to rotations for any skeleton): runs on Windows with 12 GB, but on our own rig the torso
+  reared up and the steps were weak. One video and one rig only, so not a verdict on the tool.
+- **Other models authoring the walk from the same brief** (Antigravity CLI, Orchestrator Argon and Neon High):
+  each finished in 15-19 minutes with its own render-check rounds and obeyed the output rules. Argon's motion was
+  the user's favourite once it read the gait correctly; neither folded the wrist. Useful as a second opinion and as
+  a source of ideas, not as a replacement for the measuring loop.
+- **Tripo's own quadruped rig and its one "Walk" preset**: not tried on the final model. Worth one test now that the
+  pose is right; it costs credits.
+
+## Still open
+
+- The clip is in place: no root motion, not tried in Unity.
+- Mane, belly and loose skin move rigidly; there are no secondary bones.
+- The point of the elbow is still sharper than in the reference.
+- Trot, run, turn, idle and sleep clips do not exist yet; the same rig and measuring tools apply.
