@@ -70,13 +70,15 @@ public class QuadrupedChaseDriver : MonoBehaviour
     public float moveAway = 0.6f;
     [Tooltip("Seconds it stands over the target before it sits down. It gets up again when the target moves.")]
     public float sitAfter = 3f;
+    [Tooltip("Seconds it sits before it lies down. Needs a lie-down clip (the scene builder sets canLie).")]
+    public float lieAfter = 8f; public bool canLie = false;
     [Header("Gaze")]
     [Tooltip("Furthest the head turns to the target while moving, and while standing or sitting over it. Over it the target is at its feet: turning all the way there bends the neck 55 degrees down and its skin stretches; a sitting animal mostly looks down with its eyes.")]
     public float lookAngleMoving = 70f;
     public float lookAngleResting = 30f;
 
     [System.NonSerialized] public int pounces; [System.NonSerialized] public float lastMiss = -1f, landedAhead; [System.NonSerialized] public string state = "walk";
-    [System.NonSerialized] public float gallop, gait, stride = 1f, dir = 1f; float dirVel, waitT, gallopVel, wind, pace, stillT = 1f; Vector3 lastTarget; bool seenTarget; bool backing, galloping;
+    [System.NonSerialized] public float gallop, gait, stride = 1f, dir = 1f; float dirVel, waitT, gallopVel, wind, pace, sitT, stillT = 1f; Vector3 lastTarget; bool seenTarget; bool backing, galloping;
     Vector3 extra, pouncedAt, setOff, setOffFacing; float flown, gaitVel, strideVel, sharp, sharpVel, frontRate, frontVel, hold = 1f, leanVel; Vector3 lastPos; bool airSeen, landed;
 
     void Update() { Step(Time.deltaTime); }
@@ -106,9 +108,9 @@ public class QuadrupedChaseDriver : MonoBehaviour
         float wantLean = state == "walk" ? Mathf.Clamp(Mathf.Atan(Mathf.Max(0f, speed) * frontRate * Mathf.Deg2Rad / 9.81f) * Mathf.Rad2Deg * 1.3f, -Mathf.Lerp(maxLean, runLean, gallop), Mathf.Lerp(maxLean, runLean, gallop)) : 0f;
         pace = Mathf.Lerp(pace, Mathf.Max(0f, speed), 1f - Mathf.Exp(-dt / 0.15f));
         rig.lean = Mathf.SmoothDamp(rig.lean, wantLean, ref leanVel, 0.25f, 60f, dt);
-        bool resting = state == "wait" || state == "sit" || state == "getup";
+        bool resting = state == "wait" || state == "sit" || state == "getup" || state == "lie" || state == "situp";
         rig.lookMaxAngle = Mathf.MoveTowards(rig.lookMaxAngle, resting ? lookAngleResting : lookAngleMoving, 60f * dt);
-        if (idle) { idle.weight = resting ? 1f : 0f; idle.liveliness = resting ? 1f : 0.2f; idle.shiftScale = state == "wait" ? 1f : 0.25f; }
+        if (idle) { idle.weight = resting ? 1f : 0f; idle.liveliness = resting ? 1f : 0.2f; idle.shiftScale = state == "wait" ? 1f : state == "lie" || state == "situp" ? 0.05f : 0.25f; }
         if (state == "walk")
         {
             // How sharp the turn is. A gait clip only goes straight, so the turning circle is speed / turning speed: at a
@@ -189,13 +191,24 @@ public class QuadrupedChaseDriver : MonoBehaviour
             }
             if (inPounce && !trans && st.normalizedTime >= 0.98f) { state = "wait"; waitT = 0f; }
         }
+        else if (state == "lie" || state == "situp")                                          // lying; when the target moves: sit up, then get up
+        {
+            Vector3 moved = target.position - pouncedAt; moved -= up * Vector3.Dot(moved, up); bool inLie = st.IsName("Lie") && !trans;
+            if (state == "lie")
+            {
+                if (inLie && st.normalizedTime >= 1f) animator.SetFloat("LieDir", 0f);
+                if (moved.magnitude > moveAway * hip && inLie) { animator.SetFloat("LieDir", -1.4f); state = "situp"; }
+            }
+            else if (inLie && st.normalizedTime <= 0.03f) { animator.SetFloat("LieDir", 0f); animator.SetFloat("SitDir", -1.2f); animator.ResetTrigger("Lie"); animator.SetTrigger("SitUp"); state = "getup"; }
+        }
         else if (state == "sit" || state == "getup")
         {
             Vector3 moved = target.position - pouncedAt; moved -= up * Vector3.Dot(moved, up); bool inSit = st.IsName("Sit") && !trans;
             if (state == "sit")
             {
-                if (inSit && st.normalizedTime >= 1f) animator.SetFloat("SitDir", 0f);        // down: hold there (the state's clock would run on)
+                if (inSit && st.normalizedTime >= 1f) { animator.SetFloat("SitDir", 0f); sitT += dt; }        // down: hold there (the state's clock would run on)
                 if (moved.magnitude > moveAway * hip && inSit) { animator.SetFloat("SitDir", -1.2f); state = "getup"; }
+                else if (canLie && inSit && sitT > lieAfter) { animator.SetFloat("LieDir", 1f); animator.ResetTrigger("SitUp"); animator.SetTrigger("Lie"); state = "lie"; }
             }
             else if (inSit && st.normalizedTime <= 0.03f)                                     // up again: off after it
             {
@@ -208,7 +221,7 @@ public class QuadrupedChaseDriver : MonoBehaviour
             Vector3 moved = target.position - pouncedAt; moved -= up * Vector3.Dot(moved, up); waitT += dt;
             if (moved.magnitude <= moveAway * hip && waitT > sitAfter && st.IsName("Pounce") && !trans)
             {
-                animator.SetFloat("SitDir", 1f); animator.SetTrigger("Sit"); state = "sit";
+                animator.SetFloat("SitDir", 1f); animator.SetTrigger("Sit"); state = "sit"; sitT = 0f;
             }
             else if (moved.magnitude > moveAway * hip) { animator.ResetTrigger("Pounce"); animator.SetTrigger("Walk"); state = "walk"; SetOff(ang); }
         }

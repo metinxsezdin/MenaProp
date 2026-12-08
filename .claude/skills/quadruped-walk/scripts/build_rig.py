@@ -186,6 +186,21 @@ if J.get("joint_blend"):
                 t = ss((v.co - jn).dot(n), -h, h)
                 gb.add([v.index], tot * (1 - t), "REPLACE"); gc.add([v.index], tot * t, "REPLACE")
     print("RIG joint blend", h)
+# --- "chest_split": [-0.02, 0.18] (metres along the neck's first bone, from its base): the breast is ribcage, not neck.
+#     Bone heat gives the whole ruff to the neck bones, down to between the front legs (fox: 80-87 % neck at z 0.62-0.74,
+#     still 40 % at 0.42), so every nod and every lowered neck pulls the chest in between the legs: "the chest shrinks".
+#     Below the first value the neck's and head's weight goes to the last spine bone, above the second it stays.
+if J.get("chest_split") and nb:
+    lo, hi = J["chest_split"]; n0 = arm.bones["neck"]; o = Vector(n0.head_local); ax = (Vector(n0.tail_local) - o).normalized()
+    NK = {lion.vertex_groups[b.name].index for b in arm.bones if b.name == "head" or b.name == "neck" or b.name.startswith("neck_")}; gs = lion.vertex_groups["spine_c"]; cnt = 0
+    for v in me.vertices:
+        keep = ss((v.co - o).dot(ax), lo, hi); w = [(g.group, g.weight) for g in v.groups if g.group in NK and g.weight > 1e-5]
+        if keep >= 1.0 or not w: continue
+        moved = sum(x for _, x in w) * (1 - keep); cnt += 1
+        for gi, x in w: lion.vertex_groups[gi].add([v.index], x * keep, "REPLACE")
+        gs.add([v.index], moved, "ADD")
+    print("RIG chest_split: %d vertices of the breast follow the ribcage" % cnt)
+
 # --- the skull is bone: it must not bend. Bone heat and every smoothing pass above let the neck bones into it - on the
 #     fox the ears followed the head bone by only 46-76 % (the rest was the last neck bone) and even the muzzle carried
 #     2-7 % of neck. Whenever head and neck turned against each other (a gaze, a nod, a sit) the head itself bent and

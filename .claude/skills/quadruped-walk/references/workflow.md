@@ -90,6 +90,15 @@ fade into the paw bone's over 12 cm of a leg that is 4 cm thick, and a wrist fol
 into a curved hose. This re-splits the two bones' weight by distance from the joint itself, over +- that many metres.
 Walk and trot scores do not change with it; any action that folds a leg needs it.
 
+- **The upper arm is about as long as the forearm** in a dog or a fox (general anatomy, not measured here). The fox's was
+  0.17 against 0.38 for months: the elbow was nearly right (the corner behind the leg, at the height of the chest's
+  underside; the joint sits 3 cm in front of that corner) but the SHOULDER was 5 cm too low and too far back. Standing and
+  walking hide it. A folded leg shows it: the elbow cannot get where it belongs and the skin crumples. Put the shoulder in
+  the bulge at the front edge of the shoulder muscle (fox 0.52, 0.685; elbow 0.365, 0.475; upper arm 0.26).
+- `chest_split` `[-0.26, 0.24]`: the breast belongs to the ribcage. Bone heat gave the ruff to the neck bones right down to
+  between the legs, so a lowered head pulled the chest in ("the chest shrinks"). A narrow split (-0.02, 0.18) makes a crease
+  across the ruff when it sits; wide is right. Colour the weights by bone and LOOK: both faults were obvious in one picture.
+
 ## 4. Build the rig
 
 ```bash
@@ -559,6 +568,13 @@ paws on the surface was not enough: the body stayed at its flat height and plant
 Fox on hills with slopes to 20 degrees: planted paws -0.4 to +2.5 cm from the ground (2-98 %), body 1.3 degrees off the
 slope. Open: a planted paw slides 1.6 cm in the worst frame, and seated on a slope the rump is 7 cm lower than on the
 flat. Not tried: steps, stairs, slopes over 20 degrees.
+- **Lie down** (`assets/clip_fox_lie.json`, FBX named `*_lie*`): from the seated pose, so it needs no clip of its own for
+  the way down or up. The hind paws do not move; the hip joint stays where it is (z 0.20 -> 0.25) while the pelvis tips from
+  -68 to 0 and the chest comes down; the front paws walk forward in two steps each until the forearms lie on the ground.
+  Check the lowest skin of every part, not the bones. The driver lies down after `lieAfter` seconds of sitting; when the
+  target moves it plays the lie backwards, then the sit backwards from its last frame (2.2 s from lying to walking).
+- **The tail** of both was laid with `scripts/lay_tail.py`. In the first sit it was up to 27 cm UNDER the ground and nobody
+  saw it: a ground plane hides what is below it. Now 9 cm at its root while seated, 2 cm lying.
 "The front paws are in the air while it sits": two faults behind one symptom.
 - Anything layered on the Animator's pose (the idle's breath tips the chest one degree) moves the paws with it - 1.5 cm
   up and down at the front paws. The overlay now calls `QuadrupedRig.BeginOverlay()` first; the rig then knows where

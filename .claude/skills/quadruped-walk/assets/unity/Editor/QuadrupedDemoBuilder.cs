@@ -130,6 +130,7 @@ public static class QuadrupedDemoBuilder
         if (!AssetDatabase.IsValidFolder(DIR)) AssetDatabase.CreateFolder("Assets", "QuadrupedDemo");
         var walk = Setup(walkPath, "Walk", true, WALK_CYCLE); var trot = Setup(trotPath, "Trot", true, CYCLE); var pounce = Setup(pouncePath, "Pounce", false, 0, STAND_FROM);
         var sit = Setup(sitPath, "Sit", false, 0);
+        string liePath = Model("_lie"); var lie = liePath != null ? Setup(liePath, "Lie", false, 0) : null;   // optional, like the gallop
         string gallopPath = Model("gallop"); var gallop = gallopPath != null ? Setup(gallopPath, "Gallop", true, GALLOP_CYCLE, GALLOP_FROM) : null;   // optional
         Say("clips: Walk " + walk.length.ToString("0.00") + " s (loop), Trot " + trot.length.ToString("0.00") + " s (loop, played x" + TROT_RATE + "), Pounce " + pounce.length.ToString("0.00") + " s");
         var ctrl = AnimatorController.CreateAnimatorControllerAtPath(DIR + "/FoxChase.controller");
@@ -138,7 +139,8 @@ public static class QuadrupedDemoBuilder
         ctrl.AddParameter(new AnimatorControllerParameter { name = "Stride", type = AnimatorControllerParameterType.Float, defaultFloat = 1f });
         ctrl.AddParameter(new AnimatorControllerParameter { name = "Dir", type = AnimatorControllerParameterType.Float, defaultFloat = 1f });
         ctrl.AddParameter(new AnimatorControllerParameter { name = "SitDir", type = AnimatorControllerParameterType.Float, defaultFloat = 1f });
-        ctrl.AddParameter("Sit", AnimatorControllerParameterType.Trigger);
+        ctrl.AddParameter("Sit", AnimatorControllerParameterType.Trigger); ctrl.AddParameter("Lie", AnimatorControllerParameterType.Trigger); ctrl.AddParameter("SitUp", AnimatorControllerParameterType.Trigger);
+        ctrl.AddParameter(new AnimatorControllerParameter { name = "LieDir", type = AnimatorControllerParameterType.Float, defaultFloat = 1f });
         // A standing pose as a clip of the gaits' length: the pounce's last frame, held. Blending a gait with it shortens
         // every step by the same share without changing the rhythm - short quick steps for turning on the spot.
         var stand = new AnimationClip { frameRate = 30, name = "Stand" };
@@ -162,6 +164,12 @@ public static class QuadrupedDemoBuilder
         // sitting down is the clip forwards, getting up the same clip backwards (SitDir -1); the driver holds it at either end
         var sSit = sm.AddState("Sit"); sSit.motion = sit; sSit.speedParameterActive = true; sSit.speedParameter = "SitDir";
         var toSit = sPounce.AddTransition(sSit); toSit.hasExitTime = false; toSit.hasFixedDuration = true; toSit.duration = 0.3f; toSit.AddCondition(AnimatorConditionMode.If, 0, "Sit");
+        if (lie)                                                                         // lying down starts in the seated pose; backwards it ends there, and the sit goes on from its last frame
+        {
+            var sLie = sm.AddState("Lie"); sLie.motion = lie; sLie.speedParameterActive = true; sLie.speedParameter = "LieDir";
+            var down = sSit.AddTransition(sLie); down.hasExitTime = false; down.hasFixedDuration = true; down.duration = 0.15f; down.AddCondition(AnimatorConditionMode.If, 0, "Lie");
+            var sitUp = sLie.AddTransition(sSit); sitUp.hasExitTime = false; sitUp.hasFixedDuration = true; sitUp.duration = 0.15f; sitUp.offset = 1f; sitUp.AddCondition(AnimatorConditionMode.If, 0, "SitUp");
+        }
         var up = sSit.AddTransition(sWalk); up.hasExitTime = false; up.hasFixedDuration = true; up.duration = 0.35f; up.AddCondition(AnimatorConditionMode.If, 0, "Walk");
 
         var scene = EditorSceneManager.NewScene(NewSceneSetup.DefaultGameObjects, NewSceneMode.Single); if (hills) Hills(); else Ground();
@@ -174,7 +182,7 @@ public static class QuadrupedDemoBuilder
         Object.DestroyImmediate(ball.GetComponent<Collider>()); ball.GetComponent<Renderer>().sharedMaterial = Mat("Ball", new Color(0.9f, 0.25f, 0.15f));
         var bl = ball.AddComponent<QuadrupedBall>(); if (hills) bl.groundMask = 1; ball.transform.position = f * (4.5f * hip) + side * (2.0f * hip) + Vector3.up * 0.11f * hip;
         var idle = fox.AddComponent<QuadrupedIdle>(); idle.rig = rig; idle.weight = 0f; idle.Bind();
-        var drv = fox.AddComponent<QuadrupedChaseDriver>(); drv.animator = anim; drv.rig = rig; drv.idle = idle; drv.target = ball.transform; drv.canGallop = gallop != null;
+        var drv = fox.AddComponent<QuadrupedChaseDriver>(); drv.animator = anim; drv.rig = rig; drv.idle = idle; drv.target = ball.transform; drv.canGallop = gallop != null; drv.canLie = lie != null;
         var cam = Camera.main; var fc = cam.gameObject.AddComponent<QuadrupedFollowCam>(); fc.target = fox.transform; fc.lag = 0.6f;
         fc.offset = -f * (7.5f * hip) + Vector3.up * (5.0f * hip) + side * (2.0f * hip);
         cam.transform.position = fox.transform.position + fc.offset; cam.transform.LookAt(fox.transform.position + f * (1.5f * hip)); cam.fieldOfView = 50f;
@@ -202,9 +210,9 @@ public static class QuadrupedDemoBuilder
             // far ahead; then close beside and behind; then right behind; then far to the side
             // far ahead (then it waits 13 s: the idle is measured); then right under its chest (it has to back away); then close beside and behind; then far to the side
             var spots = new[] { f0 * 14f * hip + s0 * 3.0f * hip, Vector3.zero, f0 * 12.5f * hip + s0 * 5.2f * hip, f0 * 9.0f * hip - s0 * 4.0f * hip };
-            Vector3 fromPos = Vector3.zero; float path = 0f, widest = 0f, backed = 0f, idleSlide = 0f; int fromI = 0, sitAt = -1, upAt = -1, upDone = -1; var idleHips = new[] { 9f, -9f }; var idleTail = new[] { 9f, -9f };
+            Vector3 fromPos = Vector3.zero; float path = 0f, widest = 0f, backed = 0f, idleSlide = 0f; int fromI = 0, upFrom = -1, sitAt = -1, upAt = -1, upDone = -1; var idleHips = new[] { 9f, -9f }; var idleTail = new[] { 9f, -9f };
             Quaternion headRef = Quaternion.identity, lastHead = Quaternion.identity; float seatY = 0f, headTilt = 0f, headSpeed = 0f; var headYaw = new[] { 0f, 0f };
-            int spot = 0; ball.position = spots[0] + Vector3.up * 0.11f * hip; int seen = 0, waited = 0; Vector3 trigPos = Vector3.zero, trigF = f0;
+            int lieT = 0; float lieHips = 0f, lieHead = 0f; int spot = 0; ball.position = spots[0] + Vector3.up * 0.11f * hip; int seen = 0, waited = 0; Vector3 trigPos = Vector3.zero, trigF = f0;
             Vector3 lastRoot2 = Vector3.zero; var lastToe = rig.legs.Select(l => l.toe.position).ToArray(); var lastDown = new bool[4]; string worstAt = ""; float slideSum = 0, slideMax = 0, pullMax = 0, turnMax = 0; int slideN = 0; var res = new List<string>(); float lastYaw = 0; bool bad = false;
             for (int i = 0; i < 30 * 70 && spot < spots.Length; i++)
             {
@@ -222,7 +230,8 @@ public static class QuadrupedDemoBuilder
                     }
                     if (drv.state == "getup" && upAt < 0) upAt = i;
                 }
-                else if (upAt >= 0 && upDone < 0) upDone = i;
+                else if (upAt >= 0 && upDone < 0 && drv.state == "walk") upDone = i;
+                if (drv.state == "situp" && upFrom < 0) upFrom = i;
                 lastHead = headT.rotation;
                 if (drv.state == "wait" && waited > 30)
                 {
@@ -255,19 +264,21 @@ public static class QuadrupedDemoBuilder
                     var img = new Texture2D(640, 360, TextureFormat.RGB24, false); img.ReadPixels(new Rect(0, 0, 640, 360), 0, 0); img.Apply();
                     File.WriteAllBytes(Path.Combine(root, "chase_shot_" + (shots++).ToString("00") + ".png"), img.EncodeToPNG()); cam.targetTexture = null; RenderTexture.active = null;
                 }
-                if (drv.state == "wait" || drv.state == "sit")
+                if (drv.state == "lie") { lieT++; lieHips = hipsT.position.y; lieHead = headT.position.y; }
+                if (drv.state == "wait" || drv.state == "sit" || drv.state == "lie")
                 {
                     if (waited == 0)
                     {
                         Vector3 paws = Vector3.zero; int n = 0; foreach (var L in rig.legs) if (L.name.StartsWith("arm_")) { paws += L.toe.position; n++; }
                         res[res.Count - 1] += ": paws " + (drv.lastMiss * 100).ToString("0") + " cm from the ball, came down " + drv.landedAhead.ToString("0.00") + " hip heights ahead of where it set off";
                     }
-                    if (++waited > (spot == 0 ? 400 : 20)) { waited = 0; spot++; if (spot < spots.Length) { ball.position = (spot == 1 ? fox.transform.position + rig.Facing * 0.3f * hip : spots[spot]) + Vector3.up * 0.11f * hip; fromPos = fox.transform.position; path = 0f; widest = 0f; fromI = i; } }
+                    if (++waited > (spot == 0 ? 520 : 20)) { waited = 0; spot++; if (spot < spots.Length) { ball.position = (spot == 1 ? fox.transform.position + rig.Facing * 0.3f * hip : spots[spot]) + Vector3.up * 0.11f * hip; fromPos = fox.transform.position; path = 0f; widest = 0f; fromI = i; } }
                 }
             }
             drv.stretch = keep;
             if (pass == 1) Say("   idle while waiting 12 s: pelvis sways " + ((idleHips[1] - idleHips[0]) * 100).ToString("0.0") + " cm side to side, tail tip " + ((idleTail[1] - idleTail[0]) * 100).ToString("0.0") + " cm, a planted paw at most " + (idleSlide * 100).ToString("0.00") + " cm from where it stands | backed away " + (backed * 100).ToString("0") + " cm in all");
             if (pass == 1) Say("   sitting: pelvis " + (seatY * 100).ToString("0") + " cm above the ground (standing " + (hip * 100).ToString("0") + "); head while seated turns " + headYaw[0].ToString("0") + " .. " + headYaw[1].ToString("0") + " deg, tips up to " + headTilt.ToString("0") + " deg, fastest " + headSpeed.ToString("0") + " deg/s; got up in " + ((upDone - upAt) * dt).ToString("0.0") + " s");
+            if (pass == 1) Say("   lying for " + (lieT * dt).ToString("0.0") + " s: pelvis bone " + (lieHips * 100).ToString("0") + " cm, head " + (lieHead * 100).ToString("0") + " cm above the ground; from lying to walking " + ((upDone - upFrom) * dt).ToString("0.0") + " s");
             if (pass == 1) Say("   to the first ball, every 10 frames, gait:speed m/s  " + string.Join(" ", prof) + " | biggest change of speed between two frames while moving " + jerk.ToString("0.00") + " m/s");
             Say((pass == 0 ? "NO STRETCH " : "AS SHIPPED ") + "pounces " + drv.pounces + (bad ? " NaN!" : "") + " | " + string.Join(" | ", res));
             Say("   planted paws slide " + (slideN > 0 ? slideSum / slideN * 100 : 0).ToString("0.00") + " cm/frame on average, " + (slideMax * 100).ToString("0.00") + " worst (" + worstAt + ") | largest pull on a locked paw " + (pullMax * 100).ToString("0") + " cm | fastest turn " + turnMax.ToString("0") + " deg/s");
