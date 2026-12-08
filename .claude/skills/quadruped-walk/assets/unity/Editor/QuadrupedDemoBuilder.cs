@@ -143,6 +143,7 @@ public static class QuadrupedDemoBuilder
         ctrl.AddParameter(new AnimatorControllerParameter { name = "LieDir", type = AnimatorControllerParameterType.Float, defaultFloat = 1f });
         // A standing pose as a clip of the gaits' length: the pounce's last frame, held. Blending a gait with it shortens
         // every step by the same share without changing the rhythm - short quick steps for turning on the spot.
+        // (It names the bones by their path: after a change of the skeleton build the scene again.)
         var stand = new AnimationClip { frameRate = 30, name = "Stand" };
         foreach (var b in AnimationUtility.GetCurveBindings(pounce))
             AnimationUtility.SetEditorCurve(stand, b, AnimationCurve.Constant(0f, 1f, AnimationUtility.GetEditorCurve(pounce, b).Evaluate(pounce.length)));

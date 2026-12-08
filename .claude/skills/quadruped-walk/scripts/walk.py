@@ -117,10 +117,19 @@ TVEC = {limb: rig.matrix_world.to_3x3() @ (rig.pose.bones[TOE[limb]].bone.tail_l
 Y, Z, X = (0, 1, 0), (0, 0, 1), (1, 0, 0)     # +Y: nose down / fold back.  +Z: turn left.  +X: left side up
 def local_q(pb, axis_world, deg):
     return Quaternion(pb.bone.matrix_local.to_3x3().inverted() @ Vector(axis_world), math.radians(deg))
+TROOT = sorted(b.name for b in rig.data.bones if b.name.startswith("tail_r"))      # helper bones at the tail's root (build_rig.py "tail_helpers")
+def share_root(q, f=None):
+    """tail_a's turn, shared equally over the helper bones and tail_a itself"""
+    if not TROOT: return
+    a = rig.pose.bones["tail_a"]; ra = a.bone.matrix_local.to_quaternion(); w = ra @ q @ ra.inverted(); w = Quaternion().slerp(w if w.w >= 0 else -w, 1.0 / (len(TROOT) + 1))
+    for n in TROOT + ["tail_a"]:
+        pb = rig.pose.bones[n]; r = pb.bone.matrix_local.to_quaternion(); pb.rotation_quaternion = r.inverted() @ w @ r
+        if f is not None: pb.keyframe_insert("rotation_quaternion", frame=f)
 def set_rot(name, f, *rots):
     pb = rig.pose.bones[name]; q = Quaternion()
     for axis, deg in rots: q = q @ local_q(pb, axis, deg)
     pb.rotation_quaternion = q; pb.keyframe_insert("rotation_quaternion", frame=f)
+    if name == "tail_a": share_root(q, f)
 
 def foot_targets(limb, t):
     """-> (paw ball position, wrist / hock position, toe angle relative to the paw bone)"""

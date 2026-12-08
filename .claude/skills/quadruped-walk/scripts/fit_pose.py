@@ -112,7 +112,9 @@ TVEC = {limb: rig.matrix_world.to_3x3() @ (rig.pose.bones[TOE[limb]].bone.tail_l
 TIP0 = {limb: ball[limb][1] + TVEC[limb] for limb in FOOT}
 Y = (0, 1, 0)
 def local_q(pb, deg): return Quaternion(pb.bone.matrix_local.to_3x3().inverted() @ Vector(Y), math.radians(deg))
-def set_rot(name, deg): rig.pose.bones[name].rotation_quaternion = local_q(rig.pose.bones[name], deg)
+TROOT = sorted(b.name for b in rig.data.bones if b.name.startswith("tail_r"))      # helper bones at the tail's root share tail_a's angle
+def set_rot(name, deg):
+    for n in (TROOT + [name] if name == "tail_a" else [name]): rig.pose.bones[n].rotation_quaternion = local_q(rig.pose.bones[n], deg / (len(TROOT) + 1) if name == "tail_a" else deg)
 hp = rig.pose.bones["hips"]; inv = hp.bone.matrix_local.to_3x3().inverted()
 NECK = sorted(b.name for b in rig.data.bones if b.name == "neck" or b.name.startswith("neck_"))
 

@@ -99,6 +99,20 @@ Walk and trot scores do not change with it; any action that folds a leg needs it
   between the legs, so a lowered head pulled the chest in ("the chest shrinks"). A narrow split (-0.02, 0.18) makes a crease
   across the ruff when it sits; wide is right. Colour the weights by bone and LOOK: both faults were obvious in one picture.
 
+- `trunk_split` 0.09, `tail_split` 0.05, `belly_free` `[0.03, 0.10, 0.48]`: the last clean-up. Bone heat shares weight by distance,
+  and the spine runs along the back, so the belly got a blurred mixture, the rump hung on the first spine bone instead of the
+  pelvis and the tail was blotches of three bones. The splits share the trunk's and the tail's weight out again by the place
+  ALONG the body; `belly_free` takes thigh and shin weight off the middle of the belly, ahead of the hip joint only.
+- Run the tail's bones through the MIDDLE of the tail. The fox's lay 5-8 cm above it (read off the top line): slice the tail
+  square to its own line, take the middle of each slice, repeat. A bone off the middle swings the tail instead of bending it.
+
+- `tail_helpers` 2, and the tail's root joint at the TOP line of the rump (fox `[-0.42, 0.84]`;
+  in the side view, where the tail leaves the back). A sitting animal's tail turns well over 100 degrees at its root. In one joint, in
+  the middle of a tail 30 cm thick, the skin is pinched to a stalk whatever the weights are; three joints 8 cm apart hold it.
+  The clip scripts share `tail_a`'s angle over `tail_r1`, `tail_r2` and `tail_a`, so clips need no change.
+- `lay_tail.py` solves all tail bones together, spreads the turn, keeps out of the ground and the rump, and makes each key go on
+  from the last one (`--from` for a clip that starts where another ended). Look at the frames BETWEEN the keys as well.
+
 ## 4. Build the rig
 
 ```bash

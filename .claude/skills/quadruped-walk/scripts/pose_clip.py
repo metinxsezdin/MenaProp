@@ -27,6 +27,8 @@ Out of the side plane (optional; a clip without them stays flat and looks mechan
                     Pelvis and chest against the world; spine, neck and head take up the difference, so the head stays level
   scap_left, scap_right   one shoulder blade each (instead of scap)
   tail_yaw [a..e]   degrees to the left
+  tail_rot [[x, y, z] x 5]  what lay_tail.py writes: each tail bone's whole turn as a rotation vector in degrees (rest axes);
+                    a clip uses either this or tail + tail_yaw; keys that have the other kind are converted
   limb "in"         metres the paw is set towards the middle line (a running animal's paws come in under it)
 "smooth": true at the top of the clip: body, spine, neck, tail and the paws' travel run through their keys without stopping
 at each peak (a cycle keyed at every reference frame stutters otherwise); heights and toes keep the no-overshoot curve.
@@ -72,6 +74,12 @@ def curve(ks, s, flow=False):
             return (2 * u ** 3 - 3 * u ** 2 + 1) * y0 + (u ** 3 - 2 * u ** 2 + u) * m0 + (-2 * u ** 3 + 3 * u ** 2) * y1 + (u ** 3 - u ** 2) * m1
     return ks[-1][1]
 
+if any("tail_rot" in k for k in KEYS):                              # a key with plain tail angles: the same turn written as a rotation vector
+    for k in KEYS:
+        if "tail" in k and "tail_rot" not in k:
+            k["tail_rot"] = []
+            for p_, y_ in zip(k.pop("tail"), k.pop("tail_yaw", [0] * 5)):
+                ax_, an_ = (Quaternion((0, 0, 1), math.radians(y_)) @ Quaternion((0, 1, 0), math.radians(p_))).to_axis_angle(); k["tail_rot"].append([math.degrees(an_) * c_ for c_ in ax_])
 # collect channels: name -> list of (frame, value)
 CH = {}
 def put(name, f, v): CH.setdefault(name, []).append((float(f), float(v)))
@@ -85,6 +93,9 @@ for k in KEYS:
         for nm, v in zip(("tail_a", "tail_b", "tail_c", "tail_d", "tail_e"), k["tail"]): put(nm, f, v)
     if "side" in k:
         for nm, v in zip(("sway", "yaw", "roll", "chest_yaw", "chest_roll"), k["side"]): put(nm, f, v)
+    if "tail_rot" in k:
+        for nm, v in zip("abcde", k["tail_rot"]):
+            for ax, q_ in zip("xyz", v): put("tail_rot_%s%s" % (nm, ax), f, q_)
     if "tail_yaw" in k:
         for nm, v in zip("abcde", k["tail_yaw"]): put("tail_yaw_" + nm, f, v)
     for nm in ("neck", "head", "scap", "scap_left", "scap_right"):
@@ -125,8 +136,17 @@ for limb in ("arm_left", "leg_left"):
 Y, Z, X = (0, 1, 0), (0, 0, 1), (1, 0, 0)
 def local_q(pb, axis_world, deg):
     return Quaternion(pb.bone.matrix_local.to_3x3().inverted() @ Vector(axis_world), math.radians(deg))
+TROOT = sorted(b.name for b in rig.data.bones if b.name.startswith("tail_r"))      # helper bones at the tail's root (build_rig.py "tail_helpers")
+def share_root(q, f=None):
+    """tail_a's turn, shared equally over the helper bones and tail_a itself"""
+    if not TROOT: return
+    a = rig.pose.bones["tail_a"]; ra = a.bone.matrix_local.to_quaternion(); w = ra @ q @ ra.inverted(); w = Quaternion().slerp(w if w.w >= 0 else -w, 1.0 / (len(TROOT) + 1))
+    for n in TROOT + ["tail_a"]:
+        pb = rig.pose.bones[n]; r = pb.bone.matrix_local.to_quaternion(); pb.rotation_quaternion = r.inverted() @ w @ r
+        if f is not None: pb.keyframe_insert("rotation_quaternion", frame=f)
 def set_rot(name, f, deg, yaw=0.0, roll=0.0):
     pb = rig.pose.bones[name]; pb.rotation_quaternion = local_q(pb, Z, yaw) @ local_q(pb, X, roll) @ local_q(pb, Y, deg); pb.keyframe_insert("rotation_quaternion", frame=f)
+    if name == "tail_a": share_root(pb.rotation_quaternion.copy(), f)
 
 def targets(limb, f):
     """-> (ball, wrist / hock, toe angle against the paw bone)"""
@@ -149,7 +169,13 @@ for f in range(1, N + 1):
     for nm in ("spine_a", "spine_b", "spine_c"): set_rot(nm, f, val(nm, f), (yc - yp) / 3, (rc - rp) / 3)
     for nm in NECK: set_rot(nm, f, val("neck", f) / len(NECK), -0.65 * yc / len(NECK), -0.65 * rc / len(NECK))   # a neck in several bones shares the angle
     set_rot("head", f, val("head", f), -0.35 * yc, -0.35 * rc)
-    for nm in "abcde": set_rot("tail_" + nm, f, val("tail_" + nm, f), val("tail_yaw_" + nm, f) - (yp if nm == "a" else 0.0), -rp if nm == "a" else 0.0)
+    if "tail_rot_ax" in CH:
+        for nm in "abcde":
+            v = Vector([val("tail_rot_%s%s" % (nm, c_), f) for c_ in "xyz"]); pb = rig.pose.bones["tail_" + nm]; r_ = pb.bone.matrix_local.to_quaternion()
+            chn = TROOT + ["tail_a"] if nm == "a" else ["tail_" + nm]; q_ = Quaternion(v.normalized(), math.radians(v.length / len(chn))) if v.length > 1e-6 else Quaternion()
+            for b_ in chn: pb = rig.pose.bones[b_]; r_ = pb.bone.matrix_local.to_quaternion(); pb.rotation_quaternion = r_.inverted() @ q_ @ r_; pb.keyframe_insert("rotation_quaternion", frame=f)
+    else:
+      for nm in "abcde": set_rot("tail_" + nm, f, val("tail_" + nm, f), val("tail_yaw_" + nm, f) - (yp if nm == "a" else 0.0), -rp if nm == "a" else 0.0)
     for side in ("left", "right"): set_rot("arm_%s_shoulder" % side, f, val("scap_" + side, f, val("scap", f)))
 
 scn.frame_start, scn.frame_end = 1, N

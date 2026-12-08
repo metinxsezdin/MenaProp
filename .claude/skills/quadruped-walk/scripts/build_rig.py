@@ -35,7 +35,11 @@ B["hips"] = (None, sp[0], sp[1])
 chain(["spine_a", "spine_b", "spine_c"], sp[1:], "hips")
 nk = [(p[0], 0.0, p[1]) for p in J["neck"]]; nb = J.get("neck_base")
 chain(["neck"] + ["neck_" + "bcdef"[i] for i in range(len(nk) - 2)] + ["head"], [(nb[0], 0.0, nb[1]) if nb else sp[4]] + nk, "spine_c")
-chain(["tail_a", "tail_b", "tail_c", "tail_d", "tail_e"], [(p[0], 0.0, p[1]) for p in J["tail"]], "hips")
+# "tail_helpers": 2 : the first tail bone is cut into three (tail_r1, tail_r2, tail_a). The clip scripts share the angle keyed
+# for tail_a equally over them. A sitting animal's tail turns more than 100 degrees at its root; a thick tail that does it in
+# one joint is pinched to nothing there whatever the weights.
+tl = [(p[0], 0.0, p[1]) for p in J["tail"]]; nh = int(J.get("tail_helpers", 0)); TAILB = ["tail_r%d" % (i + 1) for i in range(nh)] + ["tail_a", "tail_b", "tail_c", "tail_d", "tail_e"]
+chain(TAILB, [tuple(tl[0][k] + (tl[1][k] - tl[0][k]) * i / (nh + 1) for k in range(3)) for i in range(nh + 1)] + tl[1:], "hips")
 for side, s in (("left", 1), ("right", -1)):
     chain([f"arm_{side}_shoulder", f"arm_{side}_a", f"arm_{side}_b", f"arm_{side}_c", f"arm_{side}_finger"], [(p[0], p[1] * s, p[2]) for p in J["arm"]], "spine_c")
     chain([f"leg_{side}_a", f"leg_{side}_b", f"leg_{side}_c", f"leg_{side}_d"], [(p[0], p[1] * s, p[2]) for p in J["leg"]], "hips")
@@ -186,6 +190,66 @@ if J.get("joint_blend"):
                 t = ss((v.co - jn).dot(n), -h, h)
                 gb.add([v.index], tot * (1 - t), "REPLACE"); gc.add([v.index], tot * t, "REPLACE")
     print("RIG joint blend", h)
+# --- "trunk_split": 0.09 and "tail_split": 0.05 (metres, half the blend at each joint): whatever weight a vertex has on the
+#     trunk bones together (hips, spine_a, b, c) is shared out again by where it lies ALONG the body, and the same for the
+#     five tail bones along the tail. Bone heat shares by distance to the bone, and the spine runs along the back: the belly,
+#     far from every bone, got a mixture that began 10 cm too far back, and the rump went to the first spine bone although it
+#     is pelvis - the tail hangs on the pelvis, so a tipped pelvis opened a gap at the tail's root. Now back and belly of one
+#     cross-section turn together. The totals stay, so the blends into legs, neck and tail root are untouched.
+def resplit(names, share):
+    ids = [lion.vertex_groups[n].index for n in names]; cnt = 0
+    for v in me.vertices:
+        t = sum(g.weight for g in v.groups if g.group in ids)
+        if t < 1e-4: continue
+        cnt += 1
+        for n, f in zip(names, share(v.co)):
+            if f * t > 1e-4: lion.vertex_groups[n].add([v.index], f * t, "REPLACE")
+            else: lion.vertex_groups[n].remove([v.index])
+    return cnt
+def ladder(s, joints, b):
+    """shares of len(joints) + 1 bones in a row for a place s along them"""
+    c = [1.0] + [ss(s, j - b, j + b) for j in joints] + [0.0]; return [c[i] - c[i + 1] for i in range(len(joints) + 1)]
+# "belly_free": [0.03, 0.10, 0.48]: above the third value (height) the hind legs let go of the skin towards the middle line,
+# fully at the first distance from it, not at all at the second. The smoothing at the hip spreads thigh and shin weight
+# over the belly (fox: a fifth to two fifths on the middle line), and two legs then pull it apart or crumple it.
+# Only ahead of the hip joint: behind it the same skin is the inside of the thigh, and letting go there dents it.
+if J.get("belly_free"):
+    y0, y1, zmin = J["belly_free"]; LG = {lion.vertex_groups[n].index for n in ("leg_left_a", "leg_right_a", "leg_left_b", "leg_right_b")}; cnt = 0
+    for v in me.vertices:
+        w = [(g.group, g.weight) for g in v.groups if g.group in LG and g.weight > 1e-5]
+        if not w: continue
+        free = (1 - ss(abs(v.co.y), y0, y1)) * ss(v.co.z, zmin - 0.03, zmin + 0.03) * ss(v.co.x, HIP[0] + 0.03, HIP[0] + 0.15)
+        if free < 1e-3: continue
+        cnt += 1; lion.vertex_groups["spine_a"].add([v.index], sum(x for _, x in w) * free, "ADD")
+        for gi, x in w: lion.vertex_groups[gi].add([v.index], x * (1 - free), "REPLACE")
+    print("RIG belly_free: %d vertices" % cnt)
+if J.get("trunk_split"):
+    jx = [arm.bones[n].head_local.x for n in ("spine_a", "spine_b", "spine_c")]
+    print("RIG trunk_split: %d vertices" % resplit(["hips", "spine_a", "spine_b", "spine_c"], lambda p: ladder(p.x, jx, J["trunk_split"])))
+if J.get("tail_split"):
+    TB = TAILB; NT = len(TB); tp = [arm.bones[TB[0]].head_local.copy()] + [arm.bones[n].tail_local.copy() for n in TB]; ln = [0.0]
+    for i in range(NT): ln.append(ln[-1] + (tp[i + 1] - tp[i]).length)
+    def along(p):
+        best = None
+        for i in range(NT):
+            d = tp[i + 1] - tp[i]; u = max(0.0, min(1.0, (p - tp[i]).dot(d) / d.length_squared)); e = (p - tp[i] - d * u).length
+            if best is None or e < best[0]: best = (e, ln[i] + u * d.length)
+        return best[1]
+    print("RIG tail_split: %d vertices" % resplit(TB, lambda p: ladder(along(p), ln[1:NT], J["tail_split"])))
+
+# --- "tail_root": [-0.06, 0.12] (metres along the first tail bone from its head): where the pelvis lets go of the tail. Every
+#     vertex that has some tail weight gets its tail / pelvis shares from its place along the first bone, so that the whole
+#     ring of the root turns together over that length instead of where bone heat happened to change over.
+if J.get("tail_root"):
+    r0, r1 = J["tail_root"]; b0 = arm.bones[TAILB[0]]; o = b0.head_local.copy(); ax = (b0.tail_local - o).normalized(); TI = {lion.vertex_groups[n].index: n for n in TAILB}; hi = lion.vertex_groups["hips"].index; cnt = 0
+    for v in me.vertices:
+        tw = {g.group: g.weight for g in v.groups if g.group in TI}; t = sum(tw.values()); h = next((g.weight for g in v.groups if g.group == hi), 0.0)
+        if t < J.get("tail_root_min", 0.25): continue
+        k = ss((v.co - o).dot(ax), r0, r1); tot = t + h; cnt += 1
+        for gi, w in tw.items(): lion.vertex_groups[gi].add([v.index], w / t * tot * k, "REPLACE")
+        lion.vertex_groups["hips"].add([v.index], tot * (1 - k), "REPLACE")
+    print("RIG tail_root: %d vertices" % cnt)
+
 # --- "chest_split": [-0.02, 0.18] (metres along the neck's first bone, from its base): the breast is ribcage, not neck.
 #     Bone heat gives the whole ruff to the neck bones, down to between the front legs (fox: 80-87 % neck at z 0.62-0.74,
 #     still 40 % at 0.42), so every nod and every lowered neck pulls the chest in between the legs: "the chest shrinks".

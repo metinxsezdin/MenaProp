@@ -36,7 +36,7 @@ Read the reference file for the stage you are in; do not load them all up front.
 
 A finished animal ships with the skill, so nobody starts from nothing (and nothing is paid for to try it):
 
-- `assets/fox/rig.blend` - the fox, mesh and 31-bone rig (three neck bones, rigid skull). `assets/fox/mesh.blend` is
+- `assets/fox/rig.blend` - the fox, mesh and 33-bone rig (three neck bones, two helper bones at the tail's root, rigid skull). `assets/fox/mesh.blend` is
   the mesh before rigging, `assets/joints_fox_example.json` the joints it was built from.
 - `assets/fox/ref_walk.mp4`, `ref_trot.mp4`, `ref_pounce.mp4`, `ref_pounce_4cam.mp4`, `ref_gallop_4cam.mp4` - the reference clips its
   animations were matched against.
