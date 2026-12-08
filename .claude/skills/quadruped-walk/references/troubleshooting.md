@@ -44,6 +44,7 @@ problems were met. "Measured by" says how to confirm it instead of guessing.
 | Symptom | Cause | Fix |
 | --- | --- | --- |
 | Legs flung forward, floating | IK targets taken from `pose_bone.tail` (stale posed value) | Use `bone.tail_local` / `head_local` |
+| A fitted clip looks mechanical although the overlap is high | Every body channel zigzags from key to key, all motion is in the side plane, both shoulder blades and all tail bones move as one | workflow.md, "The gallop", step 5 |
 | "Very stiff walk" | Only the legs moved | Pelvis and chest counter-rotation, separate bobs for each end, shoulder blade, head nod, travelling tail wave, 30 fps |
 | "The head is too upright" then "make it look ahead again" | Lowering the neck also pitched the face down | Lower the neck, turn the head bone back up by about the same angle |
 | Front paws through the ground after lowering the head | `spine_c` was pitched: the front legs hang from it | Never pitch `spine_c` for head carriage; use neck and head |
@@ -78,8 +79,11 @@ Details and numbers: `workflow.md`, "In Unity: corrections at run time".
 | "The front paws are in the air while it sits" | The idle moved the paws with the chest; one dip in the pounce spoiled the learnt standing height | `BeginOverlay()` before anything is layered on; standing height = lowest of the last 2.5 s |
 | "Is the head too far back?" (sitting) | The neck stood straight up, skull 14 cm behind the front paws | Neck 36 / head 6 in the sit clip: skull over the paws |
 | Paws under or over the ground on hills | `groundMask` is empty, or the ground has no collider on that layer | Set it on the rig (and on the ball); the body then follows height and slope by itself |
+| It slows to a crawl when the target moves aside during a run | The short-step turn for standing took over, or the target passed close by and it braked | Turn in an arc at speed (`runTurnSpeed`), no braking for a moving target (`movingTarget`) |
+| It drops from a full gallop into a trot as if braked by hand | The gaits differ four times in speed and only the blend eased it | Ease the tempo before the blend (`gallopSlow`, `gallopWindUp`, `gallopBrake`) |
 | A changed script default does nothing | The scene holds the old value | Build the scene again from the menu |
 | Test pictures show a straight back and the same leg pose in every frame | The skin is not updated inside one stepped loop | `forceMatrixRecalculationPerRender = true` on the SkinnedMeshRenderer |
+
 
 ## Reading the reference
 

@@ -22,6 +22,14 @@ Channels (all in the side-view plane; x = forward in the world, the standing nos
       paw  degrees  the paw bone (wrist / hock to the ball of the paw), from standing, positive = folded back
       toes degrees  the toes in the world, from standing, positive = pointing down / back. A lifted paw hangs limp:
                     toes = paw + the rest angle between paw bone and toe bone (60-80)
+Out of the side plane (optional; a clip without them stays flat and looks mechanical at speed):
+  side   [sway, yaw, roll, chest_yaw, chest_roll]   metres to the left; degrees, yaw + = turned left, roll + = left side up.
+                    Pelvis and chest against the world; spine, neck and head take up the difference, so the head stays level
+  scap_left, scap_right   one shoulder blade each (instead of scap)
+  tail_yaw [a..e]   degrees to the left
+  limb "in"         metres the paw is set towards the middle line (a running animal's paws come in under it)
+"smooth": true at the top of the clip: body, spine, neck, tail and the paws' travel run through their keys without stopping
+at each peak (a cycle keyed at every reference frame stutters otherwise); heights and toes keep the no-overshoot curve.
 Read the numbers off the reference with refmatch.py grid, which draws these same x and z on a frame.
 
 Prints POSE lines: the rest values to start from, and for every limb how far the wrist / hock ended from where it was
@@ -44,7 +52,8 @@ TOE = {"arm_left": "arm_left_finger", "arm_right": "arm_right_finger", "leg_left
 
 def rot_y(v, deg):
     a = math.radians(deg); return Vector((v.x * math.cos(a) + v.z * math.sin(a), v.y, -v.x * math.sin(a) + v.z * math.cos(a)))
-def curve(ks, s):
+SMOOTH = bool(CLIP.get("smooth"))
+def curve(ks, s, flow=False):
     """Smooth curve through (frame, value) keys. A key whose neighbour has the same value gets a flat tangent, so a
     held value stays exactly still instead of drifting towards the next different key."""
     if s <= ks[0][0]: return ks[0][1]
@@ -52,6 +61,7 @@ def curve(ks, s):
     n = len(ks)
     def tan(i):
         if i == 0 or i == n - 1: return 0.0
+        if flow: return (ks[i + 1][1] - ks[i - 1][1]) / (ks[i + 1][0] - ks[i - 1][0])
         if abs(ks[i][1] - ks[i - 1][1]) < 1e-9 or abs(ks[i + 1][1] - ks[i][1]) < 1e-9: return 0.0
         if (ks[i][1] - ks[i - 1][1]) * (ks[i + 1][1] - ks[i][1]) < 0: return 0.0          # a peak or a dip: no overshoot
         return (ks[i + 1][1] - ks[i - 1][1]) / (ks[i + 1][0] - ks[i - 1][0])
@@ -73,15 +83,20 @@ for k in KEYS:
         for nm, v in zip(("spine_a", "spine_b", "spine_c"), k["spine"]): put(nm, f, v)
     if "tail" in k:
         for nm, v in zip(("tail_a", "tail_b", "tail_c", "tail_d", "tail_e"), k["tail"]): put(nm, f, v)
-    for nm in ("neck", "head", "scap"):
+    if "side" in k:
+        for nm, v in zip(("sway", "yaw", "roll", "chest_yaw", "chest_roll"), k["side"]): put(nm, f, v)
+    if "tail_yaw" in k:
+        for nm, v in zip("abcde", k["tail_yaw"]): put("tail_yaw_" + nm, f, v)
+    for nm in ("neck", "head", "scap", "scap_left", "scap_right"):
         if nm in k: put(nm, f, k[nm])
     for grp, limbs in (("arm", ("arm_left", "arm_right")), ("leg", ("leg_left", "leg_right"))):
         for limb in limbs:
             d = dict(k.get(grp, {})); d.update(k.get(limb, {}))
             if "tip" in d: put(limb + ".x", f, d["tip"][0]); put(limb + ".z", f, d["tip"][1])
+            if "in" in d: put(limb + ".in", f, d["in"])
             if "paw" in d: put(limb + ".paw", f, d["paw"])
             if "toes" in d: put(limb + ".toes", f, d["toes"])
-def val(name, f, default=0.0): return curve(CH[name], f) if name in CH else default
+def val(name, f, default=0.0): return curve(CH[name], f, SMOOTH and not name.endswith((".z", ".toes"))) if name in CH else default
 
 # IK targets, as in walk.py: two-bone IK to the wrist / hock, one-bone IK aiming the paw at its ball
 ball = {}; joint = {}
@@ -107,16 +122,16 @@ for limb in ("arm_left", "leg_left"):
     v = ball[limb][1] - joint[limb][1]; tv = TVEC[limb]
     print("POSE rest %s: paw bone %.3f long, toe bone %.3f long, angle between them %.0f degrees (limp paw: toes = paw + this)" % (limb[:3], v.length, tv.length, math.degrees(math.atan2(-v.z, v.x)) - math.degrees(math.atan2(-tv.z, tv.x))))
 
-Y = (0, 1, 0)
+Y, Z, X = (0, 1, 0), (0, 0, 1), (1, 0, 0)
 def local_q(pb, axis_world, deg):
     return Quaternion(pb.bone.matrix_local.to_3x3().inverted() @ Vector(axis_world), math.radians(deg))
-def set_rot(name, f, deg):
-    pb = rig.pose.bones[name]; pb.rotation_quaternion = local_q(pb, Y, deg); pb.keyframe_insert("rotation_quaternion", frame=f)
+def set_rot(name, f, deg, yaw=0.0, roll=0.0):
+    pb = rig.pose.bones[name]; pb.rotation_quaternion = local_q(pb, Z, yaw) @ local_q(pb, X, roll) @ local_q(pb, Y, deg); pb.keyframe_insert("rotation_quaternion", frame=f)
 
 def targets(limb, f):
     """-> (ball, wrist / hock, toe angle against the paw bone)"""
     v = ball[limb][1] - joint[limb][1]; tv = TVEC[limb]; t0 = TIP0[limb]
-    tip = Vector((val(limb + ".x", f, t0.x), t0.y, t0.z - FLOOR[limb] + val(limb + ".z", f, 0.0)))
+    tip = Vector((val(limb + ".x", f, t0.x), t0.y - math.copysign(val(limb + ".in", f), t0.y), t0.z - FLOOR[limb] + val(limb + ".z", f, 0.0)))
     paw = val(limb + ".paw", f); toes = val(limb + ".toes", f)
     b = tip - rot_y(tv, toes)
     return b, b - rot_y(v, paw), toes - paw
@@ -128,12 +143,14 @@ for f in range(1, N + 1):
         ball[limb][0].location = b; joint[limb][0].location = j
         ball[limb][0].keyframe_insert("location", frame=f); joint[limb][0].keyframe_insert("location", frame=f)
         set_rot(TOE[limb], f, toes)
-    hp.location = inv @ Vector((val("body_x", f), 0.0, val("body_z", f))); hp.keyframe_insert("location", frame=f)
-    set_rot("hips", f, val("body_pitch", f))
-    for nm in ("spine_a", "spine_b", "spine_c", "head"): set_rot(nm, f, val(nm, f))
-    for nm in NECK: set_rot(nm, f, val("neck", f) / len(NECK))          # a neck in several bones shares the angle
-    for nm in ("tail_a", "tail_b", "tail_c", "tail_d", "tail_e"): set_rot(nm, f, val(nm, f))
-    for side in ("left", "right"): set_rot("arm_%s_shoulder" % side, f, val("scap", f))
+    hp.location = inv @ Vector((val("body_x", f), val("sway", f), val("body_z", f))); hp.keyframe_insert("location", frame=f)
+    yp, rp, yc, rc = val("yaw", f), val("roll", f), val("chest_yaw", f), val("chest_roll", f)
+    set_rot("hips", f, val("body_pitch", f), yp, rp)
+    for nm in ("spine_a", "spine_b", "spine_c"): set_rot(nm, f, val(nm, f), (yc - yp) / 3, (rc - rp) / 3)
+    for nm in NECK: set_rot(nm, f, val("neck", f) / len(NECK), -0.65 * yc / len(NECK), -0.65 * rc / len(NECK))   # a neck in several bones shares the angle
+    set_rot("head", f, val("head", f), -0.35 * yc, -0.35 * rc)
+    for nm in "abcde": set_rot("tail_" + nm, f, val("tail_" + nm, f), val("tail_yaw_" + nm, f) - (yp if nm == "a" else 0.0), -rp if nm == "a" else 0.0)
+    for side in ("left", "right"): set_rot("arm_%s_shoulder" % side, f, val("scap_" + side, f, val("scap", f)))
 
 scn.frame_start, scn.frame_end = 1, N
 bpy.ops.object.select_all(action="DESELECT"); rig.select_set(True); bpy.context.view_layer.objects.active = rig

@@ -1,4 +1,4 @@
-"""The starter kit: build the fox's five clips from the files that ship with this skill, and optionally set up a
+"""The starter kit: build the fox's six clips from the files that ship with this skill, and optionally set up a
 Unity project with them. Plain Python, no packages; it only starts Blender.
 
   python build_fox_clips.py out_dir [--blender path/to/blender.exe] [--unity path/to/UnityProject] [--only walk,sit]
@@ -7,20 +7,21 @@ Reads (all inside the skill):
   assets/fox/rig.blend                              the fox: mesh + 31-bone rig (three neck bones, rigid skull)
   assets/params_fox_reference_match.json            walk      -> walk.py
   assets/params_fox_trot_reference_match.json       trot      -> walk.py
+  assets/clip_fox_gallop.json                       gallop, 3 cycles of 39 frames at 72 fps -> pose_clip.py
   assets/clip_fox_pounce_three_cameras.json         pounce from a stand      -> pose_clip.py
   assets/clip_fox_running_takeoff.json              pounce out of the trot   -> pose_clip.py
   assets/clip_fox_sit.json                          sit (played backwards = get up) -> pose_clip.py
-Writes out_dir/fox_walk, fox_trot, fox_pounce_stand, fox_pounce_run, fox_sit as .blend and .fbx. The names matter:
-the Unity scene builder finds the clips by them (*walk*, *trot*, *pounce_stand*, *pounce_run*, *sit*).
+Writes out_dir/fox_walk, fox_trot, fox_gallop, fox_pounce_stand, fox_pounce_run, fox_sit as .blend and .fbx. The names matter:
+the Unity scene builder finds the clips by them (*walk*, *trot*, *gallop*, *pounce_stand*, *pounce_run*, *sit*).
 
---unity: copies the five FBX to <project>/Assets/Fox and assets/unity to <project>/Assets/Quadruped. Then, in the
+--unity: copies the six FBX to <project>/Assets/Fox and assets/unity to <project>/Assets/Quadruped. Then, in the
 editor: menu MenaProp > Quadruped > Build chase scene (or Build demo scene), and Play. The project must use the old
 Input Manager (Project Settings > Player > Active Input Handling), the ball reads it.
 
 FBX files are not kept in the repository (.gitignore has *.fbx); this script is how they are made again.
 The rig itself is rebuilt with build_rig.py from assets/fox/mesh.blend and assets/joints_fox_example.json.
-The four ref_*.mp4 beside the rig are the clips these were matched against (walk, trot, pounce from the side, pounce
-from four cameras in one 2x2 picture)."""
+The five ref_*.mp4 beside the rig are the clips these were matched against (walk, trot, pounce from the side, pounce
+and gallop from four cameras in one 2x2 picture)."""
 import os, sys, shutil, subprocess
 
 a = sys.argv[1:]
@@ -42,6 +43,7 @@ def find_blender():
 
 CLIPS = [("walk", "fox_walk", "walk.py", "params_fox_reference_match.json"),
          ("trot", "fox_trot", "walk.py", "params_fox_trot_reference_match.json"),
+         ("gallop", "fox_gallop", "pose_clip.py", "clip_fox_gallop.json"),
          ("pounce_stand", "fox_pounce_stand", "pose_clip.py", "clip_fox_pounce_three_cameras.json"),
          ("pounce_run", "fox_pounce_run", "pose_clip.py", "clip_fox_running_takeoff.json"),
          ("sit", "fox_sit", "pose_clip.py", "clip_fox_sit.json")]

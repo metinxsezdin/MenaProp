@@ -20,6 +20,7 @@ public static class QuadrupedDemoBuilder
 {
     const int CYCLE = 30;              // frames in one trot cycle
     const int TAKEOVER = 25;           // trot frame (from 0) after which the take-off clip takes over
+    const int GALLOP_CYCLE = 39, GALLOP_FROM = 45;   // frames in one gallop cycle (that clip is 72 fps, 3 cycles), and where to cut in: the left paws then swing about when the trot's do
     const int WALK_CYCLE = 40;         // frames in one walk cycle
     const int STAND_FROM = 61;         // frame of the standing pounce to come in at (from 0)
     const float TROT_RATE = 1.35f;     // the trot is played this much faster in the chase (a game choice: at its matched rate it is only a sixth faster than the walk)
@@ -129,6 +130,7 @@ public static class QuadrupedDemoBuilder
         if (!AssetDatabase.IsValidFolder(DIR)) AssetDatabase.CreateFolder("Assets", "QuadrupedDemo");
         var walk = Setup(walkPath, "Walk", true, WALK_CYCLE); var trot = Setup(trotPath, "Trot", true, CYCLE); var pounce = Setup(pouncePath, "Pounce", false, 0, STAND_FROM);
         var sit = Setup(sitPath, "Sit", false, 0);
+        string gallopPath = Model("gallop"); var gallop = gallopPath != null ? Setup(gallopPath, "Gallop", true, GALLOP_CYCLE, GALLOP_FROM) : null;   // optional
         Say("clips: Walk " + walk.length.ToString("0.00") + " s (loop), Trot " + trot.length.ToString("0.00") + " s (loop, played x" + TROT_RATE + "), Pounce " + pounce.length.ToString("0.00") + " s");
         var ctrl = AnimatorController.CreateAnimatorControllerAtPath(DIR + "/FoxChase.controller");
         ctrl.AddParameter("Pounce", AnimatorControllerParameterType.Trigger); ctrl.AddParameter("Walk", AnimatorControllerParameterType.Trigger);
@@ -151,7 +153,7 @@ public static class QuadrupedDemoBuilder
         topTree.blendType = BlendTreeType.Simple1D; topTree.blendParameter = "Stride"; topTree.useAutomaticThresholds = false;
         topTree.AddChild(stand, 0f); var tree = topTree.CreateBlendTreeChild(1f); tree.name = "Gait";
         tree.blendType = BlendTreeType.Simple1D; tree.blendParameter = "Gait"; tree.useAutomaticThresholds = false;
-        tree.AddChild(walk, 0f); tree.AddChild(trot, 1f);
+        tree.AddChild(walk, 0f); tree.AddChild(trot, 1f); if (gallop) tree.AddChild(gallop, 2f);
         var kids = tree.children; kids[1].timeScale = TROT_RATE; tree.children = kids;
         sWalk.speedParameterActive = true; sWalk.speedParameter = "Dir";                 // -1 plays the gaits backwards: backing away
         var sPounce = sm.AddState("Pounce"); sPounce.motion = pounce; sm.defaultState = sWalk;
@@ -172,7 +174,7 @@ public static class QuadrupedDemoBuilder
         Object.DestroyImmediate(ball.GetComponent<Collider>()); ball.GetComponent<Renderer>().sharedMaterial = Mat("Ball", new Color(0.9f, 0.25f, 0.15f));
         var bl = ball.AddComponent<QuadrupedBall>(); if (hills) bl.groundMask = 1; ball.transform.position = f * (4.5f * hip) + side * (2.0f * hip) + Vector3.up * 0.11f * hip;
         var idle = fox.AddComponent<QuadrupedIdle>(); idle.rig = rig; idle.weight = 0f; idle.Bind();
-        var drv = fox.AddComponent<QuadrupedChaseDriver>(); drv.animator = anim; drv.rig = rig; drv.idle = idle; drv.target = ball.transform;
+        var drv = fox.AddComponent<QuadrupedChaseDriver>(); drv.animator = anim; drv.rig = rig; drv.idle = idle; drv.target = ball.transform; drv.canGallop = gallop != null;
         var cam = Camera.main; var fc = cam.gameObject.AddComponent<QuadrupedFollowCam>(); fc.target = fox.transform; fc.lag = 0.6f;
         fc.offset = -f * (7.5f * hip) + Vector3.up * (5.0f * hip) + side * (2.0f * hip);
         cam.transform.position = fox.transform.position + fc.offset; cam.transform.LookAt(fox.transform.position + f * (1.5f * hip)); cam.fieldOfView = 50f;
@@ -231,7 +233,7 @@ public static class QuadrupedDemoBuilder
                 if (drv.dir < -0.3f) backed += Vector3.Dot(lastRoot - fox.transform.position, rig.Facing) > 0 ? (lastRoot - fox.transform.position).magnitude : 0f;
                 float sp = (fox.transform.position - lastRoot).magnitude / dt; lastRoot = fox.transform.position;
                 if (i > 5 && drv.state == "walk") jerk = Mathf.Max(jerk, Mathf.Abs(sp - lastSp)); lastSp = sp;
-                if (pass == 1 && seen == 0 && i % 10 == 0) prof.Add(drv.gait.ToString("0.0") + ":" + sp.ToString("0.0"));
+                if (pass == 1 && seen == 0 && i % 10 == 0) prof.Add((drv.gait + drv.gallop).ToString("0.0") + ":" + sp.ToString("0.0"));
                 float yaw = fox.transform.eulerAngles.y; turnMax = Mathf.Max(turnMax, Mathf.Abs(Mathf.DeltaAngle(lastYaw, yaw)) / dt); lastYaw = yaw;
                 path += (fox.transform.position - lastRoot2).magnitude; lastRoot2 = fox.transform.position;
                 if (drv.state == "walk") { Vector3 tb = ball.position - fox.transform.position; tb.y = 0; widest = Mathf.Max(widest, tb.magnitude); }

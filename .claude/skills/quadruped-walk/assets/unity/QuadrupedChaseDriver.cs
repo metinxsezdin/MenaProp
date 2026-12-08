@@ -19,10 +19,18 @@ public class QuadrupedChaseDriver : MonoBehaviour
     public float turnEase = 0.22f;
     [Tooltip("Seconds the hips are behind the shoulders, at a walk and at a trot. The difference is the bend of the back: slow turns are made by bending, fast ones by leaning.")]
     public float hipsLagWalk = 0.5f, hipsLagTrot = 0.35f;
+    [Tooltip("Fastest it turns while it runs (trot and gallop), degrees per second. A run keeps its speed and swings round in an arc of speed / turning speed; the short steps on the spot are only for standing, walking, or a target inside that arc.")]
+    public float runTurnSpeed = 110f;
+    [Tooltip("A target faster than this (hip heights per second) counts as on the move: a running animal does not brake for it.")]
+    public float movingTarget = 1.5f;
+    [Tooltip("Furthest it leans into a turn at a gallop, degrees.")]
+    public float runLean = 20f;
+    [Tooltip("Tempo of the gallop in the sharpest part of a turn (1 = it does not slow at all).")]
+    public float runTurnTempo = 0.85f;
     [Tooltip("Furthest the back bends, degrees between shoulders and hips.")]
     public float maxBend = 38f;
     [Tooltip("Furthest the body leans into a turn, degrees. (It leans by speed x turning speed / g.)")]
-    public float maxLean = 9f;
+    public float maxLean = 12f;
     [Tooltip("Turning speed when the target is at a sharp angle (sharpFrom .. sharpTo degrees off the nose), on short quick steps.")]
     public float sharpTurnSpeed = 95f;
     public float sharpFrom = 25f, sharpTo = 80f;
@@ -37,6 +45,14 @@ public class QuadrupedChaseDriver : MonoBehaviour
     public float walkWithin = 3.4f;
     [Tooltip("Seconds the change of gait takes. Longer = it breaks into the trot more gently.")]
     public float gaitTime = 0.6f;
+    [Tooltip("Beyond gallopBeyond (hip heights), and nearly straight ahead, it breaks into a gallop; nearer than gallopWithin it drops back to the trot. Needs a gallop clip (the scene builder sets canGallop).")]
+    public bool canGallop = false; public float gallopBeyond = 10f, gallopWithin = 5.5f, gallopAngle = 30f;
+    [Tooltip("Seconds the change to and from the gallop takes. Short: a trot and a gallop put their paws down in a different order, and half of each is neither.")]
+    public float gallopTime = 0.2f;
+    [Tooltip("Tempo of the gallop when it starts and just before it ends (1 = full). It winds up from here and slows back to it as the target comes near, so that it never drops from a full gallop straight into a trot.")]
+    public float gallopSlow = 0.55f;
+    [Tooltip("Seconds to wind up to the full gallop, and the distance before gallopWithin (hip heights) over which it slows.")]
+    public float gallopWindUp = 1.0f, gallopBrake = 4.5f;
     [Tooltip("A target nearer than this in front (hip heights) is too close to pounce on: it backs away first, to backTo.")]
     public float backWithin = 0.55f;
     public float backTo = 0.95f;
@@ -60,7 +76,7 @@ public class QuadrupedChaseDriver : MonoBehaviour
     public float lookAngleResting = 30f;
 
     [System.NonSerialized] public int pounces; [System.NonSerialized] public float lastMiss = -1f, landedAhead; [System.NonSerialized] public string state = "walk";
-    [System.NonSerialized] public float gait, stride = 1f, dir = 1f; float dirVel, waitT; bool backing;
+    [System.NonSerialized] public float gallop, gait, stride = 1f, dir = 1f; float dirVel, waitT, gallopVel, wind, pace, stillT = 1f; Vector3 lastTarget; bool seenTarget; bool backing, galloping;
     Vector3 extra, pouncedAt, setOff, setOffFacing; float flown, gaitVel, strideVel, sharp, sharpVel, frontRate, frontVel, hold = 1f, leanVel; Vector3 lastPos; bool airSeen, landed;
 
     void Update() { Step(Time.deltaTime); }
@@ -70,7 +86,7 @@ public class QuadrupedChaseDriver : MonoBehaviour
     void SetOff(float ang)
     {
         sharp = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(sharpFrom, sharpTo, Mathf.Abs(ang))); sharpVel = 0f;
-        gait = sharp; gaitVel = 0f; animator.SetFloat("Gait", gait); stride = 0.3f; strideVel = 0f; animator.SetFloat("Stride", stride);
+        galloping = false; gallop = 0f; gallopVel = 0f; gait = sharp; gaitVel = 0f; animator.SetFloat("Gait", gait); stride = 0.3f; strideVel = 0f; animator.SetFloat("Stride", stride);
         dir = 1f; dirVel = 0f; backing = false; animator.SetFloat("Dir", 1f); frontRate = 0f; frontVel = 0f; hold = 1f;
     }
 
@@ -87,7 +103,8 @@ public class QuadrupedChaseDriver : MonoBehaviour
         // the bend and the lean go out whenever it is not walking
         if (state != "walk") { frontRate = 0f; frontVel = 0f; rig.bend = Mathf.MoveTowards(rig.bend * Mathf.Exp(-dt / 0.2f), 0f, 4f * dt); }
         float speed = dt > 0f ? Vector3.Dot(transform.position - lastPos, f) / dt : 0f; lastPos = transform.position;
-        float wantLean = state == "walk" ? Mathf.Clamp(Mathf.Atan(Mathf.Max(0f, speed) * frontRate * Mathf.Deg2Rad / 9.81f) * Mathf.Rad2Deg * 1.3f, -maxLean, maxLean) : 0f;
+        float wantLean = state == "walk" ? Mathf.Clamp(Mathf.Atan(Mathf.Max(0f, speed) * frontRate * Mathf.Deg2Rad / 9.81f) * Mathf.Rad2Deg * 1.3f, -Mathf.Lerp(maxLean, runLean, gallop), Mathf.Lerp(maxLean, runLean, gallop)) : 0f;
+        pace = Mathf.Lerp(pace, Mathf.Max(0f, speed), 1f - Mathf.Exp(-dt / 0.15f));
         rig.lean = Mathf.SmoothDamp(rig.lean, wantLean, ref leanVel, 0.25f, 60f, dt);
         bool resting = state == "wait" || state == "sit" || state == "getup";
         rig.lookMaxAngle = Mathf.MoveTowards(rig.lookMaxAngle, resting ? lookAngleResting : lookAngleMoving, 60f * dt);
@@ -99,8 +116,16 @@ public class QuadrupedChaseDriver : MonoBehaviour
             // steps are made short and quick (trot rhythm, a third of the stride) and the body turns twice as fast:
             // a circle of about 0.3 m. Quick steps matter - each planted paw is held where it is while the body turns
             // over it, and a long stance would have to drag it.
-            sharp = Mathf.SmoothDamp(sharp, Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(sharpFrom, sharpTo, Mathf.Abs(ang))), ref sharpVel, 0.15f, 10f, dt);
-            float top = Mathf.Lerp(turnSpeed, sharpTurnSpeed, sharp);
+            // Running it does none of that: it keeps its speed and swings round. `room` says whether it can: the target must
+            // lie outside the circle the run makes (diameter 2 x speed / turning speed), or it would be circled for ever.
+            float run = Mathf.InverseLerp(1.2f, 1.9f, pace / hip), a = Mathf.Min(90f, Mathf.Abs(ang)) * Mathf.Deg2Rad, circle = 2f * pace / (runTurnSpeed * 0.8f * Mathf.Deg2Rad) * Mathf.Sin(a);
+            // A target on the move is not caught yet, however near it passes: no braking for it until it has been (nearly) still
+            // for a moment. Pulled past the nose, the ball otherwise stopped the run every time.
+            Vector3 tv = target.position - lastTarget; tv -= up * Vector3.Dot(tv, up); lastTarget = target.position;
+            stillT = seenTarget && tv.magnitude > movingTarget * hip * dt ? 0f : stillT + dt; seenTarget = true; bool onTheMove = stillT < 0.25f && run > 0.5f;
+            bool room = run > 0f && (onTheMove || (dist > 1.15f * circle && dist > walkWithin * hip));
+            sharp = Mathf.SmoothDamp(sharp, room ? 0f : Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(sharpFrom, sharpTo, Mathf.Abs(ang))), ref sharpVel, 0.15f, 10f, dt);
+            float top = Mathf.Max(Mathf.Lerp(turnSpeed, sharpTurnSpeed, sharp), Mathf.Lerp(turnSpeed, runTurnSpeed, run));
             // The SHOULDERS turn to the target; the hips come after them, and the back bends by the difference (head first
             // by the gaze, then shoulders, then hips). The rate itself is eased, so a turn starts and ends softly.
             float off = Mathf.DeltaAngle(rig.bend, ang), want = Mathf.Clamp(off * 2.5f, -top, top);
@@ -116,13 +141,19 @@ public class QuadrupedChaseDriver : MonoBehaviour
             // itself, because the planted paws now move forward under the body.
             if (!backing && Mathf.Abs(ang) < 70f && along < backWithin * hip) backing = true;
             else if (backing && (along > backTo * hip || Mathf.Abs(ang) > 100f)) backing = false;
-            dir = Mathf.SmoothDamp(dir, backing ? -0.8f : Mathf.Lerp(1f, sharpTempo, sharp), ref dirVel, 0.2f, 20f, dt); animator.SetFloat("Dir", dir);
+            wind = galloping ? Mathf.MoveTowards(wind, 1f, dt / Mathf.Max(0.05f, gallopWindUp)) : 0f;
+            float tempo = galloping ? Mathf.Lerp(gallopSlow, 1f, Mathf.Min(wind, onTheMove ? 1f : Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(gallopWithin * hip, (gallopWithin + gallopBrake) * hip, dist)))) * Mathf.Lerp(1f, runTurnTempo, Mathf.InverseLerp(20f, 90f, Mathf.Abs(ang))) : gallop > 0.05f ? 1.25f : Mathf.Lerp(1f, sharpTempo, sharp);
+            dir = Mathf.SmoothDamp(dir, backing ? -0.8f : tempo, ref dirVel, 0.2f, 20f, dt); animator.SetFloat("Dir", dir);
             // far away: trot. The gait is eased, never switched, so it breaks into the trot and drops back to the walk softly.
-            float wantGait = Mathf.Max(sharp, Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(walkWithin * hip, trotBeyond * hip, dist)));
-            gait = Mathf.SmoothDamp(gait, wantGait, ref gaitVel, gaitTime, 10f, dt); animator.SetFloat("Gait", gait);
+            float wantGait = Mathf.Max(sharp, onTheMove ? gait : Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(walkWithin * hip, trotBeyond * hip, dist)));
+            gait = Mathf.SmoothDamp(gait, wantGait, ref gaitVel, gaitTime, 10f, dt);
+            if (!galloping) galloping = canGallop && gait > 0.85f && sharp < 0.1f && dist > gallopBeyond * hip && (Mathf.Abs(ang) < gallopAngle || room);
+            else if (!onTheMove && dist < gallopWithin * hip || (Mathf.Abs(ang) > gallopAngle * 1.6f && !room)) galloping = false;
+            gallop = Mathf.SmoothDamp(gallop, galloping ? 1f : 0f, ref gallopVel, gallopTime, 20f, dt); if (gallop < 0.002f && !galloping) gallop = 0f;
+            animator.SetFloat("Gait", gallop > 0f ? Mathf.Max(gait, Mathf.Clamp01(gallop * 4f)) + gallop : gait);
             stride = Mathf.SmoothDamp(stride, Mathf.Lerp(1f, sharpStride, sharp), ref strideVel, 0.25f, 10f, dt); animator.SetFloat("Stride", stride);
             rig.stepLift = Mathf.Lerp(sharpLift, 1f, Mathf.InverseLerp(sharpStride, 1f, stride));
-            if (st.IsName("Move") && !trans && !backing && dir > 0.85f && gait < 0.2f && stride > 0.85f && Mathf.Abs(ang) < aimAngle && Mathf.Abs(rig.bend) < 12f && along < (landAhead + reach) * hip)
+            if (st.IsName("Move") && !trans && !backing && dir > 0.85f && gallop < 0.02f && gait < 0.2f && stride > 0.85f && Mathf.Abs(ang) < aimAngle && Mathf.Abs(rig.bend) < 12f && along < (landAhead + reach) * hip)
             {
                 animator.ResetTrigger("Walk"); animator.SetTrigger("Pounce"); state = "pounce"; pounces++; lastMiss = -1f;
                 Vector3 land = transform.position + f * (landAhead * hip);                    // where the clip alone would come down

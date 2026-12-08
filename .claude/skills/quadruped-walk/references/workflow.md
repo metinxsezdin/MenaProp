@@ -172,6 +172,42 @@ the gait. The fox's trot: cycle 0.98 s, duty 0.60 front and 0.62 hind, the hind 
 diagonal front paw, body 1-2 cm lower than in the walk and 2 cm further forward over the paws, back bobbing 2-3 cm
 twice a cycle, tail carried higher. `assets/params_fox_trot_reference_match.json` is the set that matched.
 
+### The gallop: keyed frame by frame
+
+`walk.py` cannot make it: a gallop gathers and stretches the whole body once a cycle and its four paws land at uneven
+times. It is a `pose_clip.py` clip (`assets/clip_fox_gallop.json`), three cycles long so that the middle one loops.
+
+1. **The reference.** Ask for it hard. "Gallop in place" gave a fast trot with a flat back (MiniMax H3, unusable). What
+   worked (Kling 4.0, 720p, 8 s): "sprinting at full gallop like a greyhound, NOT a trot, the two hind legs push as a pair,
+   the two front legs reach as a pair", and both airborne poses described (gathered, back round / stretched, back hollow).
+   LOOK at the clip before using it. Its four panels were not in step with each other: only the side view was used.
+2. **Scale without a standing frame.** Match the head of an already calibrated clip of the same animal over scale and
+   turn (`cv2.matchTemplate`): nine frames agreed within 3 %. The ground row is the lowest row of the masks.
+3. **The cycle.** The shift at which the side masks overlap themselves best: 13 frames at 24 fps (0.54 s). Footfalls:
+   far hind, near hind, near front, far front (a rotary gallop), then all gathered in the air. Planted paws go back
+   0.235 a frame = 5.6 m/s.
+4. **Keys.** One key per reference frame, 3 clip frames apart (72 fps), toe tip / paw / toes of all four legs read off
+   the grid, planted paws on an exact constant speed. Identical legs swap in a generated clip where they cross: follow
+   each leg by its speed, not by its shade. Then `fit_pose.py --scap` for the body, only the middle cycle (`--only`), copied to the
+   other two. fit_pose numbers mask files from 0001: files from 0000 fit every pose to the next frame. Side overlap 0.81.
+5. **Make it natural.** Straight from the fit it looks mechanical. What helped (overlap 0.80, head jerk 18 times less):
+   keep only the first two waves of every body channel over the cycle; `"smooth": true`; pelvis and chest yaw and roll
+   about the middle of the trunk (`"side"`, 3-4 degrees, set by eye); each shoulder blade with its own leg; every tail
+   bone the wave of the one before it 0.05 of a cycle later; front paws 3.5 cm in towards the middle line, hind paws
+   passing outside them when gathered.
+
+In Unity it is the third step of the `Gait` blend tree (0 walk, 1 trot, 2 gallop). The driver gallops beyond 10 hip
+heights when the target is nearly ahead. Half trot and half gallop is neither, so the change is short (0.2 s), and the
+TEMPO does the easing: it winds up from 0.55 in a second and slows to it again near the target. Without that the speed
+fell from 5.6 to 1.6 m/s at once. Left: single planted paws slide up to 4.7 cm in about 10 frames of a change (60 fps).
+
+"When I move the ball it slows down, it has to turn while running": the sharp-turn mode (short steps on the spot) is for
+standing and walking, but any target far enough to the side switched it on, and the speed fell from 5.5 to 0.6 m/s. A
+running animal keeps its speed and swings round in an arc of speed / turning speed (`runTurnSpeed` 110 degrees a second,
+lean to 20 degrees, tempo 0.85 in the sharpest part); it slows only for a target inside that circle. And a target that is
+still moving is not caught, however near it passes: no braking until it has been still for a quarter of a second
+(`movingTarget`). Ball thrown 70 degrees aside or behind it in a full gallop: never under 4.2 m/s.
+
 ## 7. Author the walk
 
 ```bash

@@ -1,6 +1,6 @@
 ---
 name: quadruped-walk
-description: Take a four-legged animal or creature (lion, fox, wolf, horse, dragon on four legs...) from a generated mesh to a clean rig, a hand-keyed walk, trot or one-off action (pounce, sit) in Blender matched to a reference clip, and to a Unity runtime rig that follows a target, turns, pounces, sits and idles without sliding paws. Use this whenever the user asks to rig or animate a quadruped, wants locomotion for an animal in Blender or Unity, asks what pose a creature model must be generated in, wants an animation matched to a reference video, or complains about a creature ("stiff walk", "stiff turns", "weights are off", "the wrist does not fold", "the legs click", "the paws float / slide / drag", "the neck stretches", "the head bobs"). Also use it before generating any animal model with Tripo, because the pose rules decide whether the rig can work. Not for props with moving parts (that is rig-prop) and not for two-legged humanoids.
+description: Take a four-legged animal or creature (lion, fox, wolf, horse, dragon on four legs...) from a generated mesh to a clean rig, a hand-keyed walk, trot, gallop or one-off action (pounce, sit) in Blender matched to a reference clip, and to a Unity runtime rig that follows a target, turns, pounces, sits and idles without sliding paws. Use this whenever the user asks to rig or animate a quadruped, wants locomotion for an animal in Blender or Unity, asks what pose a creature model must be generated in, wants an animation matched to a reference video, or complains about a creature ("stiff walk", "stiff turns", "weights are off", "the wrist does not fold", "the legs click", "the paws float / slide / drag", "the neck stretches", "the head bobs"). Also use it before generating any animal model with Tripo, because the pose rules decide whether the rig can work. Not for props with moving parts (that is rig-prop) and not for two-legged humanoids.
 ---
 
 # Quadruped: model, rig, walk cycle, match to a reference
@@ -38,10 +38,10 @@ A finished animal ships with the skill, so nobody starts from nothing (and nothi
 
 - `assets/fox/rig.blend` - the fox, mesh and 31-bone rig (three neck bones, rigid skull). `assets/fox/mesh.blend` is
   the mesh before rigging, `assets/joints_fox_example.json` the joints it was built from.
-- `assets/fox/ref_walk.mp4`, `ref_trot.mp4`, `ref_pounce.mp4`, `ref_pounce_4cam.mp4` - the reference clips its
+- `assets/fox/ref_walk.mp4`, `ref_trot.mp4`, `ref_pounce.mp4`, `ref_pounce_4cam.mp4`, `ref_gallop_4cam.mp4` - the reference clips its
   animations were matched against.
 - The params and clip JSON files in `assets/` are the animations themselves. FBX files are not in the repository;
-  one command builds all five (walk, trot, pounce from a stand, pounce out of the trot, sit) in half a minute:
+  one command builds all six (walk, trot, gallop, pounce from a stand, pounce out of the trot, sit) in half a minute:
 
   `python scripts/build_fox_clips.py <out_dir> [--unity <UnityProject>]`
 
