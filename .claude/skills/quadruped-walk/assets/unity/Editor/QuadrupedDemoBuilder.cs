@@ -169,6 +169,7 @@ public static class QuadrupedDemoBuilder
         var anim = fox.GetComponent<Animator>(); var rig = fox.GetComponent<QuadrupedRig>(); var drv = fox.GetComponent<QuadrupedChaseDriver>();
         var idl = fox.GetComponent<QuadrupedIdle>(); Transform hipsT = fox.GetComponentsInChildren<Transform>().First(x => x.name == "hips"), tailT = fox.GetComponentsInChildren<Transform>().First(x => x.name == "tail_e"), headT = fox.GetComponentsInChildren<Transform>().First(x => x.name == "head");
         var ball = GameObject.Find("Ball").transform; var cam = Camera.main; var fc = cam.GetComponent<QuadrupedFollowCam>();
+        foreach (var sk in fox.GetComponentsInChildren<SkinnedMeshRenderer>()) sk.forceMatrixRecalculationPerRender = true;   // or the pictures show the skin of an earlier frame
         float dt = 1f / 30f, hip = rig.HipHeight; string root = Directory.GetParent(Application.dataPath).FullName; int shots = 0;
         for (int pass = 0; pass < 2; pass++)                 // pass 0: no stretch, to read where the clip alone comes down; pass 1: as shipped
         {
@@ -276,7 +277,8 @@ public static class QuadrupedDemoBuilder
             if (i == 45 || (drv.pounces == 1 && (since == 14 || since == 24 || since == 60)) || (drv.pounces == 0 && drv.mouse.gameObject.activeSelf && !shotSpot))
             {
                 if (drv.pounces == 0 && i != 45) shotSpot = true;
-                var cam = Camera.main; var fc = cam.GetComponent<QuadrupedFollowCam>(); cam.transform.position = fox.transform.position + fc.offset;
+                var cam = Camera.main; var fc = cam.GetComponent<QuadrupedFollowCam>();
+        foreach (var sk in fox.GetComponentsInChildren<SkinnedMeshRenderer>()) sk.forceMatrixRecalculationPerRender = true;   // or the pictures show the skin of an earlier frame cam.transform.position = fox.transform.position + fc.offset;
                 var rt = new RenderTexture(960, 540, 24); cam.targetTexture = rt; cam.Render(); RenderTexture.active = rt;
                 var img = new Texture2D(960, 540, TextureFormat.RGB24, false); img.ReadPixels(new Rect(0, 0, 960, 540), 0, 0); img.Apply();
                 File.WriteAllBytes(Path.Combine(Directory.GetParent(Application.dataPath).FullName, "demo_shot_" + (shots++) + ".png"), img.EncodeToPNG());

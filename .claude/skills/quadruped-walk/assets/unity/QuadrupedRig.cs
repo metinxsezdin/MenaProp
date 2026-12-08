@@ -39,6 +39,14 @@ public class QuadrupedRig : MonoBehaviour
     [Tooltip("While the body turns, a swinging paw is carried on to where the body will be half a stance later (1 = exactly that, 0 = off). The body then turns from one side of the paw to the other instead of only away from it, and the lock has half as far to pull.")]
     [Range(0f, 1.5f)] public float turnLead = 1f;
 
+    [Header("Turning (a driver sets these every frame)")]
+    [Tooltip("Degrees the chest is turned against the hips (+ = clockwise from above). Shared over the three spine bones; the front legs go with the chest. A quadruped turns shoulders first and the hips follow: without this the body turns like a plank.")]
+    public float bend = 0f;
+    [Tooltip("Degrees the body leans into a turn (+ = to its right). The paws stay where they are.")]
+    public float lean = 0f;
+    [Tooltip("How far the tail lags behind a turning body: degrees per bone at 100 degrees per second.")]
+    public float tailLag = 7f;
+
     [Header("Ground")]
     [Tooltip("Layers to raycast against. Nothing = flat ground at the root's height.")]
     public LayerMask groundMask = 0;
@@ -60,11 +68,12 @@ public class QuadrupedRig : MonoBehaviour
     {
         public string name; public Transform upper, lower, paw, toe;
         public float restBall, length; public bool planted; public Vector3 lockPos, pull, letGo; public float release;
-        public bool down, wasDown; public Vector3 prevLocal; public float stance = 0.4f, held;
+        public bool down, wasDown; public Vector3 prevLocal; public float stance = 0.4f, held; public bool front;
         public bool hasClip; public Vector3 clipLocal; public Quaternion clipPawRot; public float[] low; public int slot = -1;
     }
     public readonly List<Leg> legs = new List<Leg>();
-    Transform hips, head; readonly List<Transform> neck = new List<Transform>();
+    Transform hips, head; readonly List<Transform> neck = new List<Transform>(), spine = new List<Transform>(), tail = new List<Transform>();
+    Quaternion chestTurn = Quaternion.identity; Vector3 chestMove; bool posed; float lookSide, bendRate, lastBend; readonly float[] tailYaw = new float[5];
     Vector3 gazeLocal, gazeDir, facingLocal, lastMove; int gap; float clock, turnRate; Vector3 lastFacing; bool gazeInit; float hipHeight, pelvisOffset; Vector3 up = Vector3.up;
     /// The way the animal faces, level (read from hips to head when bound).
     public Vector3 Facing { get { return transform.TransformDirection(facingLocal).normalized; } }
@@ -100,9 +109,11 @@ public class QuadrupedRig : MonoBehaviour
     /// Reads the skeleton (Awake does). The pose it is called in does not have to be the rest pose.
     public void Bind()
     {
-        legs.Clear(); neck.Clear();
+        legs.Clear(); neck.Clear(); spine.Clear(); tail.Clear(); posed = false; lastBend = bend; bendRate = 0f;
         hips = Find("hips"); head = Find("head");
         foreach (var n in new[] { "neck", "neck_b", "neck_c", "neck_d" }) { var t = Find(n); if (t) neck.Add(t); }
+        foreach (var n in new[] { "spine_a", "spine_b", "spine_c" }) { var t = Find(n); if (t) spine.Add(t); }
+        foreach (var n in new[] { "tail_a", "tail_b", "tail_c", "tail_d", "tail_e" }) { var t = Find(n); if (t) tail.Add(t); }
         up = transform.up;
         hipHeight = hips ? Mathf.Max(1e-4f, Vector3.Dot(hips.position - transform.position, up)) : 1f;
         foreach (var side in new[] { "left", "right" })
@@ -131,7 +142,7 @@ public class QuadrupedRig : MonoBehaviour
         if (!L.upper || !L.lower || !L.paw || !L.toe) return;
         L.restBall = Vector3.Dot(L.toe.position - transform.position, up);
         L.length = Vector3.Distance(L.upper.position, L.lower.position) + Vector3.Distance(L.lower.position, L.paw.position);
-        legs.Add(L);
+        L.front = limb.StartsWith("arm"); legs.Add(L);
     }
 
     void LateUpdate() { Solve(Time.deltaTime); }
@@ -142,17 +153,35 @@ public class QuadrupedRig : MonoBehaviour
     /// lifts the front paws a centimetre and a half off the ground and sets them down again.
     public void BeginOverlay()
     {
+        if (posed) return; posed = true; up = transform.up;
+        // The bend belongs to the pose itself, not to the overlay: the front paws step where the turned chest takes them.
+        chestTurn = Quaternion.identity; chestMove = Vector3.zero;
+        if (spine.Count > 0 && Mathf.Abs(bend) > 1e-3f)
+        {
+            Transform c = spine[spine.Count - 1]; Vector3 p0 = transform.InverseTransformPoint(c.position);
+            foreach (var b in spine) b.rotation = Quaternion.AngleAxis(bend / spine.Count, up) * b.rotation;
+            chestTurn = Quaternion.AngleAxis(bend, Vector3.up); chestMove = transform.InverseTransformPoint(c.position) - chestTurn * p0;
+        }
         foreach (var L in legs) { L.hasClip = true; L.clipLocal = transform.InverseTransformPoint(L.toe.position); L.clipPawRot = L.paw.rotation; }
+        // From here on it is overlay: the body leans over paws that stay.
+        if (hips && Mathf.Abs(lean) > 1e-3f)
+        {
+            Quaternion q = Quaternion.AngleAxis(-lean, Facing); hips.position = transform.position + q * (hips.position - transform.position); hips.rotation = q * hips.rotation;
+        }
+        for (int i = 0; i < tail.Count && i < tailYaw.Length; i++) if (Mathf.Abs(tailYaw[i]) > 1e-3f) tail[i].rotation = Quaternion.AngleAxis(tailYaw[i], up) * tail[i].rotation;
     }
 
     /// One correction pass over the pose the Animator (or SampleAnimation) has just written.
     public void Solve(float dt)
     {
         if (legs.Count == 0 && !head) return;
-        up = transform.up; clock += dt;
+        BeginOverlay(); posed = false; up = transform.up; clock += dt;
         Vector3 face = transform.forward;                                                       // how fast the body is being turned, degrees per second, evened out
         if (lastFacing != Vector3.zero && dt > 0f) turnRate = Mathf.Lerp(turnRate, Vector3.SignedAngle(lastFacing, face, up) / dt, 1f - Mathf.Exp(-dt / 0.1f));
         lastFacing = face;
+        if (dt > 0f) bendRate = Mathf.Lerp(bendRate, (bend - lastBend) / dt, 1f - Mathf.Exp(-dt / 0.1f)); lastBend = bend;
+        for (int i = 0; i < tailYaw.Length; i++)                                                // each tail bone follows the one before it, later
+            tailYaw[i] = Mathf.Lerp(tailYaw[i], i == 0 ? Mathf.Clamp(-turnRate * tailLag * 0.01f, -14f, 14f) : tailYaw[i - 1], 1f - Mathf.Exp(-dt / 0.09f));
 
         // 0. travel: the body goes forward by what the planted paws go back in the clip
         Vector3 sum = Vector3.zero; int cnt = 0;
@@ -172,8 +201,10 @@ public class QuadrupedRig : MonoBehaviour
             L.restBall = m;
             float h0 = (hb0 - L.restBall) * stepLift;
             if (!L.down && h0 < plantBelow * hipHeight) L.down = true; else if (L.down && h0 > liftAbove * hipHeight) L.down = false;
-            Vector3 loc = transform.InverseTransformPoint(clipToe);
-            if (L.down && L.wasDown) { sum += transform.TransformVector(loc - L.prevLocal); cnt++; }
+            // The step the GAIT makes, seen in the chest's own frame for the front legs: a chest that is being turned sweeps
+            // its paws sideways, and counting that as travel pushed the whole body the other way.
+            Vector3 loc = transform.InverseTransformPoint(clipToe); if (L.front) loc = Quaternion.Inverse(chestTurn) * (loc - chestMove);
+            if (L.down && L.wasDown) { sum += transform.TransformVector(L.front ? chestTurn * (loc - L.prevLocal) : loc - L.prevLocal); cnt++; }
             L.prevLocal = loc; L.wasDown = L.down;
         }
         if (rootFromPaws)
@@ -219,7 +250,7 @@ public class QuadrupedRig : MonoBehaviour
             if (footLock)
             {
                 Vector3 arm = want - transform.position; arm -= up * Vector3.Dot(arm, up);
-                Vector3 lead = Quaternion.AngleAxis(Mathf.Clamp(turnRate * 0.5f * L.stance * turnLead, -25f, 25f), up) * arm - arm;
+                Vector3 lead = Quaternion.AngleAxis(Mathf.Clamp((turnRate + (L.front ? bendRate : 0f)) * 0.5f * L.stance * turnLead, -25f, 25f), up) * arm - arm;
                 if (!L.planted && h < plantBelow * hipHeight) { L.planted = true; L.lockPos = want + L.pull; L.held = 0f; }   // where the paw IS, lead and all
                 else if (L.planted && h > liftAbove * hipHeight) { L.planted = false; L.release = 1f; L.letGo = L.pull; L.stance = Mathf.Clamp(L.held, 0.2f, 0.8f); }
                 if (L.planted)
@@ -250,16 +281,29 @@ public class QuadrupedRig : MonoBehaviour
         {
             Vector3 clipDir = head.TransformDirection(gazeLocal);
             Vector3 want = (lookTarget.position - head.position).normalized;
+            // Round the side, never over the back: towards a target behind it the shortest turn goes through the sky or the
+            // ground, and the head just stayed straight. Nearly straight behind it keeps to the side it has begun with.
+            Vector3 cl = clipDir - up * Vector3.Dot(clipDir, up), wl = want - up * Vector3.Dot(want, up);
+            if (cl.sqrMagnitude > 1e-4f && wl.sqrMagnitude > 1e-4f)
+            {
+                float yaw = Vector3.SignedAngle(cl, wl, up), side = Mathf.Abs(bend) > 2f ? Mathf.Sign(bend) : lookSide;
+                if (Mathf.Abs(yaw) > 130f && side != 0f) yaw = Mathf.Abs(yaw) * side; lookSide = Mathf.Sign(yaw);
+                float pc = Mathf.Asin(Mathf.Clamp(Vector3.Dot(clipDir, up), -1f, 1f)) * Mathf.Rad2Deg, pw = Mathf.Asin(Mathf.Clamp(Vector3.Dot(want, up), -1f, 1f)) * Mathf.Rad2Deg;
+                yaw = Mathf.Clamp(yaw, -lookMaxAngle, lookMaxAngle); float pit = pc + Mathf.Clamp(pw - pc, -lookMaxAngle, lookMaxAngle);
+                Vector3 flat = Quaternion.AngleAxis(yaw, up) * cl.normalized; want = flat * Mathf.Cos(pit * Mathf.Deg2Rad) + up * Mathf.Sin(pit * Mathf.Deg2Rad);
+            }
             want = Vector3.RotateTowards(clipDir, want, lookMaxAngle * Mathf.Deg2Rad, 0f);
             want = Vector3.Slerp(clipDir, want, lookWeight);
             if (!gazeInit) { gazeDir = clipDir; gazeInit = true; }
             gazeDir = Vector3.RotateTowards(gazeDir, want, lookSpeed * Mathf.Deg2Rad * dt, 0f);
+            // looking sideways the whole neck curves; looking down mostly the head nods (a neck bent far down stretches its skin)
+            Vector3 ax = Vector3.Cross(head.TransformDirection(gazeLocal), gazeDir); float share = Mathf.Lerp(neckShare, Mathf.Max(neckShare, 0.65f), ax.sqrMagnitude > 1e-6f ? Mathf.Abs(Vector3.Dot(ax.normalized, up)) : 0f);
             int n = neck.Count + 1;
             for (int i = 0; i < n; i++)                                                         // each neck bone takes its share, the head the rest
             {
                 Transform b = i < neck.Count ? neck[i] : head;
                 Quaternion rest = Quaternion.FromToRotation(head.TransformDirection(gazeLocal), gazeDir);
-                float mine = i < neck.Count ? neckShare / neck.Count : 1f - neckShare, left = (neck.Count - Mathf.Min(i, neck.Count)) * (neckShare / Mathf.Max(1, neck.Count)) + (1f - neckShare);
+                float mine = i < neck.Count ? share / neck.Count : 1f - share, left = (neck.Count - Mathf.Min(i, neck.Count)) * (share / Mathf.Max(1, neck.Count)) + (1f - share);
                 b.rotation = Quaternion.Slerp(Quaternion.identity, rest, left > 1e-5f ? Mathf.Clamp01(mine / left) : 1f) * b.rotation;
             }
         }

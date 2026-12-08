@@ -499,6 +499,20 @@ Without a reference clip (all in this scene):
   stands the neck straight up, skull base 14 cm BEHIND the front paws. A sitting fox carries its skull over its front
   paws: bring the neck forward and take the turn out of the head (neck 36, head 6 - skull base at x 0.01, paws 0.02).
   Measure it: skull base x against the front paws' ball x at the seated frame.
+"The turns are stiff": the body turned as one plank about its middle (chest against hips: 7 degrees at most).
+A quadruped turns head first, then shoulders, then hips, with the back bent between them. What the literature gives:
+slow turns are made by bending the body, faster ones by pushing and stepping sideways (Molkov et al. 2026, a model of
+mouse walking, PMC12871115); steer the SHOULDERS only and share the difference to the hips evenly over the spine (Coros
+et al. 2011, simulated dog). No source gave degrees for a fox; the numbers here were set by eye.
+- `QuadrupedChaseDriver` turns the shoulders to the target with an eased rate; the hips follow 0.35-0.5 s behind; the
+  difference is `QuadrupedRig.bend` (up to 38 degrees over three spine bones). The front legs go with the chest, and the
+  travel is read in the chest's own frame, or the sweep of a turning chest pushes the body sideways.
+- `lean` tips the body into the turn by speed x turning rate / g (9 degrees at most), `tailLag` lets the tail trail.
+- The gaze goes round the SIDE. The shortest way to a target behind is through the ground: the head went under the chest.
+- The worst stiffness was not in the walk: a ball pulled away while the fox crouched for its pounce made it swing round
+  at 60 degrees a second on four planted paws. It now gives up the pounce (`giveUpAngle`) and walks after the ball.
+Filming this in batch mode: set `forceMatrixRecalculationPerRender` on the SkinnedMeshRenderer. Without it every picture
+of a stepped loop shows the skin of an earlier frame on a root that moves, and a bent back or a turned head is invisible.
 "The front paws are in the air while it sits": two faults behind one symptom.
 - Anything layered on the Animator's pose (the idle's breath tips the chest one degree) moves the paws with it - 1.5 cm
   up and down at the front paws. The overlay now calls `QuadrupedRig.BeginOverlay()` first; the rig then knows where
