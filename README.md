@@ -612,6 +612,25 @@ missing, the app starts a new Claude session and gives it the written conversati
 - Sign-ins, keys and the per-machine config never go to the drive. Everyone who can open the drive can read the chats.
 - Logic: `app/shared.py`; tests: `tests/test_shared.py`.
 
+## MenaProp as an MCP server (Claude Code and others)
+
+Settings menu (the gear), **Claude and local model…**, **Connect** adds MenaProp to this user's Claude Code
+(`claude mcp add --scope user menaprop`); sessions opened after that have its tools. **Copy the settings for other
+programs** gives the JSON for Claude Desktop, Cursor and others. The server is `MenaProp-MCP.exe` (`app/mcp_server.py`,
+standard library only): it talks MCP over stdin / stdout and turns every tool into calls to the running app's own local
+API, with the same checks as the window; it opens MenaProp when it is closed.
+
+- 33 tools: look (objects, pictures, versions, Prism library), make (new object, model / texture again, candidates,
+  variations, rig), change (material, low-poly, parts, versions), send (Prism, Unity, a folder), stop, rename, delete,
+  talk to the app's own chats, answer a card, and `menaprop_api` for everything else the window can do.
+- **No limits** (the user's decision, 2026-12-08): paid steps, publishing and deleting run at once. The tools say so in
+  their description and annotations, so the client's own permission settings decide whether it asks first.
+- The app's own chats never get this server (`chat.mcp_denied`): there a paid step still waits for the user's OK.
+- It is not reachable through the companion tunnel.
+- It is an exe of its own because a client keeps it running for hours and Windows locks a running exe: an update moves
+  it aside (`installed._drop_mcp`) and the client gets the new one the next time it starts the server.
+- Tests: `tests/test_mcp.py`.
+
 ## Companion mode: the app from a phone, a tablet or another computer (0.30.0)
 
 A PC where MenaProp is open can be used from a phone, a tablet or any browser over the internet, through a **Cloudflare

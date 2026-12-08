@@ -45,5 +45,11 @@ $work = Join-Path $env:LOCALAPPDATA 'PropPipeline\build'
     --hidden-import server --hidden-import tripo_agent --hidden-import chat --hidden-import hunyuan3d --hidden-import higgsfield_mcp --hidden-import unity_agent --hidden-import localllm --hidden-import localjobs --hidden-import riganim --hidden-import machine --hidden-import installed --hidden-import winctl --hidden-import shared --hidden-import run_prop --hidden-import run_hidden --hidden-import ben2 --hidden-import idmap --hidden-import nomad --hidden-import onnxruntime --hidden-import numpy --hidden-import PIL `
     (Join-Path $PSScriptRoot 'main.py')
 if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed ($LASTEXITCODE)" }
+# MenaProp as an MCP server: a small exe of its own, so a Claude Code that keeps it running does not lock MenaProp.exe
+& $py -m PyInstaller --noconfirm --clean --windowed --onefile --name MenaProp-MCP `
+    --distpath (Join-Path $DistPath 'MenaProp') --workpath $work --specpath $work `
+    --icon (Join-Path $PSScriptRoot 'menaprop.ico') --exclude-module numpy --exclude-module PIL --exclude-module tkinter `
+    (Join-Path $PSScriptRoot 'mcp_server.py')
+if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed for MenaProp-MCP ($LASTEXITCODE)" }
 $exe = Join-Path $DistPath 'MenaProp\MenaProp.exe'
 "built $exe  ($([math]::Round((Get-ChildItem (Split-Path $exe) -Recurse | Measure-Object Length -Sum).Sum / 1MB, 1)) MB folder)"

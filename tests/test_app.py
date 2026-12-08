@@ -325,7 +325,7 @@ class SlashLocal(unittest.TestCase):
         with mock.patch.dict(chat.INFO, {'mcp_servers': [], 'mcp_seen': []}), \
                 mock.patch.object(chat, 'INFO_FILE', os.path.join(_TMP, 'claude_info_test.json')):
             chat.mcp_seen_add(chat.mcp_list_names(listing))
-            self.assertEqual(set(chat.mcp_denied()), {'mcp__claude_ai_PubMed', 'mcp__pencil'})   # a session that saw none
+            self.assertEqual(set(chat.mcp_denied()), {'mcp__claude_ai_PubMed', 'mcp__pencil', 'mcp__menaprop'})   # a session that saw none
 
     def test_long_conversation_is_said_once(self):
         said = []
@@ -1446,7 +1446,7 @@ class ClaudeCommandLine(unittest.TestCase):
         self.assertEqual(self.arg(cmd, '--effort'), 'high')
         self.assertIsNotNone(self.arg(cmd, '--json-schema'))
         blocked = self.arg(cmd, '--disallowedTools').split(',')
-        self.assertEqual(set(blocked), set(chat.PAID_TOOLS))
+        self.assertEqual(set(blocked), set(chat.PAID_TOOLS) | {'mcp__menaprop'})       # the app's own MCP server: never in its chats
         self.assertEqual(kw['cwd'], _TMP)
         self.assertNotIn('ANTHROPIC_API_KEY', kw['env'])
         self.assertEqual(out, {'reply': 'ok', 'actions': []})

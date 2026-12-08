@@ -7,6 +7,7 @@
 import base64
 import glob
 import hashlib
+import io
 import json
 import os
 import re
@@ -287,7 +288,7 @@ def new_job(d):
         # image: its Higgsfield references, any Higgsfield image, a file). Asked every time (2026-12-06; before, only with
         # "approve the model"). Same price: HD without texture 30 + texture 10 = textured HD 40. Tripo only, and not
         # with the four-views route (kept to the one path that was tried).
-        j['settings']['approveModel'] = mode == 'tripo' and provider == 'tripo' and not j['settings']['multiview']
+        j['settings']['approveModel'] = mode == 'tripo' and provider == 'tripo' and not j['settings']['multiview'] and d.get('approveModel') is not False
         if mode == 'tripo':
             if d.get('higgsfield_id'):
                 src = HF['urls'].get(str(d['higgsfield_id']))
@@ -2148,6 +2149,34 @@ def anthropic_key(key=None):
         return ''
 
 
+def mcp_command():
+    """How an MCP client starts MenaProp's server (app/mcp_server.py)."""
+    return [os.path.join(os.path.dirname(sys.executable), 'MenaProp-MCP.exe')] if FROZEN else [sys.executable, os.path.join(RES, 'mcp_server.py')]
+
+
+def mcp_act(d):
+    """POST /api/mcp {action: status | connect | remove}: MenaProp's MCP server in this user's Claude Code."""
+    a, cmd = d.get('action') or 'status', mcp_command()
+    if a in ('connect', 'remove'):
+        if not machine.find_claude():
+            raise ValueError('Claude Code is not installed on this PC.')
+        machine._claude(['mcp', 'remove', '--scope', 'user', 'menaprop'], 60)          # an older path goes first
+        if a == 'connect':
+            p = machine._claude(['mcp', 'add', '--scope', 'user', 'menaprop', '--'] + cmd, 60)
+            if p is None or p.returncode != 0:
+                raise ValueError('It could not be added to Claude Code: %s' % ((p.stderr or p.stdout).strip()[-200:] if p else 'no answer'))
+    elif a != 'status':
+        raise ValueError('action must be status, connect or remove')
+    try:
+        with open(os.path.join(os.environ.get('USERPROFILE') or os.path.expanduser('~'), '.claude.json'), encoding='utf-8') as f:
+            have = (json.load(f).get('mcpServers') or {}).get('menaprop')
+    except (OSError, ValueError, AttributeError):
+        have = None
+    now = [have.get('command')] + list(have.get('args') or []) if isinstance(have, dict) else None
+    return {'claude': bool(machine.find_claude()), 'connected': now == cmd, 'other': bool(now) and now != cmd,
+            'config': json.dumps({'mcpServers': {'menaprop': {'command': cmd[0], 'args': cmd[1:]}}}, indent=1)}
+
+
 def app_settings(d):
     """Settings page: the API key (save / remove; only whether one is saved goes back) and the local model
     (local: install | on | off | remove)."""
@@ -3468,6 +3497,19 @@ def object_image(j, rel):
     return os.path.relpath(p, os.path.realpath(j['out_dir'])).replace('\\', '/')
 
 
+def small_picture(j, rel, px):
+    """A picture inside the object's folder as a JPEG at most px wide; a cut-out render on mid grey (shows light and dark)."""
+    from PIL import Image
+    with Image.open(os.path.join(j['out_dir'], object_image(j, rel))) as im:
+        im = im.convert('RGBA')
+        im.thumbnail((max(64, min(px, 2048)),) * 2)
+        bg = Image.new('RGB', im.size, (128, 128, 128))
+        bg.paste(im, mask=im.getchannel('A'))
+        b = io.BytesIO()
+        bg.save(b, 'JPEG', quality=85)
+        return b.getvalue()
+
+
 def revision_image(j, rel):
     """A revision: the picture shared in the chat becomes the object's concept image for the new model. The earlier
     concept stays in the folder (listed in image_history); four views made from it are moved aside so new ones are made."""
@@ -3703,6 +3745,32 @@ def apply_actions(j, actions):
             chat_note(j, 'Could not apply (%s): %s' % (kind, e))
 
 
+ACTIONS = ('set_material', 'rerun', 'publish_prism', 'new_object', 'hf_image') + tuple(chat.PAID) + ('add_part', 'remove_part', 'use_mesh')
+
+
+def action_now(j, d):
+    """POST /api/jobs/<id>/action {type, params, summary}: one action of the object's chat without Claude. What is paid or
+    goes out makes a card as always (POST confirm answers it). ValueError when it could not be applied."""
+    if d.get('type') not in ACTIONS:
+        raise ValueError('The type is one of: %s.' % ', '.join(ACTIONS))
+    partial_guard(j)
+    seen = {m.get('id') for m in j.get('chat') or []}
+    apply_actions(j, [{'type': d['type'], 'params': d.get('params'), 'summary': d.get('summary')}])
+    new = [m for m in j.get('chat') or [] if m.get('id') not in seen]
+    bad = next((m['text'] for m in new if str(m.get('text')).startswith('Could not apply')), None)
+    if bad:
+        raise ValueError(bad)
+    return {'ok': True, 'cards': [m['id'] for m in new if m.get('role') == 'confirm'], 'notes': [m.get('text') for m in new]}
+
+
+def object_line(j):
+    s = j.get('settings') or {}
+    return {'id': j['id'], 'name': j['name'], 'status': j['status'], 'step': j.get('step') or '', 'error': str(j.get('error') or '')[:200],
+            'faces': s.get('faceLimit'), 'created': j.get('created'), 'finished': j.get('finished'), 'final': bool(j.get('final')),
+            'prism': (j.get('prism') or {}).get('version'), 'on_another_computer': j.get('home') if away(j) else None,
+            'asks': sum(1 for m in j.get('chat') or [] if m.get('role') == 'confirm' and m.get('state') == 'pending')}
+
+
 def part_to_glb(j, rel, kind, name):
     """A part file given as FBX / OBJ (inside the object's folder) -> work/_part_<name>.glb, its path in the folder."""
     out = j['out_dir']
@@ -3792,7 +3860,7 @@ def chat_options(holder, key, on_tool, raw):
     if holder.get('chat_billing') == 'api':
         key = anthropic_key()
         if not key:
-            raise RuntimeError('this chat is set to API credits, but no API key is saved (settings menu, Local model and API key). '
+            raise RuntimeError('this chat is set to API credits, but no API key is saved (settings menu, Claude and local model). '
                                'Save a key, or switch the chat back to Max.')
     return {'model': holder.get('chat_model') or 'sonnet', 'effort': holder.get('chat_effort'), 'api_key': key,
             'mode': holder.get('chat_mode'), 'raw': raw, 'on_tool': on_tool,
@@ -3866,7 +3934,7 @@ def slash_local(text, get, setv, note, clear):
         elif anthropic_key():
             note('This chat now spends **API credits**; the other chats stay on the Max plan. `/api off` goes back.')
         else:
-            note('This chat is set to **API credits**, but no API key is saved: add one in the settings menu, Local model and API key.')
+            note('This chat is set to **API credits**, but no API key is saved: add one in the settings menu, Claude and local model.')
     elif cmd in ('cost', 'usage'):
         u = get('chat_usage') or {}
         ctx = get('chat_ctx')
@@ -6083,6 +6151,22 @@ class Handler(BaseHTTPRequestHandler):
                                     'prism_available': bool(prism_python()), 'share': share_public(), 'export_folder': settings_get().get('export_folder') or '',
                                     'companion': {'remote': far, 'pcs': companion_pcs_cached(), 'apk': bool(far and companion_apk()),
                                                   'here': companion_settings().get('host') or ''}})
+        if u.path == '/api/objects':                  # every object, short (the state has the newest 60 in full)
+            with LOCK:
+                return self._send(200, {'objects': [object_line(j) for j in JOBS]})
+        m = re.fullmatch(r'/api/jobs/([0-9a-f]{10})', u.path)
+        if m:
+            with LOCK:
+                j = job(m.group(1))
+                return self._send(200, public(j)) if j else self._send(404, {'error': 'no such job'})
+        m = re.fullmatch(r'/api/jobs/([0-9a-f]{10})/picture', u.path)
+        if m:                                         # a picture of its folder, made small (app/mcp_server.py)
+            j = job(m.group(1))
+            try:
+                return self._send(200, small_picture(j, (q.get('f') or [''])[0], int((q.get('px') or ['1100'])[0])), 'image/jpeg') if j \
+                    else self._send(404, {'error': 'no such job'})
+            except (ValueError, OSError) as e:
+                return self._send(400, {'error': str(e)[:300]})
         if u.path == '/prism/preview':
             data = prism_preview((q.get('p') or [''])[0])
             if not data:
@@ -6210,6 +6294,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, companion_act(d))
             if u.path == '/api/nomad':                # Nomad Sculpt's address on the network (app/nomad.py)
                 return self._send(200, nomad_act(d))
+            if u.path == '/api/mcp':                  # MenaProp in Claude Code as an MCP server: connect / remove
+                return self._send(200, mcp_act(d))
             if u.path == '/api/settings':             # Settings page: the API key (this PC only, never through the tunnel)
                 return self._send(200, app_settings(d))
             if u.path == '/api/whatsnew':             # the tips of the new versions; action "seen" once they were shown
@@ -6242,7 +6328,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, prism_review(d))
             if u.path == '/api/prism-projects':
                 return self._send(200, prism_projects(force=bool(d.get('force'))))
-            m = re.fullmatch(r'/api/jobs/([0-9a-f]{10})/(cancel|resume|rerun|open|delete|chat|confirm|prism|material|chatset|chatstop|unity|edit|export|reveal|takeover|candidates|pick|final|rig|notes|shot|matpreview|teximage|hfrefs|hfsource|versions|parts|threads|texsize|turntable|variants|cloud|rename|idmap)', u.path)
+            m = re.fullmatch(r'/api/jobs/([0-9a-f]{10})/(cancel|resume|rerun|open|delete|chat|confirm|prism|material|chatset|chatstop|unity|edit|export|reveal|takeover|candidates|pick|final|rig|notes|shot|matpreview|teximage|hfrefs|hfsource|versions|parts|threads|texsize|turntable|variants|cloud|rename|idmap|prismnote|rigclips|action)', u.path)
             if m:
                 j = job(m.group(1))
                 if not j:
@@ -6251,6 +6337,8 @@ class Handler(BaseHTTPRequestHandler):
                 if act == 'candidates':               # low-poly candidates: free ones, or Tripo's after an approval
                     candidates_start(j, d)
                     return self._send(200, {'ok': True})
+                if act == 'action':                   # one action of the object's chat, without Claude (app/mcp_server.py)
+                    return self._send(200, action_now(j, d))
                 if act == 'notes':                    # notes on this prop
                     update(j, notes=notes.apply(j.get('notes'), d, shared.me()))
                     return self._send(200, {'ok': True, 'notes': j['notes']})

@@ -2,6 +2,22 @@
  "about": "What's new, newest first. Shown once after an update (the versions newer than settings.json whatsnew_seen); the version number in the top bar and the settings menu open it again. A tip's target is a CSS selector the Show me button points at; how says where to find it when it is not on the screen.",
  "versions": [
   {
+   "version": "0.37.0",
+   "tips": [
+    {
+     "title": "Use MenaProp from Claude Code",
+     "text": "MenaProp is an MCP server now: Claude Code (and Claude Desktop, Cursor, ...) can look at your objects and renders, start new ones, change the material, go back to a version, send to Prism, delete. It opens MenaProp when it is closed. Paid steps, publishing and deleting run at once, without a question in MenaProp; Claude Code asks by its own permission settings. The chats inside MenaProp still wait for your OK.",
+     "target": "#bellBtn",
+     "how": "The gear, Claude and local model…, Connect. Then open a new Claude Code session."
+    },
+    {
+     "title": "Rig clips and the Prism note work",
+     "text": "Changing the clips of a rigged object, and the local model's draft of the Prism version note, answered \"not found\".",
+     "how": "A rigged object: its rig card in the chat."
+    }
+   ]
+  },
+  {
    "version": "0.36.2",
    "tips": [
     {
@@ -134,7 +150,7 @@
      "title": "Local model for small jobs",
      "text": "Settings (the gear) > Local model: download it once (about 2.6 GB), then turn it on. It runs on this PC, free and offline: it names a new conversation tab after its first answer, sorts a new app note you leave on Bug, and drafts the Prism version note. The chats stay on Claude. While Blender or Painter is open it runs on the processor, so it takes nothing from a bake.",
      "target": "#bellBtn",
-     "how": "Settings menu (the gear), Local model and API key…"
+     "how": "Settings menu (the gear), Claude and local model…"
     },
     {
      "title": "Lighter chats",
@@ -157,7 +173,7 @@
      "title": "API credits for one chat",
      "text": "Save your Anthropic API key in Settings (the gear; kept encrypted on this PC, never shown again). Then the button under a chat's message box shows what that chat spends: Max plan, or API credits (orange). Only the chats you switch spend API credits; the others stay on the Max plan. /api on and /api off do the same.",
      "target": "#cApi",
-     "how": "Settings menu (the gear), Local model and API key… for the key; the Max plan button under the message box for a chat."
+     "how": "Settings menu (the gear), Claude and local model… for the key; the Max plan button under the message box for a chat."
     }
    ]
   },
@@ -168,7 +184,7 @@
      "title": "Fix: the app works again",
      "text": "0.33.5 had an error that stopped the whole page (chats, list, settings menu). Fixed; Settings (the gear) works too.",
      "target": "#bellBtn",
-     "how": "Settings menu (the gear), Local model and API key…"
+     "how": "Settings menu (the gear), Claude and local model…"
     }
    ]
   },
@@ -178,7 +194,7 @@
     {
      "title": "Settings page",
      "text": "Settings (the gear) shows API mode on/off. Toggle \"Use API credits\" to spend ANTHROPIC_API_KEY of this PC instead of your Max plan. The app never stores the key; it stays in your Windows environment only. /api command in a chat does the same.",
-     "how": "Settings menu (the gear), Local model and API key…"
+     "how": "Settings menu (the gear), Claude and local model…"
     }
    ]
   },

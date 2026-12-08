@@ -3,10 +3,12 @@
 # rights: the program goes to %LOCALAPPDATA%\Programs\MenaProp, the registry entry to HKEY_CURRENT_USER.
 # The user's own data is never touched here: %LOCALAPPDATA%\PropPipeline (settings, sign-ins) and Documents\MenaProp.
 import ctypes
+import glob
 import os
 import shutil
 import subprocess
 import sys
+import time
 import zipfile
 
 NAME = 'MenaProp'
@@ -19,7 +21,7 @@ APP = NAME + (' ' + TAG if TAG else '')
 REG += '-' + TAG if TAG else ''
 NOWIN = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 # everything Setup puts into the install folder; an update removes exactly these before unpacking the new ones
-MANAGED = ('MenaProp.exe', '_internal', 'run_prop.py', 'VERSION', 'tripo', 'substance', 'designer', 'prism')
+MANAGED = ('MenaProp.exe', 'MenaProp-MCP.exe', '_internal', 'run_prop.py', 'VERSION', 'tripo', 'substance', 'designer', 'prism')
 
 
 def target():
@@ -90,6 +92,20 @@ def _registered():
         return ''
 
 
+def _drop_mcp(tgt):
+    """Claude Code keeps MenaProp-MCP.exe running, also during an update: Windows does not delete or write a running exe,
+    but it may be renamed. The old one is moved aside and removed by a later update; the client gets the new one when it
+    starts the server again."""
+    for f in glob.glob(os.path.join(tgt, 'MenaProp-MCP.old-*.exe')) + [os.path.join(tgt, 'MenaProp-MCP.exe')]:
+        try:
+            os.remove(f)
+        except FileNotFoundError:
+            pass
+        except OSError:
+            if '.old-' not in os.path.basename(f):
+                os.rename(f, os.path.join(tgt, 'MenaProp-MCP.old-%d.exe' % int(time.time())))
+
+
 def install(payload, progress=lambda done, total, label: None, tgt=None):
     """Unpack payload (a zip of the program folder) into the install folder, then shortcuts and the Installed-apps
     entry. An existing installation is updated in place: only the program's own files are replaced."""
@@ -104,6 +120,7 @@ def install(payload, progress=lambda done, total, label: None, tgt=None):
             if not os.path.realpath(os.path.join(base, i.filename)).startswith(base + os.sep):
                 raise RuntimeError('The installer file is damaged.')
         progress(0, 1, 'Preparing')
+        _drop_mcp(tgt)
         for name in MANAGED:
             p = os.path.join(tgt, name)
             if os.path.isdir(p):
@@ -169,7 +186,7 @@ def remove_entries():
 
 def remove_folder_later():
     # This exe cannot delete its own folder while it runs: a hidden command waits a few seconds, then removes it.
-    subprocess.Popen('ping -n 4 127.0.0.1 >nul & rmdir /s /q "%s"' % _here(), shell=True, cwd=os.environ.get('TEMP') or os.path.expanduser('~'),
+    subprocess.Popen('taskkill /f /im MenaProp-MCP.exe >nul 2>&1 & ping -n 4 127.0.0.1 >nul & rmdir /s /q "%s"' % _here(), shell=True, cwd=os.environ.get('TEMP') or os.path.expanduser('~'),
                      creationflags=NOWIN | getattr(subprocess, 'DETACHED_PROCESS', 0), close_fds=True)
 
 

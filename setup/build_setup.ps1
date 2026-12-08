@@ -22,7 +22,7 @@ if (-not (Test-Path $py)) { throw "Build tools not found: $py" }
 & $py (Join-Path $PSScriptRoot 'preflight.py')
 if ($LASTEXITCODE -ne 0) { throw 'Preflight failed: nothing was built (see above)' }
 # smoke (setup\smoke.py): the page in headless Edge on a scratch data folder; it must load without a script error and
-# the bell menu, Settings and What's new must open. Needs Edge and Node.js (puppeteer-core is fetched once by npm).
+# the settings menu, its dialog and What's new must open. Needs Edge and Node.js (puppeteer-core is fetched once by npm).
 & $py (Join-Path $PSScriptRoot 'smoke.py')
 if ($LASTEXITCODE -ne 0) { throw 'Smoke test failed: nothing was built (see above)' }
 if (-not $KeepApp -or -not (Test-Path (Join-Path $appDist 'MenaProp\MenaProp.exe'))) {
@@ -60,7 +60,7 @@ if (Get-ChildItem $spsm -Filter *.spsm -ErrorAction SilentlyContinue) {
     New-Item -ItemType Directory -Force (Join-Path $stage 'substance\smart_materials') | Out-Null
     Copy-Item (Join-Path $spsm '*.spsm') (Join-Path $stage 'substance\smart_materials')
 }
-foreach ($need in 'MenaProp.exe', '_internal', 'run_prop.py', 'designer\prop_material.sbsar', 
+foreach ($need in 'MenaProp.exe', 'MenaProp-MCP.exe', '_internal', 'run_prop.py', 'designer\prop_material.sbsar', 
                   'substance\prop_job_hook.py', 'substance\run_hidden.py', 'prism\publish_prism.py', 'tripo\prepare_pair.py', 'rigging\SKILL.md', 'rigging\rig_build.py',
                   'zbrush\zb_remesh.py', 'zbrush\zb_edit.py', 'zbrush\hd_to_obj.py') {
     if (-not (Test-Path (Join-Path $stage $need))) { throw "The staged program is missing $need" }

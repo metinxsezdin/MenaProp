@@ -478,7 +478,8 @@ def mcp_denied(servers=None):
     servers that answered while it started) that the chats do not need."""
     names = {mcp_name(s.get('name')) for s in (INFO.get('mcp_servers') if servers is None else servers) or [] if s.get('name')}
     if servers is None:
-        names |= set(INFO.get('mcp_seen') or [])
+        names |= set(INFO.get('mcp_seen') or []) | {'menaprop'}        # the app's own server never, also before it was seen:
+                                                                       # a chat could start paid steps past the user's OK
     return tuple('mcp__' + n for n in sorted(names - set(CHAT_MCP)) if n)
 
 

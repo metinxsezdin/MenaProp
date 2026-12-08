@@ -1162,7 +1162,7 @@ $('cEffort').onchange = () => chatSet({effort: $('cEffort').value});
 $('cPlan').onclick = () => chatSet({mode: $('cPlan').classList.contains('on') ? '' : 'plan'});
 $('cApi').onclick = async () => {
   if ($('cApi').classList.contains('api')) return chatSet({billing: ''});
-  if (!API_KEY_SET) { alert('No API key is saved yet.\n\nAdd it in the settings menu, Local model and API key…, then switch this chat to API credits.'); return; }
+  if (!API_KEY_SET) { alert('No API key is saved yet.\n\nAdd it in the settings menu, Claude and local model…, then switch this chat to API credits.'); return; }
   if (await uiConfirm('Use API credits in this chat?\n\nOnly this chat spends API credits (paid per message); the other chats stay on the Max plan.', 'Use API credits')) chatSet({billing: 'api'});
 };
 
@@ -3378,7 +3378,7 @@ if ($('compOpen')) $('compOpen').onclick = () => { $('bellPop').hidden = true; c
 async function settingsDialog() {
   const el = document.createElement('div');
   el.className = 'dlg'; el.id = 'setDlg';
-  el.innerHTML = '<div class="dlgwin setdlg" role="dialog" aria-modal="true"><div class="nhead"><p class="dt">Local model and API key</p><button class="rbtn" data-s="close" title="Close">×</button></div><div class="setbody"><div class="msg">Reading…</div></div></div>';
+  el.innerHTML = '<div class="dlgwin setdlg" role="dialog" aria-modal="true"><div class="nhead"><p class="dt">Claude and local model</p><button class="rbtn" data-s="close" title="Close">×</button></div><div class="setbody"><div class="msg">Reading…</div></div></div>';
   document.body.appendChild(el);
   const body = el.querySelector('.setbody');
   let tick = null;
@@ -3394,12 +3394,17 @@ async function settingsDialog() {
     return `<div class="cstep"><b>Local model (${esc(L.model)})</b><small>A small model that runs on this PC, free and offline, for small jobs: names a new conversation tab after its first answer, sorts a new app note you leave on Bug, drafts the Prism version note. The chats stay on Claude. While Blender or Painter is open it runs on the processor, so it takes nothing from a bake.</small>
         <div class="crow">${act}</div>${L.error && L.enabled ? `<small class="cbad">${esc(L.error)}</small>` : ''}</div>`;
   };
+  let mcp = null;
+  const mcpStep = m => `<div class="cstep"><b>MenaProp in Claude Code (MCP)</b><small>Claude Code, and other programs that speak MCP, can use MenaProp: look at the objects, start new ones, change them, send them to Prism, delete. <b>Paid steps, publishing and deleting run at once</b>, without a question here; Claude Code asks by its own permission settings. MenaProp opens by itself when it is closed.</small>
+        <div class="crow">${!m.claude ? '<span class="cwarn">Claude Code is not on this PC</span>' : m.connected ? '<span class="cok">Connected</span><button class="btn" data-s="mdel">Remove</button>' : `<button class="btn pri" data-s="madd">Connect</button>${m.other ? '<span class="cwarn">Connected to another copy of MenaProp</span>' : ''}`}<button class="btn" data-s="mcopy" title="For Claude Desktop, Cursor and others: their MCP settings file">Copy the settings for other programs</button></div>
+        ${m.connected ? '<small>Claude Code sessions that are open now see it after they start again.</small>' : ''}</div>`;
+  const mcpLoad = async action => { try { mcp = await api('/api/mcp', {action}); const el2 = body.querySelector('.mcpstep'); if (el2) el2.innerHTML = mcpStep(mcp); } catch (err) { alert(err.message); } };
   const draw = st => {
     API_KEY_SET = !!st.key_set;
     const L = st.local || {};
     clearInterval(tick); tick = null;
     if ((L.install || {}).state === 'running') tick = setInterval(() => load(), 1500);
-    body.innerHTML = localStep(L) + `
+    body.innerHTML = `<div class="mcpstep">${mcp ? mcpStep(mcp) : ''}</div>` + localStep(L) + `
       <div class="cstep"><b>Anthropic API key</b><small>Chats use your Max plan. A chat you switch to <b>API credits</b> (the button under its message box, or /api on) spends this key instead; the other chats stay on the Max plan. Make the key in the Claude Console, in the organisation that has the credits. It is kept encrypted on this PC for your Windows user and never shown again.</small>
         <div class="crow"><input id="setKey" type="password" placeholder="${st.key_set ? 'Saved · paste a new one to change it' : 'sk-ant-…'}" autocomplete="off" spellcheck="false"><button class="btn" data-s="save">Save</button>${st.key_set ? '<button class="btn" data-s="remove">Remove</button>' : ''}</div>
         <div class="crow">${st.key_set ? '<span class="cok">A key is saved</span>' : '<span class="cwarn">No key saved</span>'}</div></div>`;
@@ -3409,11 +3414,14 @@ async function settingsDialog() {
     catch (err) { clearInterval(tick); alert(err.message); }
   };
   await load();
+  mcpLoad('status');
   el.addEventListener('mousedown', e => { if (e.target === el) close(); });
   el.addEventListener('change', e => { if (e.target.id === 'setLocal') load({local: e.target.checked ? 'on' : 'off'}); });
   el.addEventListener('click', async e => {
     const b = e.target.closest('[data-s]'); if (!b) return;
     if (b.dataset.s === 'close') close();
+    else if (b.dataset.s === 'madd' || b.dataset.s === 'mdel') { b.disabled = true; await mcpLoad(b.dataset.s === 'madd' ? 'connect' : 'remove'); b.disabled = false; }
+    else if (b.dataset.s === 'mcopy') { try { await navigator.clipboard.writeText(mcp.config); toast('<span>Copied</span>', 2500); } catch (err) { alert(mcp.config); } }
     else if (b.dataset.s === 'lget') load({local: 'install'});
     else if (b.dataset.s === 'ldel' && await uiConfirm('Remove the local model?\n\nIts files (about 2.7 GB) are deleted from this PC. Download it again any time.', 'Remove')) load({local: 'remove'});
     else if (b.dataset.s === 'save') { const v = $('setKey').value.trim(); if (v) load({key: v}); }
