@@ -1,7 +1,7 @@
 // Runtime corrections on top of baked clips for a quadruped made by the quadruped-walk skill.
 // The clips stay plain FK (that is what the FBX holds). After the Animator has posed the skeleton this component
 //   1. keeps a planted paw where it landed (foot lock): no sliding while clips blend or the body moves at another speed,
-//   2. optionally puts the paws on uneven ground (raycasts) and lowers the pelvis so the legs can reach,
+//   2. optionally follows uneven ground (groundMask, raycasts): body height and slope, every paw on the surface,
 //   3. turns neck and head towards a target, smoothly (the gaze slides there, it does not snap).
 // Legs are solved with two-bone IK (upper + lower bone to the wrist / hock), the paw bone keeps the turn the clip gave it -
 // the same split the clips were authored with in Blender.
@@ -51,7 +51,9 @@ public class QuadrupedRig : MonoBehaviour
     [Tooltip("Layers to raycast against. Nothing = flat ground at the root's height.")]
     public LayerMask groundMask = 0;
     [Tooltip("How far above and below the clip's ground the real ground may be (share of hip height).")]
-    public float groundRange = 0.5f;
+    public float groundRange = 1f;
+    [Tooltip("How much of the slope the body takes on: 1 = it lies along it, 0 = it stays level and the legs do it all.")]
+    [Range(0f, 1f)] public float slopeShare = 0.9f;
     public float pelvisSpeed = 8f;
 
     [Header("Gaze")]
@@ -68,12 +70,12 @@ public class QuadrupedRig : MonoBehaviour
     {
         public string name; public Transform upper, lower, paw, toe;
         public float restBall, length; public bool planted; public Vector3 lockPos, pull, letGo; public float release;
-        public bool down, wasDown; public Vector3 prevLocal; public float stance = 0.4f, held; public bool front;
+        public bool down, wasDown; public Vector3 prevLocal; public float stance = 0.4f, held; public bool front, grounded; public float ground; public Vector3 normal = Vector3.up;
         public bool hasClip; public Vector3 clipLocal; public Quaternion clipPawRot; public float[] low; public int slot = -1;
     }
     public readonly List<Leg> legs = new List<Leg>();
     Transform hips, head; readonly List<Transform> neck = new List<Transform>(), spine = new List<Transform>(), tail = new List<Transform>();
-    Quaternion chestTurn = Quaternion.identity; Vector3 chestMove; bool posed; float lookSide, bendRate, lastBend; readonly float[] tailYaw = new float[5];
+    Quaternion chestTurn = Quaternion.identity; Vector3 chestMove; bool posed, onGround; float bodyLevel, bodyTilt, lookSide, bendRate, lastBend; readonly float[] tailYaw = new float[5];
     Vector3 gazeLocal, gazeDir, facingLocal, lastMove; int gap; float clock, turnRate; Vector3 lastFacing; bool gazeInit; float hipHeight, pelvisOffset; Vector3 up = Vector3.up;
     /// The way the animal faces, level (read from hips to head when bound).
     public Vector3 Facing { get { return transform.TransformDirection(facingLocal).normalized; } }
@@ -109,7 +111,7 @@ public class QuadrupedRig : MonoBehaviour
     /// Reads the skeleton (Awake does). The pose it is called in does not have to be the rest pose.
     public void Bind()
     {
-        legs.Clear(); neck.Clear(); spine.Clear(); tail.Clear(); posed = false; lastBend = bend; bendRate = 0f;
+        legs.Clear(); neck.Clear(); spine.Clear(); tail.Clear(); posed = false; onGround = false; lastBend = bend; bendRate = 0f;
         hips = Find("hips"); head = Find("head");
         foreach (var n in new[] { "neck", "neck_b", "neck_c", "neck_d" }) { var t = Find(n); if (t) neck.Add(t); }
         foreach (var n in new[] { "spine_a", "spine_b", "spine_c" }) { var t = Find(n); if (t) spine.Add(t); }
@@ -171,6 +173,13 @@ public class QuadrupedRig : MonoBehaviour
         for (int i = 0; i < tail.Count && i < tailYaw.Length; i++) if (Mathf.Abs(tailYaw[i]) > 1e-3f) tail[i].rotation = Quaternion.AngleAxis(tailYaw[i], up) * tail[i].rotation;
     }
 
+    float GroundAt(Vector3 p, float rootY, out Vector3 normal)
+    {
+        float r = groundRange * hipHeight; p += up * (rootY + r - Vector3.Dot(p, up)); normal = up;
+        if (!Physics.Raycast(p, -up, out RaycastHit hit, 2f * r, groundMask, QueryTriggerInteraction.Ignore)) return rootY;
+        normal = hit.normal; return Vector3.Dot(hit.point, up);
+    }
+
     /// One correction pass over the pose the Animator (or SampleAnimation) has just written.
     public void Solve(float dt)
     {
@@ -219,33 +228,45 @@ public class QuadrupedRig : MonoBehaviour
         }
         float rootY = Vector3.Dot(transform.position, up);
 
-        // 1. where the ground is under each paw, relative to the flat ground the clip was made on
-        float lowest = 0f; var ground = new float[legs.Count];
-        for (int i = 0; i < legs.Count; i++)
+        // 1. uneven ground: the body goes up, down and along the slope with it
+        var ground = new float[legs.Count]; bool uneven = groundMask.value != 0;                 // ground under each paw, above the root's level
+        if (uneven)
         {
-            var L = legs[i]; ground[i] = 0f;
-            if (groundMask.value != 0)
+            // The slope is read under two places of the body, not under the paws: those swing, and the body would nod with them.
+            Vector3 f = Facing, side = Vector3.Cross(up, f), o = transform.position; float lf = 0.55f * hipHeight, lr = 0.45f * hipHeight, w = 0.12f * hipHeight;
+            float hf = 0.5f * (GroundAt(o + f * lf + side * w, rootY, out _) + GroundAt(o + f * lf - side * w, rootY, out _)), hr = 0.5f * (GroundAt(o - f * lr + side * w, rootY, out _) + GroundAt(o - f * lr - side * w, rootY, out _));
+            float level = Mathf.Lerp(hr, hf, lr / (lf + lr)), tilt = Mathf.Atan2(hf - hr, lf + lr) * Mathf.Rad2Deg;
+            if (!onGround) { bodyLevel = level; bodyTilt = tilt; onGround = true; }
+            bodyLevel = Mathf.Lerp(bodyLevel, level, 1f - Mathf.Exp(-dt / 0.07f)); bodyTilt = Mathf.Lerp(bodyTilt, tilt, 1f - Mathf.Exp(-dt / 0.10f));
+            transform.position += up * (bodyLevel - rootY); rootY = bodyLevel;
+            float lowest = 0f, tan = Mathf.Tan(bodyTilt * Mathf.Deg2Rad);
+            for (int i = 0; i < legs.Count; i++)
             {
-                float r = groundRange * hipHeight; Vector3 p = L.toe.position; p += up * (rootY - Vector3.Dot(p, up) + r);
-                if (Physics.Raycast(p, -up, out RaycastHit hit, 2f * r, groundMask, QueryTriggerInteraction.Ignore))
-                    ground[i] = Vector3.Dot(hit.point, up) - rootY;
+                var L = legs[i]; Vector3 p = transform.TransformPoint(L.clipLocal) + L.pull, nrm; float g = GroundAt(p, rootY, out nrm);
+                L.ground = L.grounded ? Mathf.MoveTowards(L.ground, g, 5f * hipHeight * dt) : g; L.normal = L.grounded ? Vector3.Slerp(L.normal, nrm, 1f - Mathf.Exp(-dt / 0.06f)) : nrm; L.grounded = true;   // over an edge: quickly, not at once
+                ground[i] = L.ground - rootY;
+                if (L.planted) lowest = Mathf.Min(lowest, ground[i] - tan * Vector3.Dot(p - transform.position, f));      // deeper than the slope the body lies along
             }
-            lowest = Mathf.Min(lowest, ground[i]);
+            // 2. tipped about its own height, so it stays over the paws (about the ground it would hang back uphill), and
+            // lowered by what the deepest planted paw needs, so no leg has to stretch
+            pelvisOffset = Mathf.Lerp(pelvisOffset, lowest, 1f - Mathf.Exp(-pelvisSpeed * dt));
+            if (hips)
+            {
+                Vector3 c = transform.position + up * Vector3.Dot(hips.position - transform.position, up); Quaternion q = Quaternion.AngleAxis(-bodyTilt * slopeShare, side);   // its height NOW: seated it is a tenth of standing
+                hips.position = c + q * (hips.position - c) + up * pelvisOffset; hips.rotation = q * hips.rotation;
+            }
         }
-        // 2. the pelvis comes down by what the lowest paw needs, so no leg has to stretch
-        pelvisOffset = Mathf.Lerp(pelvisOffset, lowest, 1f - Mathf.Exp(-pelvisSpeed * dt));
-        if (hips && Mathf.Abs(pelvisOffset) > 1e-5f) hips.position += up * pelvisOffset;
+        else { onGround = false; pelvisOffset = 0f; }
 
         // 3. paws
         for (int i = 0; i < legs.Count; i++)
         {
-            var L = legs[i]; Vector3 ball = L.toe.position, wrist = L.paw.position; Quaternion pawRot = L.hasClip ? L.clipPawRot : L.paw.rotation;
-            Vector3 refBall = L.hasClip ? transform.TransformPoint(L.clipLocal) + up * pelvisOffset : ball; L.hasClip = false;
-            float hb = Vector3.Dot(refBall - transform.position, up) - pelvisOffset;
+            var L = legs[i]; Quaternion pawRot = L.clipPawRot; Vector3 refBall = transform.TransformPoint(L.clipLocal); L.hasClip = false;
+            float hb = Vector3.Dot(refBall - transform.position, up);
             // (The standing height of each paw is learnt from the clips, above. The model's default pose cannot be trusted
             // for it: an FBX with one take stands in that take's first frame, where two paws of a trot are in the air.)
             float h = (hb - L.restBall) * stepLift;                                                           // height in the clip's own terms
-            Vector3 want = refBall + up * (ground[i] - pelvisOffset);                           // the clip's paw, on the real ground
+            Vector3 want = refBall + up * ground[i];                           // the clip's paw, on the real ground
             if (stepLift != 1f) want += up * (h - h / stepLift);                                 // stepping higher than the clip
             if (footLock)
             {
@@ -270,9 +291,12 @@ public class QuadrupedRig : MonoBehaviour
                 else L.pull = lead;
             }
             else { L.planted = false; L.pull = Vector3.zero; }
-            Vector3 shift = (want - ball) + L.pull;
-            if (shift.sqrMagnitude < 1e-10f) continue;
-            TwoBone(L.upper, L.lower, L.paw, wrist + shift);
+            // the sole lies along the ground while the paw is down, and lets go of it as it lifts
+            if (uneven) pawRot = Quaternion.Slerp(Quaternion.identity, Quaternion.FromToRotation(up, L.normal), 1f - Mathf.Clamp01(h / (0.12f * hipHeight))) * pawRot;
+            // The wrist goes to where the ball of the paw comes out right AFTER the paw has been given its own turn back.
+            // (Moving the wrist by the ball's error was only right while nothing had tipped the body.)
+            Vector3 ballFromWrist = pawRot * Quaternion.Inverse(L.paw.rotation) * (L.toe.position - L.paw.position);
+            TwoBone(L.upper, L.lower, L.paw, want + L.pull - ballFromWrist);
             L.paw.rotation = pawRot;                                                            // the paw keeps the turn the clip gave it
         }
 

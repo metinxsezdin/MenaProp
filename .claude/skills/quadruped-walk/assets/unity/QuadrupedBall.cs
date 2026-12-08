@@ -8,6 +8,8 @@ using UnityEngine.InputSystem;
 public class QuadrupedBall : MonoBehaviour
 {
     public float groundY = 0f; public float keySpeed = 2.5f;
+    [Tooltip("Layers of uneven ground to lie on. Nothing = flat ground at groundY.")]
+    public LayerMask groundMask = 0;
     void Update()
     {
         Camera cam = Camera.main; if (!cam) return;
@@ -24,13 +26,15 @@ public class QuadrupedBall : MonoBehaviour
         if (held)
         {
             Ray ray = cam.ScreenPointToRay(ptr); float t = (groundY - ray.origin.y) / (Mathf.Abs(ray.direction.y) < 1e-5f ? -1e-5f : ray.direction.y);
-            if (t > 0f && t < 500f) p = ray.origin + ray.direction * t;
+            if (groundMask.value != 0) { if (Physics.Raycast(ray, out RaycastHit h, 500f, groundMask)) p = h.point; }
+            else if (t > 0f && t < 500f) p = ray.origin + ray.direction * t;
         }
         if (keys.sqrMagnitude > 0f)
         {
             Vector3 f = cam.transform.forward; f.y = 0; f.Normalize(); Vector3 s = cam.transform.right; s.y = 0; s.Normalize();
             p += (s * keys.x + f * keys.y) * keySpeed * Time.deltaTime;
         }
-        p.y = groundY + r; transform.position = p;
+        float y = groundY; if (groundMask.value != 0 && Physics.Raycast(new Vector3(p.x, p.y + 20f, p.z), Vector3.down, out RaycastHit g, 100f, groundMask)) y = g.point.y;
+        p.y = y + r; transform.position = p;
     }
 }

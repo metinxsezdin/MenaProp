@@ -100,9 +100,30 @@ public static class QuadrupedDemoBuilder
         return ground;
     }
 
-    [MenuItem("MenaProp/Quadruped/Build chase scene")]
-    public static void BuildChase()
+    /// Height of the hills scene: rolling ground (slopes to about 20 degrees) with small bumps on it, flat where the animal starts.
+    public static float HillHeight(float x, float z)
     {
+        float hills = 0.42f * Mathf.Sin(x * 0.62f + 0.7f) * Mathf.Cos(z * 0.55f - 0.4f) + 0.22f * Mathf.Sin(x * 0.31f - z * 0.83f + 2f);
+        float bumps = 0.10f * (Mathf.PerlinNoise(x * 1.1f + 40f, z * 1.1f + 40f) - 0.5f);
+        return (hills + bumps) * Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.8f, 3f, Mathf.Sqrt(x * x + z * z)));
+    }
+    static void Hills()
+    {
+        var g = Ground(); const int N = 240; const float S = 0.25f; var v = new Vector3[(N + 1) * (N + 1)]; var uv = new Vector2[v.Length]; var t = new int[N * N * 6];
+        for (int j = 0; j <= N; j++) for (int i = 0; i <= N; i++) { float x = (i - N / 2) * S, z = (j - N / 2) * S; v[j * (N + 1) + i] = new Vector3(x, HillHeight(x, z), z); uv[j * (N + 1) + i] = new Vector2(x, z) * 0.5f; }
+        for (int j = 0, k = 0; j < N; j++) for (int i = 0; i < N; i++) { int a = j * (N + 1) + i, b = a + N + 1; t[k++] = a; t[k++] = b; t[k++] = a + 1; t[k++] = a + 1; t[k++] = b; t[k++] = b + 1; }
+        var m = new Mesh { name = "Hills", indexFormat = IndexFormat.UInt32, vertices = v, uv = uv, triangles = t }; m.RecalculateNormals(); m.RecalculateBounds();
+        AssetDatabase.CreateAsset(m, DIR + "/Hills.asset"); g.transform.localScale = Vector3.one; g.GetComponent<MeshFilter>().sharedMesh = m; g.GetComponent<MeshCollider>().sharedMesh = m;
+        var gm = g.GetComponent<Renderer>().sharedMaterial; var hm = Mat("HillsGround", Color.white, (Texture2D)gm.mainTexture); g.GetComponent<Renderer>().sharedMaterial = hm;
+    }
+
+    [MenuItem("MenaProp/Quadruped/Build chase scene")]
+    public static void BuildChase() { BuildChase(false); }
+    [MenuItem("MenaProp/Quadruped/Build hills scene")]
+    public static void BuildHills() { BuildChase(true); }
+    static void BuildChase(bool hills)
+    {
+        string SCENE = hills ? "FoxHills" : "FoxChase";
         string walkPath = Model("walk"), pouncePath = Model("pounce_stand"), trotPath = Model("trot"), sitPath = Model("sit");
         if (walkPath == null || pouncePath == null || trotPath == null || sitPath == null) { Say("need FBX named *walk*, *trot*, *pounce_stand* and *sit* under Assets"); return; }
         if (!AssetDatabase.IsValidFolder(DIR)) AssetDatabase.CreateFolder("Assets", "QuadrupedDemo");
@@ -141,24 +162,24 @@ public static class QuadrupedDemoBuilder
         var toSit = sPounce.AddTransition(sSit); toSit.hasExitTime = false; toSit.hasFixedDuration = true; toSit.duration = 0.3f; toSit.AddCondition(AnimatorConditionMode.If, 0, "Sit");
         var up = sSit.AddTransition(sWalk); up.hasExitTime = false; up.hasFixedDuration = true; up.duration = 0.35f; up.AddCondition(AnimatorConditionMode.If, 0, "Walk");
 
-        var scene = EditorSceneManager.NewScene(NewSceneSetup.DefaultGameObjects, NewSceneMode.Single); Ground();
+        var scene = EditorSceneManager.NewScene(NewSceneSetup.DefaultGameObjects, NewSceneMode.Single); if (hills) Hills(); else Ground();
         var fox = (GameObject)PrefabUtility.InstantiatePrefab(AssetDatabase.LoadAssetAtPath<GameObject>(walkPath)); fox.name = "Fox";
         var anim = fox.GetComponent<Animator>(); if (!anim) anim = fox.AddComponent<Animator>();
         anim.runtimeAnimatorController = ctrl; anim.applyRootMotion = false; anim.cullingMode = AnimatorCullingMode.AlwaysAnimate;
-        var rig = fox.AddComponent<QuadrupedRig>(); rig.rootFromPaws = true; rig.footLock = true; rig.lookSpeed = 120f; rig.lookMaxAngle = 70f; rig.maxPull = 0.4f; rig.Bind();
+        var rig = fox.AddComponent<QuadrupedRig>(); rig.rootFromPaws = true; rig.footLock = true; rig.lookSpeed = 120f; rig.lookMaxAngle = 70f; rig.maxPull = 0.4f; if (hills) rig.groundMask = 1; rig.Bind();
         Vector3 f = rig.Facing, side = Vector3.Cross(Vector3.up, f); float hip = rig.HipHeight;
         var ball = GameObject.CreatePrimitive(PrimitiveType.Sphere); ball.name = "Ball"; ball.transform.localScale = Vector3.one * 0.22f * hip;
         Object.DestroyImmediate(ball.GetComponent<Collider>()); ball.GetComponent<Renderer>().sharedMaterial = Mat("Ball", new Color(0.9f, 0.25f, 0.15f));
-        ball.AddComponent<QuadrupedBall>(); ball.transform.position = f * (4.5f * hip) + side * (2.0f * hip) + Vector3.up * 0.11f * hip;
+        var bl = ball.AddComponent<QuadrupedBall>(); if (hills) bl.groundMask = 1; ball.transform.position = f * (4.5f * hip) + side * (2.0f * hip) + Vector3.up * 0.11f * hip;
         var idle = fox.AddComponent<QuadrupedIdle>(); idle.rig = rig; idle.weight = 0f; idle.Bind();
         var drv = fox.AddComponent<QuadrupedChaseDriver>(); drv.animator = anim; drv.rig = rig; drv.idle = idle; drv.target = ball.transform;
         var cam = Camera.main; var fc = cam.gameObject.AddComponent<QuadrupedFollowCam>(); fc.target = fox.transform; fc.lag = 0.6f;
         fc.offset = -f * (7.5f * hip) + Vector3.up * (5.0f * hip) + side * (2.0f * hip);
         cam.transform.position = fox.transform.position + fc.offset; cam.transform.LookAt(fox.transform.position + f * (1.5f * hip)); cam.fieldOfView = 50f;
-        EditorSceneManager.SaveScene(scene, DIR + "/FoxChase.unity");
-        var list = EditorBuildSettings.scenes.Where(x => !x.path.EndsWith("FoxChase.unity")).ToList(); list.Add(new EditorBuildSettingsScene(DIR + "/FoxChase.unity", true));
+        EditorSceneManager.SaveScene(scene, DIR + "/" + SCENE + ".unity");
+        var list = EditorBuildSettings.scenes.Where(x => !x.path.EndsWith(SCENE + ".unity")).ToList(); list.Add(new EditorBuildSettingsScene(DIR + "/" + SCENE + ".unity", true));
         EditorBuildSettings.scenes = list.ToArray(); AssetDatabase.SaveAssets();
-        Say("scene saved: " + DIR + "/FoxChase.unity (press Play; hold the left mouse button in the Game view to move the ball, or use the arrow keys)");
+        Say("scene saved: " + DIR + "/" + SCENE + ".unity (press Play; hold the left mouse button in the Game view to move the ball, or use the arrow keys)");
     }
 
     // Steps the chase scene by hand with the ball put in three places, and measures it.
@@ -251,6 +272,37 @@ public static class QuadrupedDemoBuilder
         }
         EditorSceneManager.OpenScene(DIR + "/FoxChase.unity");
         Finish(0, "chase_test.txt");
+    }
+
+    // The hills: the ball is led round over them; how well do paws and body keep to the ground?
+    public static void BuildHillsAndTest()
+    {
+        BuildHills(); Physics.SyncTransforms();
+        var fox = GameObject.Find("Fox"); if (!fox) { Finish(1, "hills_test.txt"); return; }
+        var anim = fox.GetComponent<Animator>(); var rig = fox.GetComponent<QuadrupedRig>(); var drv = fox.GetComponent<QuadrupedChaseDriver>(); var idl = fox.GetComponent<QuadrupedIdle>(); var ball = GameObject.Find("Ball").transform;
+        Transform hipsT = fox.GetComponentsInChildren<Transform>().First(x => x.name == "hips"), chestT = fox.GetComponentsInChildren<Transform>().First(x => x.name == "spine_c");
+        anim.Rebind(); anim.Update(0f); rig.Bind(); drv.state = "walk"; float hip = rig.HipHeight, dt = 1f / 30f, slope = 0f, slide = 0f, tiltErr = 0f, jolt = 0f, lastY = 0f, lastV = 0f; int n = 0, tn = 0, pounced = 0;
+        var off = new List<float>(); var last = rig.legs.Select(l => l.toe.position).ToArray(); var was = new bool[4]; var missed = new List<float>(); bool bad = false; var joltAll = new List<float>(); string worst = ""; float worstOff = 0f, basePitch = 0f; int bn = 0;
+        for (int i = 0; i < 30 * 60; i++)
+        {
+            // 0-40 s the ball keeps ahead on a wide figure of eight, then it lies still on a slope for the pounce and the sit
+            float a = Mathf.Min(i, 1200) * dt * 0.13f; Vector3 b = new Vector3(9f * Mathf.Sin(a * 2f + 0.6f), 0f, 9f * Mathf.Sin(a + 0.3f)) * 1.2f; b.y = HillHeight(b.x, b.z) + 0.11f * hip; ball.position = b;
+            anim.Update(dt); drv.Step(dt); idl.Apply(dt); rig.Solve(dt); if (float.IsNaN(fox.transform.position.x)) { bad = true; break; }
+            for (int k = 0; k < 4; k++)
+            {
+                var L = rig.legs[k]; Vector3 p = L.toe.position, d = p - last[k]; d.y = 0; float o = p.y - HillHeight(p.x, p.z) - L.restBall;
+                if (i > 60 && L.planted && was[k] && drv.state == "walk") { off.Add(o); slide = Mathf.Max(slide, d.magnitude); if (Mathf.Abs(o) > Mathf.Abs(worstOff)) { worstOff = o; worst = L.name + " at " + (i * dt).ToString("0.0") + " s"; } }
+                last[k] = p; was[k] = L.planted;
+            }
+            Vector3 f = rig.Facing, r = fox.transform.position, f1 = r + f * 0.55f * hip, r1 = r - f * 0.45f * hip; float ground = Mathf.Atan2(HillHeight(f1.x, f1.z) - HillHeight(r1.x, r1.z), hip) * Mathf.Rad2Deg;
+            Vector3 bd = chestT.position - hipsT.position; float body = Mathf.Atan2(bd.y, new Vector2(bd.x, bd.z).magnitude) * Mathf.Rad2Deg; if (i > 5 && i < 25) { basePitch += body; bn++; }
+            if (i > 60 && drv.state == "walk") { slope = Mathf.Max(slope, Mathf.Abs(ground)); tiltErr += Mathf.Abs(body - basePitch / bn - ground); tn++; float y = hipsT.position.y, v = (y - lastY) / dt; if (n++ > 1) joltAll.Add(Mathf.Abs(v - lastV) / dt); lastY = y; lastV = v; } else n = 0;
+            if (drv.pounces > pounced && drv.lastMiss >= 0f) { pounced = drv.pounces; missed.Add(drv.lastMiss); }
+        }
+        off.Sort(); joltAll.Sort(); jolt = joltAll.Count > 0 ? joltAll[(int)(joltAll.Count * 0.95f)] : 0f;
+        Say("HILLS " + (bad ? "NaN! " : "") + "steepest under the body " + slope.ToString("0") + " deg | planted paws against the ground (cm): lowest 2% " + (off[(int)(off.Count * 0.02f)] * 100).ToString("0.0") + ", middle " + (off[off.Count / 2] * 100).ToString("0.0") + ", highest 2% " + (off[(int)(off.Count * 0.98f)] * 100).ToString("0.0") + ", worst " + (worstOff * 100).ToString("0.0") + " (" + worst + ")");
+        Say("HILLS planted paws slide at most " + (slide * 100).ToString("0.00") + " cm/frame | body against the slope: " + (tiltErr / Mathf.Max(1, tn)).ToString("0.0") + " deg off on average | pelvis acceleration up-down, 95%: " + jolt.ToString("0.0") + " m/s2 | pounces landed " + missed.Count + ": " + string.Join(", ", missed.Select(x => (x * 100).ToString("0") + " cm")) + " | ends in " + drv.state + ", pelvis " + ((hipsT.position.y - HillHeight(hipsT.position.x, hipsT.position.z)) * 100).ToString("0") + " cm above the ground");
+        EditorSceneManager.OpenScene(DIR + "/FoxHills.unity"); Finish(0, "hills_test.txt");
     }
 
     // Opens the demo scene (for starting the editor straight into it: -executeMethod QuadrupedDemoBuilder.OpenDemo).

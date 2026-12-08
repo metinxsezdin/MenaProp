@@ -513,6 +513,16 @@ et al. 2011, simulated dog). No source gave degrees for a fox; the numbers here 
   at 60 degrees a second on four planted paws. It now gives up the pounce (`giveUpAngle`) and walks after the ball.
 Filming this in batch mode: set `forceMatrixRecalculationPerRender` on the SkinnedMeshRenderer. Without it every picture
 of a stepped loop shows the skin of an earlier frame on a root that moves, and a bent back or a turned head is invisible.
+**Uneven ground** (`groundMask` on the rig and the ball; menu "Build hills scene"; `BuildHillsAndTest`). Putting only the
+paws on the surface was not enough: the body stayed at its flat height and planted paws ended up to 54 cm under a hill.
+- The body takes its height and its slope from rays under two fixed places of the trunk, never under the paws: those
+  swing, and the body would nod with every step. It tips about its own height, not about the ground.
+- The pelvis drops by what the deepest PLANTED paw needs beyond that slope; the sole lies along the surface while down.
+- The wrist target is worked out from the paw's final turn. Moving the wrist by the ball's error is wrong as soon as
+  anything tips the body; with it the paws also stand still in the idle (0.29 cm -> 0.00).
+Fox on hills with slopes to 20 degrees: planted paws -0.4 to +2.5 cm from the ground (2-98 %), body 1.3 degrees off the
+slope. Open: a planted paw slides 1.6 cm in the worst frame, and seated on a slope the rump is 7 cm lower than on the
+flat. Not tried: steps, stairs, slopes over 20 degrees.
 "The front paws are in the air while it sits": two faults behind one symptom.
 - Anything layered on the Animator's pose (the idle's breath tips the chest one degree) moves the paws with it - 1.5 cm
   up and down at the front paws. The overlay now calls `QuadrupedRig.BeginOverlay()` first; the rig then knows where

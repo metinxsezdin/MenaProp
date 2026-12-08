@@ -77,6 +77,7 @@ Details and numbers: `workflow.md`, "In Unity: corrections at run time".
 | A paw drags round a sharp turn | Short steps lifted the paw 2.5 cm, under the height that counts as lifted, so the lock never opened | `stepLift`, `turnLead`, and the body waits for a paw at its limit (`TurnStrain`) |
 | "The front paws are in the air while it sits" | The idle moved the paws with the chest; one dip in the pounce spoiled the learnt standing height | `BeginOverlay()` before anything is layered on; standing height = lowest of the last 2.5 s |
 | "Is the head too far back?" (sitting) | The neck stood straight up, skull 14 cm behind the front paws | Neck 36 / head 6 in the sit clip: skull over the paws |
+| Paws under or over the ground on hills | `groundMask` is empty, or the ground has no collider on that layer | Set it on the rig (and on the ball); the body then follows height and slope by itself |
 | A changed script default does nothing | The scene holds the old value | Build the scene again from the menu |
 | Test pictures show a straight back and the same leg pose in every frame | The skin is not updated inside one stepped loop | `forceMatrixRecalculationPerRender = true` on the SkinnedMeshRenderer |
 
