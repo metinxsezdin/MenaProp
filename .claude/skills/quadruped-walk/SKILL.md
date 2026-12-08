@@ -31,6 +31,25 @@ Read the reference file for the stage you are in; do not load them all up front.
 | Something looks wrong, or the user names a fault | `references/troubleshooting.md` |
 | Judging whether a walk is right at all (gait, weight, overlap) | `references/animation-checklist.md` |
 
+## Starter kit: the fox
+
+A finished animal ships with the skill, so nobody starts from nothing (and nothing is paid for to try it):
+
+- `assets/fox/rig.blend` - the fox, mesh and 31-bone rig (three neck bones, rigid skull). `assets/fox/mesh.blend` is
+  the mesh before rigging, `assets/joints_fox_example.json` the joints it was built from.
+- `assets/fox/ref_walk.mp4`, `ref_trot.mp4`, `ref_pounce.mp4`, `ref_pounce_4cam.mp4` - the reference clips its
+  animations were matched against.
+- The params and clip JSON files in `assets/` are the animations themselves. FBX files are not in the repository;
+  one command builds all five (walk, trot, pounce from a stand, pounce out of the trot, sit) in half a minute:
+
+  `python scripts/build_fox_clips.py <out_dir> [--unity <UnityProject>]`
+
+  With `--unity` it also copies the FBX and the run-time scripts into the project; then menu
+  MenaProp > Quadruped > Build chase scene, and Play. `references/workflow.md` ("In Unity") says what the scripts do.
+
+Use it to learn the route on something that works, to try a change to a script (rebuild, compare), or as the animal
+when the user only wants the Unity side.
+
 ## The route
 
 1. **Reference clip.** A side-view walk cycle, animal facing left, plain backdrop, walking in place. If there is
