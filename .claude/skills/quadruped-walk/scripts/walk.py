@@ -52,6 +52,7 @@ if len(ARGS) > 3:
 
 bpy.ops.wm.open_mainfile(filepath=rig_blend)
 rig = bpy.data.objects["LionRig"]; mesh = bpy.data.objects["Lion"]
+NECK = sorted(b.name for b in rig.data.bones if b.name == "neck" or b.name.startswith("neck_"))
 if rig.animation_data: rig.animation_data.action = None
 for pb in rig.pose.bones:
     pb.rotation_mode = "QUATERNION"; pb.rotation_quaternion = (1, 0, 0, 0); pb.location = (0, 0, 0)
@@ -187,7 +188,8 @@ for f in range(1, N + 1):
     for side in ("left", "right"):
         set_rot(f"arm_{side}_shoulder", f, (Y, P["scap_amp"] * C(t, touchdown(f"arm_{side}") + 0.5) + P["scap_off"]))
     nod = P["nod"] * C(t, touchdown("arm_left") + 0.10, 2)
-    set_rot("neck", f, (Y, P["neck"] + nod - 0.5 * pitch), (Z, -0.65 * yaw_s), (X, -0.6 * roll_s))
+    for nm in NECK:                                      # a neck in several bones shares the angles
+        set_rot(nm, f, (Y, (P["neck"] + nod - 0.5 * pitch) / len(NECK)), (Z, -0.65 * yaw_s / len(NECK)), (X, -0.6 * roll_s / len(NECK)))
     set_rot("head", f, (Y, P["head"] - 0.7 * nod), (Z, -0.35 * yaw_s), (X, -0.4 * roll_s))
     for i, n in enumerate(["tail_a", "tail_b", "tail_c", "tail_d", "tail_e"]):
         lag = 0.09 * (i + 1)
@@ -209,7 +211,8 @@ if P.get("head_z") is not None:
             z = (rig.matrix_world @ hb.tail).z
             want = P["head_z"] + P.get("head_bob", 0.0) * C(t, P.get("head_phase", 0.0), 2)
             d = math.degrees(math.atan2(z - want, L))
-            nk.rotation_quaternion = nk.rotation_quaternion @ local_q(nk, Y, d); nk.keyframe_insert("rotation_quaternion", frame=f)
+            for nm in NECK:
+                nb = rig.pose.bones[nm]; nb.rotation_quaternion = nb.rotation_quaternion @ local_q(nb, Y, d / len(NECK)); nb.keyframe_insert("rotation_quaternion", frame=f)
 
 scn.frame_start, scn.frame_end = 1, N
 bpy.ops.object.select_all(action="DESELECT"); rig.select_set(True); bpy.context.view_layer.objects.active = rig

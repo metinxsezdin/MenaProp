@@ -1,6 +1,6 @@
 ---
 name: quadruped-walk
-description: Take a four-legged animal or creature (lion, wolf, horse, dragon on four legs...) from a generated mesh to a rigged, weight-cleaned, hand-keyed walk or trot cycle in Blender, matched against a reference walk clip and exported as FBX for Unity. Use this whenever the user asks to rig or animate a quadruped or creature, wants a walk cycle or locomotion clip for an animal, asks what pose a character model must be generated in, wants our animation compared with or matched to a reference video, or complains about a creature rig ("stiff walk", "bones are wrong", "weights are off", "the wrist does not fold", "the shoulder slides", "the legs click", "the paws float", "the head bobs"). Also use it before generating any animal model with Tripo, because the pose rules decide whether the rig can work at all. Not for props with moving parts (that is rig-prop) and not for two-legged humanoids.
+description: Take a four-legged animal or creature (lion, wolf, horse, dragon on four legs...) from a generated mesh to a rigged, weight-cleaned, hand-keyed walk or trot cycle, or a one-off action such as a jump or a pounce, in Blender, matched against a reference walk clip and exported as FBX for Unity. Use this whenever the user asks to rig or animate a quadruped or creature, wants a walk cycle or locomotion clip for an animal, asks what pose a character model must be generated in, wants our animation compared with or matched to a reference video, or complains about a creature rig ("stiff walk", "bones are wrong", "weights are off", "the wrist does not fold", "the shoulder slides", "the legs click", "the paws float", "the head bobs"). Also use it before generating any animal model with Tripo, because the pose rules decide whether the rig can work at all. Not for props with moving parts (that is rig-prop) and not for two-legged humanoids.
 ---
 
 # Quadruped: model, rig, walk cycle, match to a reference
@@ -27,7 +27,7 @@ Read the reference file for the stage you are in; do not load them all up front.
 | Stage | Read |
 | --- | --- |
 | Before generating a model, or judging one | `references/model.md` |
-| Rigging, animating, matching | `references/workflow.md` |
+| Rigging, animating, matching (cycles, and one-off actions: jump, pounce, sit) | `references/workflow.md` |
 | Something looks wrong, or the user names a fault | `references/troubleshooting.md` |
 | Judging whether a walk is right at all (gait, weight, overlap) | `references/animation-checklist.md` |
 

@@ -30,7 +30,8 @@ One side only; the builder mirrors it.
 | Key | Points | Where |
 | --- | --- | --- |
 | `spine` | 5 x [x, z] | hips head, hips tail, then the tails of spine_a, b, c. A few cm under the back line, not mid-body |
-| `neck` | 2 x [x, z] | head base, nose-side end of the head |
+| `neck` | 2 or more x [x, z] | (mid-neck points,) head base, nose-side end of the head |
+| `neck_base` | [x, z] | where the neck leaves the trunk (optional, see below) |
 | `tail` | 6 x [x, z] | along the tail's centre from root to tip |
 | `arm` | 6 x [x, y, z] | shoulder-blade top, point of shoulder, elbow, wrist, paw ball, toe tip |
 | `leg` | 5 x [x, y, z] | hip, knee, hock, paw ball, toe tip |
@@ -50,10 +51,25 @@ Where the joints really are (each of these was wrong once):
   high made the paw bone too long and the whole hind leg miss the reference.
 - **Knee**: front of the thigh where it meets the belly line.
 - **Toes**: along the paw. If the paws turn out, so do the toe bones.
+- **Neck**: with two `neck` points and no `neck_base` it is one bone from the end of the spine, at the top of the
+  withers, to the skull. That is enough for a walk's nod and wrong for anything that lowers the head: it hinges on
+  the back line, the nape stretches like dough, mane and throat fold into the chest, and the head swings down and back
+  under the chest instead of reaching forward. Give `neck_base` (on the neck's centre line where it leaves the trunk:
+  a little in front of the shoulder-blade top and about a third of the chest's depth below the withers; fox
+  `[0.42, 0.72]` with the withers at z 0.90) and one or two mid-neck points before the head base (fox: two, evenly
+  spaced, three neck bones). The scripts share a "neck" angle equally between the bones, so clips and walk parameters
+  do not change. Fox, same pounce clip refitted: nape no longer stretched, tracked head points 12 -> 6 cm from ours
+  while sniffing, overlap 0.847 -> 0.853; walk 0.841 -> 0.846 and trot 0.827 -> 0.832 with their old parameters.
 
 Weight options in the same file (leave them as in the example unless a picture says otherwise):
 `arm_masks` (shoulder muscle follows the upper arm), `arm_front` (how far forward that reaches; -0.05 keeps it behind
 the point of shoulder), `elbow_tip`, `elbow_r`, `elbow_w`, `mask_soft`, `smooth_regions`.
+
+`spatial_smooth` (`[{"x": [0.18, 0.64], "z": [0.50, 1.15], "r": 0.05, "repeat": 2}]`): a generated mesh is often
+several shells pushed into each other - mane tufts over the neck, a ruff lying on the back. Weight smoothing runs
+along edges and never crosses from one shell to the one under it, so when the neck bends the ruff's edge lifts off and
+a hole opens. Inside the box this gives every vertex the average weights of all vertices within `r` metres, whichever
+shell they are on. Use it over the neck and mane of any furred animal.
 
 ## 4. Build the rig
 
@@ -92,6 +108,10 @@ on the nose, and expect head and tail not to overlap.
 On a mid-grey backdrop the lit parts of the animal are brighter than the backdrop and the plain "darker than" mask
 loses half the body: `--diff` (it writes `"mode": "diff"`, `"dark": 10` into the calibration) counts anything that
 differs and fills the holes. A light backdrop needs neither.
+
+**Masks.** If BEN2 is on the machine (MenaProp's cut-out feature installs it), run `ref_masks.py` once and put
+`"masks"` in the calibration: it gives the outline itself, with no shadow, no holes and whole paws, at any backdrop.
+The thresholds above are the fallback, and each of them costs something (a sliver under the paws, an eaten toe).
 
 ## 6. Read the gait from the reference
 
@@ -208,11 +228,129 @@ PY S/refmatch.py head W/ref W/match W/calib.json 80
 - `pops` lists degrees turned per frame. Smooth: `4 6 5 5 5 4`. Click: `15 3 14 4`.
 - Compare where the wrist IS, not only how far it is folded: read the wrist's position off three or four close-up
   reference frames after lift-off and print ours for the same frames from the `joints2d.py` JSON.
+- `refmatch.py diff` is the picture to read first: RED where the reference is and we are not, GREEN where we are and
+  the reference is not, grey where both are. A half-transparent overlay hides exactly these (blue on grey reads as
+  "about the same"). Red at one end and green at the other = shifted; red all round = the reference is bigger there
+  (a generated animal stretches its tail, neck and legs when it leaps, and a rig cannot follow); a green band along
+  the back with a red one along the belly = the spine should sag. It also prints the size and place of each.
 - Also put our render and the reference side by side at the same frames, zoomed on one leg pair. The user sees
   faults there that the overlap number hides (a sliding shoulder, a spiky elbow).
 
 Change one thing at a time and keep it only if a number or a picture improves. Two plausible tweaks made the lion's
 front legs worse (0.70 to 0.66) and were taken back.
+
+## One-off actions: jump, pounce, sit, lie down
+
+`walk.py` only makes cycles. Anything that does not repeat is keyed pose to pose with `pose_clip.py` and then fitted
+to the reference automatically. The fox's mousing pounce (stand, listen, sink back, leap, dive, pin, stand up) went
+from a first hand-read 0.63 overlap to 0.79 this way in one afternoon.
+
+```bash
+BP S/ref_masks.py W/ref W/masks                       # BEN2 cut-outs, once (BP = a Python with onnxruntime, see the script)
+PY S/refmatch.py calib W/ref <stand_frame> W/calib.json --mesh-height <z>     # then add "masks": "W/masks" to calib.json
+PY S/refmatch.py grid  W/ref W/calib.json W/grid.jpg 30 44 56 64              # key frames with world x / z drawn on them
+B  S/pose_clip.py -- W/rig.blend W pounce W/clip.json
+B  S/fit_pose.py  -- W/rig.blend W/clip.json W/calib.json W/clip_fit.json --legs --scap --lam 0.3 --first-free
+B  S/pose_clip.py -- W/rig.blend W pounce W/clip_fit.json
+B  S/match_cam.py -- W/pounce.blend W/match W/calib.json 1 <frames>
+PY S/refmatch.py iou W/ref W/match W/calib.json <frames>
+B  S/render_clip.py -- W/pounce.blend W/solo          # side and three-quarter, camera wide enough for the travel
+```
+
+1. **Prompt the clip** as one continuous action with a standing start, the animal small in the frame (a quarter of
+   the width) so the whole arc stays in view, and say where it starts and lands. Set `start` in the calibration to a
+   frame where it still stands.
+2. **Pick 20 or so key frames**: every pose change, and every paw touch-down and lift-off. Read off the grid picture
+   only what is exact and small in number: where each toe tip is (x, z), how the paw is angled, and roughly where the
+   pelvis is. Write them as a table (`assets/clip_fox_pounce_reference_match.json` is the fox's).
+3. **Let `fit_pose.py` do the body.** It moves pelvis, spine, neck, head and tail (and with `--legs` the lifted
+   paws, and the angle of the planted ones) at each key until our outline overlaps the reference's, with a price on paws the leg cannot reach and on
+   the head flipping from key to key. 22 keys take 40 seconds.
+4. Bake, measure, look at `refmatch.py diff --frames <the keys>`. `pose_clip.py` prints how far each wrist / hock ended from its
+   target: above a centimetre the leg could not reach and the pose is not what was fitted.
+
+5. **Then check what overlap cannot see**, on both sides of the animal: `pawheight.py` (planted paws at 0, none
+   below the ground), `pops.py` and `pops.py ... right` (no single-frame flips outside the launch; the worst ones on
+   the fox were on the far side), the toe tips of planted paws not sliding, and the pelvis and chest not wandering
+   while paws are planted. The first fitted pounce scored 0.80 with paws 6-8 cm under the ground for a hundred frames
+   and a body wobbling 4 cm between keys; nobody had measured either.
+6. Rules that came out of fixing it:
+   - A planted paw keeps its toes flat; only the pastern angle is fitted.
+   - Do not copy the reference's contact point at push-off: a real paw rolls, a rigid toe then slides. Keep the toe tip
+     where it is and lift the paw a little earlier.
+   - Keep a lifted paw on ONE smooth path through a fast move. Letting the fit nudge it 5 cm one way at one key and
+     5 cm the other way at the next whipped the upper arm round 55-70 degrees in a frame; putting the paw back on the
+     path read off the frames brought that to 20.
+   - The leg IK has no pole target: the elbow flips when the wrist target comes close to the shoulder (a paw unfolding
+     90 degrees in 3 frames while travelling 50 cm). Spread that unfolding over more frames, and remove paw entries
+     the fit added at keys where the clip had none.
+   - Read the steps before and after the action as carefully as the action: the fox's rise had three small steps
+     (near front, near hind, far front), not the one first read by eye.
+
+### More than one camera
+
+A side view says nothing about how wide the legs go or how the spine and tail swing. Ask the video model for one clip
+split into a 2 by 2 grid of fixed orthographic cameras showing the same action (side, front, three-quarter worked on
+MiniMax H3 and were in sync to the frame; the top-down panel came out frozen - check each panel with the motion-energy
+correlation before using it). Then:
+
+```bash
+# cut each panel into its own frame folder (paint over the grid lines), BEN2 masks for each
+PY S/refmatch.py calib ...                                   # the side panel, as always
+B  S/view_calib.py -- W/rig.blend W/masks_front 0 W/calib_front.json --az 90 --el 0
+B  S/view_calib.py -- W/rig.blend W/masks_q     0 W/calib_q.json     --az 45 --el 20
+# in the side calibration: "views": ["W/calib_front.json", "W/calib_q.json"]
+B  S/fit_pose.py -- W/rig.blend W/clip.json W/calib_side.json W/clip_fit.json --scap --lam 0.3 --passes 2
+B  S/match_cam.py -- W/clip.blend W/m_front W/calib_front.json 1 <frames>      # any camera renders the same way
+```
+
+`view_calib.py` finds each camera's angle, scale and place from the standing frame (fox: front 0.95, three-quarter
+0.91 overlap; the three scales agreed within 4 %). `fit_pose.py` then scores every pose in all cameras at once. The
+fox's four-view pounce: side 0.63 -> 0.81, front 0.85 -> 0.89, three-quarter 0.72 -> 0.83.
+
+### Part by part
+
+`match_cam.py ... --parts` renders each body part in its own colour (from the bone each vertex follows);
+`refmatch.py parts` gives every reference pixel the part of the nearest pixel of ours and scores each part alone.
+One low part among high ones is the part to fix: on the fox the trunk was 0.91 and the head 0.72 (0.42 while it
+sniffed the ground - the neck limit in the fit was too tight). The whole-animal number had hidden it.
+
+A generated animal stretches when it leaps (the fox's body was a fifth longer in the dive, its tail longer still): a
+rigid rig will be short at the nose and the tail tip in those frames. That is the clip, not the fit.
+
+### Tracked points
+
+An outline says where the animal's edge is, not which part is where inside it. A point tracker follows spots on the
+skin through the reference; `fit_pose.py` then also pays for every spot its own vertex is away from.
+
+```bash
+# per camera: choose visible vertices in the rest pose, follow them through the clip
+B  S/track_points.py -- W/rig.blend W/calib_side.json W/queries_side.json --n 50
+PY S/track_run.py W/ref_side W/queries_side.json W/tracks_side.json --repo <track_on> --ckpt <checkpoint>       --config <track_on>/config/test_dinov2.yaml --masks W/masks_side
+# in that camera's calib.json: "tracks": "W/tracks_side.json"   (each camera its own)
+B  S/fit_pose.py -- W/rig.blend W/clip.json W/calib_side.json W/clip_fit.json --scap --lam 0.3 --passes 2 --tracks 4
+```
+
+The tracker is Track-On (`track_run.py` says where to get it and what it needs; the ungated Track-On2 / DINOv2 is the
+one tested, Track-On-R needs a gated DINOv3 backbone). It is a one-time setup of about 200 MB; ask before downloading.
+
+What it gave on the fox's three-camera pounce (50 points per camera):
+- The points held: 97 % of point-frames counted in the side view, 76 % three-quarter, 60 % front (in the front view
+  half the body is hidden behind the head). At the rest frame they sit 0.1-3 cm from their vertices, and they come back
+  to 1-4 cm when the fox stands again.
+- `--tracks 1` changed nothing: one centimetre of mean distance is then worth one point of overlap, and a head that
+  is 10 cm off is 6 of 150 points. `--tracks 4` moved the trunk and tail onto their spots (side view: trunk 4.9 ->
+  2.5 cm while listening and 6.8 -> 3.6 cm in the leap, tail 6.8 -> 3.3 and 13 -> 9 cm) and the overlap went up a
+  little with it (mean of three cameras 0.841 -> 0.847).
+- The residuals are the useful part even where the fit cannot follow. `FIT ... tracks N cm` per key, and a picture of
+  tracked spot against own vertex, showed in one look what the outline numbers never did: while sniffing, the
+  reference's head is 10-20 cm further forward than the rig's, in all three cameras (and it stayed: 10 -> 12 cm). No pose of pelvis, spine, neck
+  and head closed it (the tracks alone, at fifty times the weight, landed in the same place). That is the sign that the
+  RIG is wrong there, not the fit and not the clip: the neck was one bone hinged at the withers. With a three-bone
+  neck from a proper base (workflow 3) the same fit brought the head points to 6 cm.
+- A track on a part the camera loses (hind legs behind the body in the front view during the leap) wanders 40-70 cm
+  and still reports itself visible. Past 12 cm a point pulls only a fifth as hard, which is what keeps these harmless;
+  read the per-part residuals before trusting a camera.
 
 ## 9. Videos
 

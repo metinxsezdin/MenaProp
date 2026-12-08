@@ -28,6 +28,8 @@ problems were met. "Measured by" says how to confirm it instead of guessing.
 | Only the paw flips, low down | Wrist joint on top of the paw | Wrist at about 40 % of elbow height |
 | "The lower hind legs do not rotate right" | Hock joint 4 cm too high, and the hind leg was animated flat-footed | Hock on the rear-most point of the leg; hind stance and swing rewritten from the reference (see workflow 7) |
 | Hind paw curls into a hook when the toes fold; only its tip turns | The paw-ball joint sat in the middle of the paw pad (5 cm ahead of the leg), so the toe bone held only the front half of the paw. Seen when the hind toes were let hang limp (fox) | Ball joint where the paw meets the leg: x at the leg column's middle (PROF H lines above the paw), z at the top of the paw (0.07 on the fox, not 0.035). The whole paw then turns as one piece. Hind overlap 0.686 -> 0.703, and the 1 cm sink after landing went away |
+| "Our neck stretches" (like dough) when the head goes down; mane torn, head tucked under the chest | One neck bone hinged at the top of the withers. Seen on the fox sniffing the ground: 60 degrees on that one hinge. It was first blamed on the reference ("the generated fox stretches its neck") because no pose of that rig could reach the tracked head points - the rig was the reason | `neck_base` + mid-neck points in the joints JSON (workflow 3): three neck bones starting inside the neck's base. Tracked head points 12 -> 6 cm away, nape smooth |
+| A hole opens between the mane / ruff and the back when the neck bends | The mesh is separate shells pushed into each other; weight smoothing follows edges and never crosses between shells | `spatial_smooth` over the neck and mane (weights averaged by distance, across shells) |
 | Skin stretched like a sheet from belly to knee | The mesh has a flank fold there; it stretches when the knee goes far back | Not a weight problem. Shorter hind stride lessens it; otherwise leave it and say so |
 | Rig file saved under a bone's name | A loop variable named `name` overwrote the script's `name` argument | Fixed in `build_rig.py`; do not reuse argument names in loops |
 
@@ -60,11 +62,20 @@ problems were met. "Measured by" says how to confirm it instead of guessing.
 
 | Mistake | What happened | Rule |
 | --- | --- | --- |
+| Judging a match from the half-transparent overlay | It looked close; the user said "look at the differences directly as red and green". The red / green picture showed at once a head tilted back, a back riding 4 cm above the reference's, and a pelvis 8 cm too high in the crouch | `refmatch.py diff` first, the overlay only for showing |
+| Forcing a value the fit had not chosen | The diff suggested the head should tip further down; setting it by hand moved the ears to the wrong place and the overlap did not rise. The red at the nose was the reference's neck stretching, not our head angle | Check what a red patch is (a pose, or the reference growing) before correcting it |
 | Near and far legs swapped | From a real video I read the gait a half cycle off; a second model read the hind legs swapped and produced a diagonal gait | Decide near/far from which leg covers the other, and from `paws` segment width |
 | Overlay misread | I read "ours is ahead" from a half-transparent overlay, shifted the feet, and the overlap got worse | Do not tune from the overlay by eye. Use `paws` and `iou` |
 | Far-leg phase off | Far paws enter the ground band late (perspective) | Check far-leg phase against the overlay; the lion's far hind moved 0.05 earlier |
 | Chasing a non-rigid reference | A generated clip stretched the swinging leg ~30 % and ran front paws 18 % faster than hind | Match timing and shape; do not expect a rigid skeleton to overlap every frame |
 | Tuning that made it worse | Two plausible tweaks dropped the front-leg overlap from 0.70 to 0.66 | One change at a time; keep only what measures or looks better |
+
+| Mask has a wide band under the paws | A soft shadow on the floor in the generated clip | `ref_masks.py` (BEN2). Fallback: `"shadow": 42`, `"fill": "small"` in the calibration |
+| Overlap far lower than the pictures look | The mask, not the pose: check one reference mask by eye before tuning anything | Same |
+
+| Paws under the ground or standing on their tips after `fit_pose.py --legs` | The fit turned the toes together with the pastern of a planted paw | Fixed in the script (planted toes stay flat). Always run `pawheight.py` on a fitted clip |
+| Body, neck, head or tail go back and forth between keys | Each key was fitted on its own; the outline often allows two trade-offs | `--lam` (a price on leaving the line between the neighbouring keys), `--first-free`, several `--passes` |
+| Elbow flips 50-80 degrees in one frame | No pole target on the leg IK; the wrist target passed close to the shoulder, or the fit added a paw entry on one key | Slower unfolding of the paw across that moment; delete fit-added paw entries; `pops.py` both sides |
 
 ## Things tried and set aside
 
@@ -81,6 +92,17 @@ problems were met. "Measured by" says how to confirm it instead of guessing.
   and the legs of the other gave 0.828. Worth doing when a result has stalled: it costs no credits, about 30 minutes,
   and it reviews the skill as well (it found that `calib` ignored the grey backdrop and that the time offset was
   never swept).
+- **Asking a second model to fix a clip, with the list of faults** (Opus 5.5 on the fox's pounce): overlap 0.803 ->
+  0.817, sinking paws and body wobble gone, the three end steps re-read, and the fitting script reworked (smoothing
+  price, paw rules, shoulder blades). What made the difference was handing over the faults that overlap does not
+  measure, each as something to measure before and after.
+- **A reference clip in four panels** (side, front, top, three-quarter in a 2 by 2 grid, one MiniMax H3 generation):
+  side, front and three-quarter came out frame-accurately in sync (motion correlation 0.93-0.98 at zero lag), the
+  top-down panel was frozen. The scripts here still fit the side view only; the other panels are for reading how
+  wide the legs go and how the spine and tail swing.
+- **A pole target on the leg IK** (to stop elbow flips): the usual pole-angle formula twisted the hind legs sideways on
+  this rig (front-view overlap 0.89 -> 0.80) and the flip was not an IK flip anyway but a paw path that zig-zagged.
+  Removed again. If it is tried again, check the rest pose from the FRONT before anything else.
 - **Tripo's own quadruped rig and its one "Walk" preset**: not tried on the final model. Worth one test now that the
   pose is right; it costs credits.
 
@@ -89,7 +111,7 @@ problems were met. "Measured by" says how to confirm it instead of guessing.
 - The clip is in place: no root motion, not tried in Unity.
 - Mane, belly and loose skin move rigidly; there are no secondary bones.
 - The point of the elbow is still sharper than in the reference.
-- The fox has a walk and a trot. Run, turn, idle and sleep clips do not exist yet; the same rig and measuring tools apply.
+- The fox has a walk, a trot and a mousing pounce. Run, turn, idle and sleep clips do not exist yet.
 - Hip joint placement cannot be measured from the silhouette: moving the fox's hip 3.5 cm forward and down and the
   knee 5 cm forward (so that the shin is 13 % longer than the thigh, as in real foxes) changed no overlap number,
   because the hock is driven by IK. It only changes how the haunch deforms; judge it from pictures with the user.

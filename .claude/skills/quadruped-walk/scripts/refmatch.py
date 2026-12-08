@@ -7,13 +7,18 @@
   python refmatch.py overlay  ref_frames_dir render_dir calib.json out_dir n [--joints joints.json]
   python refmatch.py head     ref_frames_dir render_dir calib.json n             # nose and ear height per frame, both
   python refmatch.py sync     ref_frames_dir render_dir calib.json n [--span 3]  # best time offset (start, ref_fps)
+  python refmatch.py grid     ref_frames_dir calib.json out.jpg f1 f2 ...       # frames with world x / z drawn on them
+  python refmatch.py diff     ref_frames_dir render_dir calib.json out_dir n | --frames 61,81,98   # red = missing, green = extra
+  python refmatch.py parts    ref_frames_dir parts_render_dir calib.json out.jpg n | --frames 61,81   # overlap part by part
 
 ref_frames_dir holds the reference as 0001.png ... (ffmpeg -i ref.mp4 dir/%04d.png). The animal must face LEFT, be
 darker than a plain backdrop, and be seen from the side. render_dir is what match_cam.py wrote.
 
-calib.json: width, height, pxm (reference pixels per model metre), nose_px, ground_py, scale (render scale, 0.5),
+calib.json: "masks": a folder of masks made by ref_masks.py (BEN2) - use it whenever the model is on the machine; the
+threshold settings below are the fallback. Then: width, height, pxm (reference pixels per model metre), nose_px, ground_py, scale (render scale, 0.5),
 dark (how much darker than the backdrop counts as the animal, default 45; with "mode": "diff" how much it must
-differ, darker or brighter - use that with dark 10 when the backdrop is mid-grey), ref_fps, anim_fps, start (reference frame,
+differ, darker or brighter - use that with dark 10 when the backdrop is mid-grey; add "shadow": 40 when the clip has a soft
+shadow on the floor and "fill": "small" when the animal crouches, jumps or lies down), ref_fps, anim_fps, start (reference frame,
 0-based and may be fractional, that our frame 1 lines up with).
 
 Why measure instead of looking: reading a half-transparent overlay by eye gets left/right and ahead/behind wrong.
@@ -27,8 +32,12 @@ def load_calib(p):
     return K
 def ref_img(d, i, K):
     im = Image.open(os.path.join(d, "%04d.png" % (i + 1))).convert("RGB")
-    return im.resize((int(K["width"] * K["scale"]), int(K["height"] * K["scale"])))
+    im = im.resize((int(K["width"] * K["scale"]), int(K["height"] * K["scale"]))); im.info["ri"] = i
+    return im
 def ref_mask(im, K):
+    if K.get("masks"):                                   # masks made once by ref_masks.py (BEN2): the best outline there is
+        p = os.path.join(K["masks"], "%04d.png" % (im.info["ri"] + 1))
+        return np.asarray(Image.open(p).convert("L").resize(im.size)) > 128
     a = np.asarray(im).astype(float); bg = a[:20, :20].mean(); g = a.mean(axis=2)
     if K.get("mode") != "diff": return g < bg - K["dark"]
     # "mode": "diff" - for a mid-grey backdrop, where the lit parts of the animal are BRIGHTER than the backdrop and the
@@ -36,6 +45,22 @@ def ref_mask(im, K):
     # the animal happens to be the backdrop's own grey) are filled. Only above the belly: a gap between two crossing
     # legs is a real hole.
     m = np.abs(g - bg) > K["dark"]
+    if K.get("shadow"):
+        # a soft shadow on the floor counts as "differs from the backdrop" and glues itself to the paws. In the strip
+        # near the ground only what is MUCH darker than the backdrop is the animal ("shadow": 40 or so), and anything
+        # thinner than a paw (the dark contact line under it) is dropped.
+        from scipy.ndimage import binary_opening
+        top = int((K["ground_py"] - 0.14 * K["pxm"]) * K["scale"])
+        m[top:] = binary_opening((bg - g[top:]) > K["shadow"], structure=np.ones((max(3, int(0.03 * K["pxm"] * K["scale"])), 1)))
+    if K.get("fill") == "small":
+        # fill only small holes, wherever they are: for an animal that crouches or dives, the "above the belly" rule
+        # below would leave the body full of holes or fill the gaps between its legs
+        from scipy.ndimage import binary_fill_holes, label
+        lab, n = label(binary_fill_holes(m) & ~m)
+        if n:
+            area = np.bincount(lab.ravel()); small = area < 0.012 * (K["pxm"] * K["scale"]) ** 2; small[0] = False
+            m = m | small[lab]
+        return m
     try:
         from scipy.ndimage import binary_fill_holes                        # fast; Pillow's flood fill takes ~1 s a frame
         holes = binary_fill_holes(m) & ~m
@@ -83,6 +108,93 @@ elif cmd == "paws":
             else: i += 1
         print("PAWS f%03d" % f, " ".join(segs))
     print("PAWS each [front..rear] is a paw on the ground, in model x. A paw appearing = touch-down, disappearing = lift-off;\nPAWS its speed while planted is the treadmill speed. Far-side paws show late and narrow (perspective): trust the near ones.")
+
+elif cmd == "diff":
+    # The difference itself: RED = the reference is there and we are not, GREEN = we are there and the reference is
+    # not, grey = both. A half-transparent overlay hides exactly this (blue on grey reads as "roughly the same").
+    # Prints, per frame, how much red and green there is and where their middles are, in model units.
+    d, rd, K, outd = sys.argv[2], sys.argv[3], load_calib(sys.argv[4]), sys.argv[5]
+    fr = [int(x) for x in opt("--frames").split(",")] if opt("--frames") else list(range(1, int(sys.argv[6]) + 1))
+    # (for a front or three-quarter calibration the printed "x" is across that picture, not the animal's length)
+    sc = K["scale"]; pxm = K["pxm"] * sc; n0 = K.get("nose_px", K.get("ox", 0) - K["pxm"]) * sc; g = K.get("ground_py", K.get("oy", 0)) * sc; tiles = []
+    os.makedirs(outd, exist_ok=True)
+    for f in fr:
+        im = ref_img(d, ref_index(f - 1, K), K); R = ref_mask(im, K); O = our_mask(rd, f - 1)
+        a = np.full(R.shape + (3,), 255, np.uint8); a[R & O] = (175, 175, 175); a[R & ~O] = (225, 30, 30); a[O & ~R] = (30, 170, 60)
+        def mid(M):
+            ys, xs = np.nonzero(M)
+            return "%.3f u2 around x %.2f z %.2f" % (M.sum() / pxm ** 2, 1 - (xs.mean() - n0) / pxm, (g - ys.mean()) / pxm) if len(xs) else "none"
+        print("DIFF f%-4d overlap %.3f | red (missing) %s | green (extra) %s" % (f, (R & O).sum() / max(1, (R | O).sum()), mid(R & ~O), mid(O & ~R)))
+        t = Image.fromarray(a)
+        if opt("--frames"):
+            ys, xs = np.nonzero(R | O); t = t.crop((max(0, xs.min() - 25), max(0, ys.min() - 25), min(t.width, xs.max() + 25), min(t.height, ys.max() + 15)))
+            t = t.resize((t.width * 2, t.height * 2)); ImageDraw.Draw(t).text((6, 4), "f%d" % f, fill=(0, 0, 0)); tiles.append(t)
+        else: t.save(os.path.join(outd, "%04d.png" % f))
+    if tiles:
+        w = max(t.width for t in tiles); h = max(t.height for t in tiles); cols = 3
+        W = Image.new("RGB", (w * cols, h * ((len(tiles) + cols - 1) // cols)), (255, 255, 255))
+        for i, t in enumerate(tiles): W.paste(t, ((i % cols) * w, (i // cols) * h))
+        p = os.path.join(outd, "diff_%d.jpg" % fr[0]); W.save(p, quality=90); print("DIFF sheet", p)
+
+elif cmd == "parts":
+    # Part by part. parts_dir = our render with match_cam.py --parts (each body part its own colour). The reference
+    # has no parts of its own, so each of its pixels takes the part of the nearest pixel of ours. Then for every part:
+    # overlap of "the reference's share of it" with ours. One low part among high ones is the part to fix; the whole
+    # number hides it. Writes a sheet (reference coloured by part | ours | red-green difference) and prints the table.
+    from scipy.ndimage import distance_transform_edt
+    d, pd, K, outp = sys.argv[2], sys.argv[3], load_calib(sys.argv[4]), sys.argv[5]
+    fr = [int(x) for x in opt("--frames").split(",")] if opt("--frames") else list(range(1, int(sys.argv[6]) + 1))
+    NAMES = ["head", "trunk", "tail", "arm_left", "arm_right", "leg_left", "leg_right"]
+    PAL = np.array([(255, 234, 0), (160, 182, 229), (214, 151, 229), (243, 160, 111), (255, 208, 214), (111, 208, 142), (202, 239, 202)], float)   # what match_cam.py --parts renders
+    rows = []; tiles = []
+    for f in fr:
+        ri = ref_index(f - 1, K)
+        if not os.path.exists(os.path.join(d, "%04d.png" % (ri + 1))): break
+        im = ref_img(d, ri, K); R = ref_mask(im, K)
+        o = np.asarray(Image.open(os.path.join(pd, "%04d.png" % f)).convert("RGBA").resize(im.size)).astype(float); O = o[:, :, 3] > 128
+        lab = np.argmin(((o[:, :, None, :3] - PAL[None, None]) ** 2).sum(axis=3), axis=2); lab[~O] = -1
+        idx = distance_transform_edt(~O, return_distances=False, return_indices=True); rlab = lab[idx[0], idx[1]]; rlab[~R] = -1
+        row = [f]
+        for p in range(7):
+            a, b = rlab == p, lab == p; row.append((a & b).sum() / max(1, (a | b).sum()))
+        rows.append(row)
+        if opt("--frames"):
+            def paint(L):
+                a = np.full(L.shape + (3,), 255, np.uint8)
+                for p in range(7): a[L == p] = PAL[p]
+                return a
+            df = np.full(R.shape + (3,), 255, np.uint8); df[R & O] = (190, 190, 190); df[R & ~O] = (225, 30, 30); df[O & ~R] = (30, 170, 60)
+            ys, xs = np.nonzero(R | O); box = (max(0, xs.min() - 20), max(0, ys.min() - 20), min(R.shape[1], xs.max() + 20), min(R.shape[0], ys.max() + 14))
+            t = Image.fromarray(np.hstack([paint(rlab), paint(lab), df][i][box[1]:box[3], box[0]:box[2]] for i in range(3)) if False else np.hstack([x[box[1]:box[3], box[0]:box[2]] for x in (paint(rlab), paint(lab), df)]))
+            ImageDraw.Draw(t).text((6, 4), "f%d   reference | ours | red = missing, green = extra      " % f + "  ".join("%s %.2f" % (NAMES[p], row[p + 1]) for p in range(7)), fill=(0, 0, 0)); tiles.append(t)
+    A = np.array(rows)
+    print("PARTS frames %d | " % len(A) + " | ".join("%s %.3f" % (NAMES[p], A[:, p + 1].mean()) for p in range(7)))
+    for p in range(7): print("PARTS %-9s worst frames: %s" % (NAMES[p], " ".join("f%d:%.2f" % (A[i, 0], A[i, p + 1]) for i in np.argsort(A[:, p + 1])[:6])))
+    if tiles:
+        w = max(t.width for t in tiles); W = Image.new("RGB", (w, sum(t.height for t in tiles)), (255, 255, 255)); y = 0
+        for t in tiles: W.paste(t, (0, y)); y += t.height
+        W.save(outp, quality=90); print("PARTS sheet", outp)
+
+elif cmd == "grid":
+    # A reference frame with the model's own x and z drawn on it, to read poses off a clip in which the animal moves
+    # (a jump, a pounce): where the pelvis is, where each toe tip is. pose_clip.py takes the same numbers.
+    d, K, outp = sys.argv[2], load_calib(sys.argv[3]), sys.argv[4]; frames = [int(x) for x in sys.argv[5:]]; tiles = []
+    sc = K["scale"]; pxm = K["pxm"] * sc; n0 = K["nose_px"] * sc; g = K["ground_py"] * sc
+    for f in frames:
+        im = ref_img(d, f, K); dr = ImageDraw.Draw(im); w, h = im.size
+        x = math.ceil((1.0 - (w - n0) / pxm) * 5) / 5.0
+        while 1.0 - (x * 1.0 - 1.0) * 0 and n0 + (1.0 - x) * pxm >= 0:
+            px = n0 + (1.0 - x) * pxm
+            if px <= w: dr.line((px, 0, px, h), fill=(255, 60, 60) if abs(x) < 1e-6 else (120, 160, 255), width=1); dr.text((px + 2, 2), "%.1f" % x, fill=(0, 0, 160))
+            x += 0.2
+        z = 0.0
+        while g - z * pxm >= 0:
+            py = g - z * pxm; dr.line((0, py, w, py), fill=(255, 60, 60) if z == 0 else (120, 160, 255), width=1); dr.text((2, py - 11), "%.1f" % z, fill=(0, 0, 160)); z += 0.2
+        dr.text((60, 16), "ref frame %d" % f, fill=(200, 0, 0)); tiles.append(im)
+    cols = 1 if len(tiles) == 1 else 2; w, h = tiles[0].size
+    W = Image.new("RGB", (w * cols, h * ((len(tiles) + cols - 1) // cols)))
+    for i, t in enumerate(tiles): W.paste(t, ((i % cols) * w, (i // cols) * h))
+    W.save(outp, quality=90); print("GRID", outp, "- vertical lines: world x every 0.2 (standing nose = 1.0), horizontal: height z every 0.2")
 
 elif cmd == "sync":
     # Find the time offset: which reference frame our frame 1 lines up with ("start"), and how many reference frames

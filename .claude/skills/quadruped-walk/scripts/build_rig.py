@@ -1,4 +1,4 @@
-"""Quadruped rig builder: 29 bones from a joints JSON, automatic weights, then the weight clean-up that bone heat needs.
+"""Quadruped rig builder: 29 bones (more with a neck in several pieces) from a joints JSON, automatic weights, then the weight clean-up that bone heat needs.
 
   blender --background --factory-startup --python build_rig.py -- mesh.blend joints.json out_dir name
 
@@ -7,7 +7,18 @@ Writes out_dir/name.blend plus name_bones_side/top.jpg (bones over the x-ray mes
 LOOK at those four pictures before animating: every joint must sit inside the limb, at the place the limb really bends.
 
 joints.json: spine (5 x [x,z]: hips head, hips tail, spine_a/b/c tails), neck (2 x [x,z]: neck tail, head tail),
-tail (6 x [x,z]), arm (6 x [x,y,z]: scapula top, shoulder, elbow, wrist, paw ball, toe tip), leg (5 x [x,y,z]: hip, knee, hock, ball, toe)."""
+tail (6 x [x,z]), arm (6 x [x,y,z]: scapula top, shoulder, elbow, wrist, paw ball, toe tip), leg (5 x [x,y,z]: hip, knee, hock, ball, toe).
+
+The neck. With only those two points it is ONE bone from the end of the spine (on the back line, at the withers) to the
+skull: fine for a walk's nod, wrong for anything that lowers the head far. It then hinges at the top of the withers, so
+the nape stretches like dough, the throat and the mane fold into the chest, and the head swings down and BACK under the
+chest instead of reaching forward (the fox sniffing the ground: head 10-20 cm short of the reference in every camera).
+A real neck is seven vertebrae that start deep between the shoulder blades and bend along their whole length. So for
+any action beyond a walk give:
+  "neck_base": [x, z]   where the neck leaves the trunk: on the neck's own centre line, about a third of the chest's
+                        depth below the withers and a little in front of the shoulder blade's top
+  "neck": [[x, z] mid-neck point(s) ..., skull base, nose end]   one extra point = two neck bones (neck, neck_b), two = three
+The scripts share a "neck" angle equally between the neck bones, so clips and walk parameters stay as they are."""
 import bpy, sys, math, json
 from mathutils import Vector, Quaternion, kdtree
 
@@ -22,7 +33,8 @@ def chain(names, pts, parent):
 sp = [(p[0], 0.0, p[1]) for p in J["spine"]]
 B["hips"] = (None, sp[0], sp[1])
 chain(["spine_a", "spine_b", "spine_c"], sp[1:], "hips")
-chain(["neck", "head"], [sp[4]] + [(p[0], 0.0, p[1]) for p in J["neck"]], "spine_c")
+nk = [(p[0], 0.0, p[1]) for p in J["neck"]]; nb = J.get("neck_base")
+chain(["neck"] + ["neck_" + "bcdef"[i] for i in range(len(nk) - 2)] + ["head"], [(nb[0], 0.0, nb[1]) if nb else sp[4]] + nk, "spine_c")
 chain(["tail_a", "tail_b", "tail_c", "tail_d", "tail_e"], [(p[0], 0.0, p[1]) for p in J["tail"]], "hips")
 for side, s in (("left", 1), ("right", -1)):
     chain([f"arm_{side}_shoulder", f"arm_{side}_a", f"arm_{side}_b", f"arm_{side}_c", f"arm_{side}_finger"], [(p[0], p[1] * s, p[2]) for p in J["arm"]], "spine_c")
@@ -129,6 +141,31 @@ for R in J.get("smooth_regions", []):
 if J.get("smooth_regions"):
     bpy.ops.object.vertex_group_limit_total(group_select_mode="ALL", limit=4)
     bpy.ops.object.vertex_group_normalize_all(group_select_mode="ALL", lock_active=False)
+# --- "spatial_smooth": [{"x": [a, b], "z": [a, b], "r": 0.05, "repeat": 2}]: inside the box, every vertex takes the
+#     average weights of ALL vertices within r metres of it, whichever piece of the mesh they belong to. A generated
+#     mesh is often several shells pushed into each other (mane tufts over the neck, the ruff over the back). The
+#     smoothing above runs along edges, so it never crosses from one shell to the one under it: bend the neck and the
+#     ruff's edge lifts off the back and a hole opens. Averaging by distance makes overlapping shells move as one skin.
+for R in J.get("spatial_smooth", []):
+    ids = [v.index for v in me.vertices if R["x"][0] < v.co.x < R["x"][1] and R["z"][0] < v.co.z < R["z"][1]]
+    kd = kdtree.KDTree(len(me.vertices))
+    for v in me.vertices: kd.insert(v.co, v.index)
+    kd.balance()
+    near = {i: [(j, 1.0 - d / R["r"]) for _, j, d in kd.find_range(me.vertices[i].co, R["r"])] for i in ids}
+    for _ in range(R.get("repeat", 1)):
+        W = [{g.group: g.weight for g in v.groups} for v in me.vertices]
+        for i in ids:
+            acc = {}; tot = 0.0
+            for j, k in near[i]:
+                tot += k
+                for g, w in W[j].items(): acc[g] = acc.get(g, 0.0) + w * k
+            for g in lion.vertex_groups: g.remove([i])
+            for g, w in acc.items():
+                if w / tot > 1e-4: lion.vertex_groups[g].add([i], w / tot, "REPLACE")
+    bpy.context.view_layer.objects.active = lion
+    bpy.ops.object.vertex_group_limit_total(group_select_mode="ALL", limit=4)
+    bpy.ops.object.vertex_group_normalize_all(group_select_mode="ALL", lock_active=False)
+    print("RIG spatial smooth", len(ids), "vertices, r", R["r"])
 lr = 0; dom = {}
 for v in me.vertices:
     ns = [N[g.group] for g in v.groups if g.weight > 0.05]
