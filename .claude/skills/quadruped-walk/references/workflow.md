@@ -41,8 +41,14 @@ Where the joints really are (each of these was wrong once):
 - **Elbow**: inside the leg, about 4-5 cm in front of the sharp point of the elbow, at the chest underline. Put on
   the point itself, the forearm bone runs along the back edge of the leg. Give the sharp point separately as
   `elbow_tip` so it is bound to the forearm.
-- **Wrist**: about 40 % of the elbow's height. The bump low on the back of the leg is the pad below the wrist, not
-  the wrist. Too low and only the paw flips instead of the leg folding.
+- **Wrist**: do not guess it from the standing leg, which is a straight column there. Find a reference frame where
+  the front leg is folded (lifted in a walk, tucked in a jump) and see where it bends: measure the part that hangs
+  below the bend against the forearm above it, and put the joint at that share of the standing leg. On the fox the
+  bend is right above the paw (z 0.12 with the paw's top at 0.08 and the elbow at 0.50, about a quarter of the elbow's
+  height); it had been put at 0.20 by the lion's rule of thumb ("40 % of the elbow's height") and the user saw it at
+  once: "the wrists are far too high, they belong just above the paw". Moving it raised the front-leg overlap of the
+  walk from 0.643 to 0.664 and of the trot from 0.560 to 0.570 with no other change. The lion's 0.40 was never
+  checked this way; check it before reusing.
 - **Point of shoulder**: just in front of the leg, a little above the chest underline.
 - **Paw ball** (front and hind): where the paw meets the leg, not the middle of the paw pad. x = the middle of the
   leg column just above the paw, z = the top of the paw (5-8 cm). The toe bone must carry the whole paw, because a
@@ -69,7 +75,14 @@ the point of shoulder), `elbow_tip`, `elbow_r`, `elbow_w`, `mask_soft`, `smooth_
 several shells pushed into each other - mane tufts over the neck, a ruff lying on the back. Weight smoothing runs
 along edges and never crosses from one shell to the one under it, so when the neck bends the ruff's edge lifts off and
 a hole opens. Inside the box this gives every vertex the average weights of all vertices within `r` metres, whichever
-shell they are on. Use it over the neck and mane of any furred animal.
+shell they are on. Use it over the neck and mane of any furred animal, but keep the box ABOVE the shoulder joint: with
+the box reaching down over the upper arm, the mane's neck weights leaked into the arm and a hole opened at the shoulder
+when the leg folded (fox: box from z 0.50 -> hole, from z 0.60 -> none).
+
+`joint_blend` (`0.03`): the wrist and the hock bend at one place. After the smoothing passes the forearm's weights
+fade into the paw bone's over 12 cm of a leg that is 4 cm thick, and a wrist folded 70 degrees turns the lower leg
+into a curved hose. This re-splits the two bones' weight by distance from the joint itself, over +- that many metres.
+Walk and trot scores do not change with it; any action that folds a leg needs it.
 
 ## 4. Build the rig
 
@@ -328,11 +341,21 @@ skin through the reference; `fit_pose.py` then also pays for every spot its own 
 B  S/track_points.py -- W/rig.blend W/calib_side.json W/queries_side.json --n 50
 PY S/track_run.py W/ref_side W/queries_side.json W/tracks_side.json --repo <track_on> --ckpt <checkpoint>       --config <track_on>/config/test_dinov2.yaml --masks W/masks_side
 # in that camera's calib.json: "tracks": "W/tracks_side.json"   (each camera its own)
-B  S/fit_pose.py -- W/rig.blend W/clip.json W/calib_side.json W/clip_fit.json --scap --lam 0.3 --passes 2 --tracks 4
+B  S/fit_pose.py -- W/rig.blend W/clip.json W/calib_side.json W/clip_fit.json --scap --legs --lam 0.3 --passes 2 --tracks 4
 ```
 
-The tracker is Track-On (`track_run.py` says where to get it and what it needs; the ungated Track-On2 / DINOv2 is the
-one tested, Track-On-R needs a gated DINOv3 backbone). It is a one-time setup of about 200 MB; ask before downloading.
+With `--legs`, a leg that has tracked spots on it (from a camera that sees it swing forward and back, so not a front
+view) is fitted to those spots and may go far from where the clip put it: 25 cm and 70 degrees when lifted. A hidden
+leg that came in moving together with its tracked mate keeps following it. Fox pounce: the front legs had been
+hand-read as hanging straight through the crouch and the leap; the tracks showed them folding and reaching, 8-10 cm
+from ours at the wrist. After the fit: near front leg 10 -> 6 cm in the crouch, 7 -> 4 in the leap, three-camera
+overlap 0.853 -> 0.857, no paw under the ground.
+
+The tracker is Track-On (`track_run.py` says where to get it and what it needs). Both were run on the fox: Track-On2
+(DINOv2, no permission needed) and Track-On-R (needs the user's access to a gated DINOv3 backbone on Hugging Face).
+They agree within about 1 cm on most points; Track-On-R jitters a little less and is clearly better on the legs seen
+from the front and three-quarter cameras (front legs there: 10 cm -> 3 cm from our clip, i.e. Track-On2's leg tracks
+were the ones that were off). Use Track-On-R when the access is there. It is a one-time setup of about 200 MB; ask before downloading.
 
 What it gave on the fox's three-camera pounce (50 points per camera):
 - The points held: 97 % of point-frames counted in the side view, 76 % three-quarter, 60 % front (in the front view

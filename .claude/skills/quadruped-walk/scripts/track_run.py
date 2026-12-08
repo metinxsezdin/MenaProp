@@ -31,6 +31,11 @@ for m in ("wandb", "mediapy"):                             # logging / notebook 
 ref, qp, out, ckpt = (os.path.abspath(p) for p in (ref, qp, out, ckpt)); cfg = os.path.abspath(cfg) if cfg else None; masks = os.path.abspath(masks) if masks else None
 os.chdir(repo)
 import torch
+try:                                                       # transformers 5 renamed two parts of the DINOv3 model that Track-On-R reaches into
+    from transformers.models.dinov3_vit.modeling_dinov3_vit import DINOv3ViTModel as _D
+    _D.layer = property(lambda m: m._modules["layer"] if "layer" in m._modules else m.model.layer)
+    _D.rope_embeddings = property(lambda m: m._modules["rope_embeddings"] if "rope_embeddings" in m._modules else m.rotary_emb)
+except Exception: pass
 from model.trackon_predictor import Predictor
 Q = json.load(open(qp)); pts = Q["points"]; t0 = int(Q.get("frame", 0))
 files = sorted(f for f in os.listdir(ref) if f.lower().endswith(".png"))

@@ -133,26 +133,32 @@ for V in VIEWS:                                            # tracked points of t
     if V["K"].get("tracks"):
         T = json.load(open(V["K"]["tracks"]))
         V["tr"] = {"v": np.array(T["v"], dtype=np.int64), "xy": np.array(T["xy"], dtype=np.float32) * V["sc"], "ok": np.array(T["ok"], dtype=bool)}
+        gn = {g.index: g.name for g in mesh.vertex_groups}; lim = []
+        for i in T["v"]:                                   # which leg a tracked vertex belongs to ("" = none): the bone it follows most
+            b = gn[max(mesh.data.vertices[i].groups, key=lambda g: g.weight).group]
+            lim.append(next((l for l in ("arm_left", "arm_right", "leg_left", "leg_right") if b.startswith(l) and not b.endswith("shoulder")), ""))
+        V["tr"]["limb"] = np.array(lim)
 NV = len(mesh.data.vertices); buf = np.empty(NV * 3, dtype=np.float32)
 FCUR = 1
 HAS_TR = any("tr" in V for V in VIEWS)
-def track_vec():
+def track_vec(limb=None, fore_aft=False):
     """for every tracked point of the current frame, in every camera: (our vertex - tracked spot) in metres, as one
-    [n, 2] array; None without tracks. Call after outline() or posed(), which fill buf with the posed vertices."""
+    [n, 2] array; None without tracks. Call after outline() or posed(), which fill buf with the posed vertices.
+    limb: only the points on that leg. fore_aft: only cameras that see forward-back movement (not a front view)."""
     co = buf.reshape(-1, 3); out = []
     for V in VIEWS:
         T = V.get("tr")
-        if not T: continue
+        if not T or (fore_aft and abs(float(V["r"][0])) < 0.4): continue
         Kv = V["K"]; ri = int(round(Kv.get("start", 0.0) + (FCUR - 1) * Kv.get("ref_fps", 24) / Kv.get("anim_fps", 30)))
         if not 0 <= ri < len(T["xy"]): continue
-        ok = T["ok"][ri]
+        ok = T["ok"][ri] & (T["limb"] == limb) if limb else T["ok"][ri]
         if not ok.any(): continue
         c = co[T["v"][ok]]; t = T["xy"][ri][ok]
         out.append(np.stack([V["ox"] + (c @ V["r"]) * V["pxm"] - t[:, 0], V["oy"] - (c @ V["u"]) * V["pxm"] - t[:, 1]], 1) / V["pxm"])
     return np.concatenate(out) if out else None
-def track_dist():
+def track_dist(limb=None):
     """mean distance (m) between the tracked points and their vertices; past 12 cm a point counts a fifth"""
-    r = track_vec()
+    r = track_vec(limb)
     if r is None: return None
     d = np.hypot(r[:, 0], r[:, 1]); return float((np.minimum(d, 0.12) + 0.2 * np.maximum(d - 0.12, 0.0)).mean())
 def posed():
@@ -337,22 +343,34 @@ for ps in range(PASSES):
         msg = ""
         if LEGS and not EVAL:
             pbody = [p[0], p[1], p[2], 0.0, p[4], p[5], 0.0, 0.0, 0.0, p[9]]
-            pose(f, pbody, k); base = score(R)
-            for limb in FOOT:
+            pose(f, pbody, k); base = score(R); done = set()
+            for limb in sorted(FOOT, key=lambda l: "left" not in l):   # the near (left) legs first, so a hidden right leg can follow its mate
                 z = val(limb + ".z", f, 0.0)
                 L = [val(limb + ".x", f, TIP0[limb].x), z, val(limb + ".paw", f)]
-                def fl(q, limb=limb): pose(f, pbody, k, {limb: q}); return score(R) - leg_prior(limb, f, q, lam)
-                if 0.03 <= z < 0.06: continue
-                l0 = L0[(f, limb)]
-                lo_ = [l0[0] - 0.05, max(0.02, l0[1] - 0.05), l0[2] - 20] if z >= 0.03 else [l0[0], 0.0, l0[2] - 25]
-                hi_ = [l0[0] + 0.05, l0[1] + 0.05, l0[2] + 20] if z >= 0.03 else [l0[0], 0.0, l0[2] + 25]
+                # A leg with tracked spots on it is fitted to THEM (a quarter of --tracks per metre of that leg's own
+                # mean distance, which outweighs the outline) and may go far from where the clip put it: 25 cm and
+                # 70 degrees when lifted, 45 degrees of pastern when planted. Without spots the old tight limits stay,
+                # because the outline alone cannot tell a folded leg from a straight one behind the other leg.
+                # The spots must come from a camera that sees the leg swing forward and back: a front view shows only
+                # how high the wrist is, and a leg fitted to that folded its wrist backwards (fox, far front leg).
+                FCUR = f; pose(f, pbody, k); posed(); tv_ = track_vec(limb, True) if (HAS_TR and TRW) else None; wide = tv_ is not None and len(tv_) >= 2
+                pair = limb.replace("left", "RIGHT").replace("right", "left").replace("RIGHT", "right")
+                if not wide and pair in done and L0[(f, limb)] == L0[(f, pair)]:   # the hidden leg of a pair that came in moving together: keep it with its mate
+                    k[limb] = dict(k[pair]); msg += (" %s" if "legs moved" in msg else " | legs moved: %s") % (limb + "=" + pair); CH = channels(); continue
+                def fl(q, limb=limb, wide=wide):
+                    pose(f, pbody, k, {limb: q}); s_ = score(R) - leg_prior(limb, f, q, lam)
+                    return s_ - (0.25 * TRW * track_dist(limb) if wide else 0.0)
+                if 0.03 <= z < 0.06 and not wide: continue
+                l0 = L0[(f, limb)]; m_, a_ = (0.25, 70) if wide else (0.05, 20); ap_ = 45 if wide else 25
+                lo_ = [l0[0] - m_, max(0.02, l0[1] - m_), l0[2] - a_] if z >= 0.03 else [l0[0], 0.0, l0[2] - ap_]
+                hi_ = [l0[0] + m_, l0[1] + m_, l0[2] + a_] if z >= 0.03 else [l0[0], 0.0, l0[2] + ap_]
                 q, s2 = descend(L, [0.0, 0.0, 10.0] if z < 0.03 else [0.04, 0.04, 10.0], f, R, fl, lo_, hi_)
                 if s2 > fl(L) + 1e-4 and max(abs(q[j] - L[j]) for j in range(3)) > 1e-6:
                     dd = dict(k.get(limb[:3], {})); dd.update(k.get(limb, {}))
                     old_toes = dd.get("toes", val(limb + ".toes", f))
                     dd["toes"] = round(old_toes + (q[2] - L[2] if z >= 0.03 else 0.0), 1)
                     dd["tip"] = [round(q[0], 3), round(q[1], 3)]; dd["paw"] = round(q[2], 1)
-                    k[limb] = dd; msg += (" %s" if "legs moved" in msg else " | legs moved: %s") % limb
+                    k[limb] = dd; done.add(limb); msg += (" %s" if "legs moved" in msg else " | legs moved: %s") % limb
                     CH = channels()
             pose(f, pbody, k); iou, td = overlap(R)
         else:

@@ -166,6 +166,24 @@ for R in J.get("spatial_smooth", []):
     bpy.ops.object.vertex_group_limit_total(group_select_mode="ALL", limit=4)
     bpy.ops.object.vertex_group_normalize_all(group_select_mode="ALL", lock_active=False)
     print("RIG spatial smooth", len(ids), "vertices, r", R["r"])
+# --- "joint_blend": 0.03 (metres): the wrist and the hock bend at ONE place. After all the smoothing above the
+#     forearm's weights fade into the paw bone's over 12 cm of a leg that is 4 cm thick, so a wrist folded 70 degrees
+#     turns the whole lower leg into a curved hose. This re-splits forearm / paw-bone weight (and shank / hock-bone)
+#     by the distance along the leg from the joint itself, over +- joint_blend. The total stays, so the blend into the
+#     upper arm and into the toes is untouched.
+if J.get("joint_blend"):
+    h = float(J["joint_blend"])
+    for side, sgn in (("left", 1), ("right", -1)):
+        for limb, pts, (bi, ci) in (("arm", J["arm"], (2, 3)), ("leg", J["leg"], (1, 2))):
+            up, jn, dn = (Vector((q[0], q[1] * sgn, q[2])) for q in (pts[bi], pts[ci], pts[ci + 1]))
+            n = ((jn - up).normalized() + (dn - jn).normalized()).normalized()          # down the leg, halfway between the two bones
+            gb, gc = lion.vertex_groups[f"{limb}_{side}_b"], lion.vertex_groups[f"{limb}_{side}_c"]
+            for v in me.vertices:
+                w = {g.group: g.weight for g in v.groups}; tot = w.get(gb.index, 0.0) + w.get(gc.index, 0.0)
+                if tot < 0.05 or (v.co - jn).length > 0.25: continue
+                t = ss((v.co - jn).dot(n), -h, h)
+                gb.add([v.index], tot * (1 - t), "REPLACE"); gc.add([v.index], tot * t, "REPLACE")
+    print("RIG joint blend", h)
 lr = 0; dom = {}
 for v in me.vertices:
     ns = [N[g.group] for g in v.groups if g.weight > 0.05]
