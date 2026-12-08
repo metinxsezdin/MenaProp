@@ -1,6 +1,6 @@
 ---
 name: quadruped-walk
-description: Take a four-legged animal or creature (lion, wolf, horse, dragon on four legs...) from a generated mesh to a rigged, weight-cleaned, hand-keyed walk or trot cycle, or a one-off action such as a jump or a pounce, in Blender, matched against a reference walk clip and exported as FBX for Unity. Use this whenever the user asks to rig or animate a quadruped or creature, wants a walk cycle or locomotion clip for an animal, asks what pose a character model must be generated in, wants our animation compared with or matched to a reference video, or complains about a creature rig ("stiff walk", "bones are wrong", "weights are off", "the wrist does not fold", "the shoulder slides", "the legs click", "the paws float", "the head bobs"). Also use it before generating any animal model with Tripo, because the pose rules decide whether the rig can work at all. Not for props with moving parts (that is rig-prop) and not for two-legged humanoids.
+description: Take a four-legged animal or creature (lion, fox, wolf, horse, dragon on four legs...) from a generated mesh to a clean rig, a hand-keyed walk, trot or one-off action (pounce, sit) in Blender matched to a reference clip, and to a Unity runtime rig that follows a target, turns, pounces, sits and idles without sliding paws. Use this whenever the user asks to rig or animate a quadruped, wants locomotion for an animal in Blender or Unity, asks what pose a creature model must be generated in, wants an animation matched to a reference video, or complains about a creature ("stiff walk", "stiff turns", "weights are off", "the wrist does not fold", "the legs click", "the paws float / slide / drag", "the neck stretches", "the head bobs"). Also use it before generating any animal model with Tripo, because the pose rules decide whether the rig can work. Not for props with moving parts (that is rig-prop) and not for two-legged humanoids.
 ---
 
 # Quadruped: model, rig, walk cycle, match to a reference
@@ -28,6 +28,7 @@ Read the reference file for the stage you are in; do not load them all up front.
 | --- | --- |
 | Before generating a model, or judging one | `references/model.md` |
 | Rigging, animating, matching (cycles, and one-off actions: jump, pounce, sit) | `references/workflow.md` |
+| Unity: following, turning, foot lock, gaze, idle, sit | `references/workflow.md`, from "In Unity: corrections at run time" |
 | Something looks wrong, or the user names a fault | `references/troubleshooting.md` |
 | Judging whether a walk is right at all (gait, weight, overlap) | `references/animation-checklist.md` |
 
@@ -60,7 +61,7 @@ when the user only wants the Unity side.
 3. **Inspect.** `inspect_mesh.py`. Every CHECK line must pass and the ten pictures must look right. If one fails,
    regenerate; do not rig a bad model.
 4. **Joints.** Write a joints JSON from the PROF lines and the reference (`assets/joints_lion_example.json` is the
-   lion's). `build_rig.py` builds 29 bones, binds, and cleans the weights. Look at its four check pictures.
+   lion's). `build_rig.py` builds 29 bones (31 with a three-piece neck), binds, and cleans the weights. Look at its four check pictures.
 5. **Calibrate the camera.** `refmatch.py calib` on the standing frame, then `match_cam.py` for the rest pose and
    `refmatch.py iou` on that one frame. Above 0.90 means the camera and the model match the reference.
 6. **Read the gait.** `refmatch.py paws` on the reference gives touch-down and lift-off frames and positions for
@@ -74,6 +75,10 @@ when the user only wants the Unity side.
 9. **Show.** `refmatch.py overlay` + ffmpeg for the overlay video, `render_views.py` for our model alone. Send both.
 10. **Deliver.** `walk.py` already wrote the FBX. Say plainly: in place (no root motion), how many cycles, whether
     front and hind speeds are equal, and that it has not been tried in Unity unless it has.
+11. **Unity, if wanted.** Copy `assets/unity` and the FBX into a project (`build_fox_clips.py --unity` does it for the
+    fox), build the chase scene from the menu, and run `QuadrupedDemoBuilder.BuildChaseAndTest` in batch mode on a COPY
+    of the project: it prints paw slide, landing distance, turning and sitting. Film a change as well, the numbers do
+    not show stiffness. A changed default in a script reaches a scene only when the scene is built again.
 
 ## What to tell the user, every time
 

@@ -1,4 +1,4 @@
-# What went wrong on the lion, and what fixed it
+# What went wrong on the lion and the fox, and what fixed it
 
 Find the symptom (often in the user's own words), read the cause, apply the fix. The order is roughly the order the
 problems were met. "Measured by" says how to confirm it instead of guessing.
@@ -64,6 +64,22 @@ problems were met. "Measured by" says how to confirm it instead of guessing.
 | Paw slides 5 mm at full stretch | Leg cannot reach: body too high for the stride | Raise `drop` a little or shorten the stride; the miss line in `walk.py` must read 0.0000 |
 | Wanted 40 % slower | - | `retime.py`, or a longer `cycle_frames` |
 
+## In Unity
+
+Details and numbers: `workflow.md`, "In Unity: corrections at run time".
+
+| Symptom | Cause | Fix |
+| --- | --- | --- |
+| "The turns are stiff" | The body turned as one plank about its middle (chest against hips 7 degrees at most) | Shoulders steer, hips follow 0.35-0.5 s later, the back bends between them (`QuadrupedRig.bend`, `lean`, `tailLag`) |
+| It swings round on four planted paws | The target moved while it crouched for the pounce and it squared up whatever the angle | It gives the pounce up (`giveUpAngle`) and walks after the target |
+| The head goes under the chest when the target is behind | The gaze took the shortest way, through the ground | The gaze turns round the side, yaw and pitch limited apart |
+| It circles a near target in a wide arc | A gait clip only goes straight: circle = speed / turning speed | Short quick steps in sharp turns (`sharpStride`, `sharpTempo`) |
+| A paw drags round a sharp turn | Short steps lifted the paw 2.5 cm, under the height that counts as lifted, so the lock never opened | `stepLift`, `turnLead`, and the body waits for a paw at its limit (`TurnStrain`) |
+| "The front paws are in the air while it sits" | The idle moved the paws with the chest; one dip in the pounce spoiled the learnt standing height | `BeginOverlay()` before anything is layered on; standing height = lowest of the last 2.5 s |
+| "Is the head too far back?" (sitting) | The neck stood straight up, skull 14 cm behind the front paws | Neck 36 / head 6 in the sit clip: skull over the paws |
+| A changed script default does nothing | The scene holds the old value | Build the scene again from the menu |
+| Test pictures show a straight back and the same leg pose in every frame | The skin is not updated inside one stepped loop | `forceMatrixRecalculationPerRender = true` on the SkinnedMeshRenderer |
+
 ## Reading the reference
 
 | Mistake | What happened | Rule |
@@ -114,7 +130,7 @@ problems were met. "Measured by" says how to confirm it instead of guessing.
 
 ## Still open
 
-- The clip is in place: no root motion, not tried in Unity.
+- The lion's clip is in place (no root motion) and was not tried in Unity; the fox's clips were.
 - Mane, belly and loose skin move rigidly; there are no secondary bones.
 - The point of the elbow is still sharper than in the reference.
 - The fox has a walk, a trot and a mousing pounce. Run, turn, idle and sleep clips do not exist yet.
