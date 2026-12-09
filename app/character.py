@@ -6,7 +6,7 @@
 #   check    inspect_mesh.py: normalised mesh.blend, ten pictures, CHECK lines (the pose rules), PROF lines (outlines)
 #   rig      the object's Claude writes the joints from PROF + pictures and runs build_rig.py + add_ears.py
 #            (rigging/CHARACTER.md says how); the app checks the result. A card shows the bone pictures.
-#   clips    walk, trot, gallop, pounce from a stand, pounce out of the trot, sit, lie: the fox's measured params and
+#   clips    walk, trot, lope, gallop, pounce from a stand, pounce out of the trot, sit, lie: the fox's measured params and
 #            clip files on this rig (walk.py / pose_clip.py), each measured (target miss, paws under the ground,
 #            clicks), and one GLB with all of them for the 3D view
 #   videos   reference clips of this animal: local (ComfyUI, MiniMax H3, 4-step LoRA, free) or Higgsfield (paid),
@@ -28,6 +28,7 @@ NOWIN = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 # they carry over to an animal of similar build)
 CLIPS = [('walk', 'Walk', 'walk.py', 'params_fox_reference_match.json'),
          ('trot', 'Trot', 'walk.py', 'params_fox_trot_reference_match.json'),
+         ('lope', 'Lope', 'pose_clip.py', 'clip_fox_lope.json'),      # between trot and gallop (2026-12-09, skill be567f9)
          ('gallop', 'Gallop', 'pose_clip.py', 'clip_fox_gallop.json'),
          ('pounce_stand', 'Pounce', 'pose_clip.py', 'clip_fox_pounce_three_cameras.json'),
          ('pounce_run', 'Pounce from the trot', 'pose_clip.py', 'clip_fox_running_takeoff.json'),
@@ -35,7 +36,7 @@ CLIPS = [('walk', 'Walk', 'walk.py', 'params_fox_reference_match.json'),
          ('lie', 'Lie down', 'pose_clip.py', 'clip_fox_lie.json')]
 CYCLE = {'walk': 30, 'trot': 30}           # frames of one cycle (pops.py reads one cycle)
 # the same measure on the skill's own fox (assets/fox/rig.blend, 2026-12-09): the clips' jerk is theirs, not the rig's
-FOX_JERK = {'walk': 18.8, 'trot': 13.8, 'gallop': 19.3, 'pounce_stand': 28.7, 'pounce_run': 58.3, 'sit': 41.5, 'lie': 17.3}
+FOX_JERK = {'walk': 18.8, 'trot': 13.8, 'lope': 13.1, 'gallop': 19.3, 'pounce_stand': 28.7, 'pounce_run': 58.3, 'sit': 41.5, 'lie': 17.3}
 
 STEPS = ['model', 'check', 'rig', 'clips', 'videos', 'unity']
 LABEL = {'model': 'Model', 'check': 'Check', 'rig': 'Rig', 'clips': 'Clips', 'videos': 'Reference videos', 'unity': 'Unity'}
@@ -338,6 +339,10 @@ ACTION = {
             'diagonal pairs move together (left front with right hind, right front with left hind), a short moment with all '
             'four paws off the ground between steps, springy, back level, head steady, tail out behind.\n'
             '[0s-1s] It stands still in the pose of <Picture 1>. [1s-7s] It trots in place. [7s-8s] It stops in the pose of <Picture 1>.',
+    'lope': 'Action, one continuous take: the {a} lopes in place on the spot, never travelling across its panel. Easy '
+            'canter, three beats: one hind paw, then the other hind paw together with the diagonal front paw, then the last '
+            'front paw, a short moment with all four paws off the ground, the back rocking gently, head steady, tail out behind.\n'
+            '[0s-1s] It stands still in the pose of <Picture 1>. [1s-7s] It lopes in place. [7s-8s] It stops in the pose of <Picture 1>.',
     'gallop': 'Action, one continuous take: the {a} gallops in place on the spot, never travelling across its panel. Rotary '
               'gallop: hind paws land one after the other, then the front paws, the back flexes and stretches with every '
               'stride, a long moment with all four paws off the ground and the legs gathered under the belly.\n'
@@ -490,7 +495,7 @@ def unity_others(project, name):
     for dp, _, fs in os.walk(assets):
         if os.path.normcase(os.path.join(assets, name)) == os.path.normcase(dp):
             continue
-        hits += [os.path.join(dp, f) for f in fs if f.lower().endswith('.fbx') and re.search(r'walk|trot|gallop|pounce', f, re.I)]
+        hits += [os.path.join(dp, f) for f in fs if f.lower().endswith('.fbx') and re.search(r'walk|trot|lope|gallop|pounce', f, re.I)]
     return hits[:6]
 
 

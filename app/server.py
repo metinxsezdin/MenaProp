@@ -4449,7 +4449,7 @@ def char_act(j, d):
         if step == 'clips':
             if not (char_get(j).get('rig') or {}).get('ok'):
                 raise ValueError('The rig is not finished.')
-            char_card(j, 'char_clips', 'Make the clips on the rig (walk, trot, gallop, two pounces, sit, lie)? Free, a few minutes.')
+            char_card(j, 'char_clips', 'Make the clips on the rig (walk, trot, lope, gallop, two pounces, sit, lie)? Free, a few minutes.')
         elif step == 'videos':
             if not char_get(j).get('clips'):
                 raise ValueError('Make the clips first.')
@@ -4499,7 +4499,7 @@ def char_fur_set(j, **kw):
 def char_clips_card(j):
     v = char_get(j).get('rig') or {}
     char_card(j, 'char_clips', 'The rig is ready (%s bones)%s. Look at the bone pictures in the Character tab; make the clips '
-              '(walk, trot, gallop, two pounces, sit, lie)? Free, a few minutes.' % (
+              '(walk, trot, lope, gallop, two pounces, sit, lie)? Free, a few minutes.' % (
                   v.get('bones') or '?', ', with fur' if char_fur(j).get('done') else ''))
     char_set(j, step='clips')
 

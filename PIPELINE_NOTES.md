@@ -18,6 +18,10 @@ nc: "bunu 100 kere yapacağız". Every run adds what was learned here. Short, da
 
 ## Rules learned
 
+- 2026-12-09 (Metin) LOPE IN THE APP (0.41.0): the quadruped-walk skill's lope (be567f9, clip_fox_lope.json) is the eighth
+  clip a character gets (pose_clip.py), with its own video prompt; the scene builder finds *lope* and goes walk / trot /
+  lope / gallop. MEASURED on fox1: lope target miss 0.00 cm, under the ground 0.00 cm, clicks 14.0 deg (the skill's own fox
+  13.1); Unity chase test 4 pounces, planted paws 0.00 cm a frame on average, 0.29 worst (0.95 before), fastest turn 83 deg/s.
 - 2026-12-09 (Metin) FUR BEHIND THE EARS AND ON THE CHEEKS (0.40.1), fox1 v15, two places the user circled. (1) The ear
   bones' weights reach the skull (733 vertices at 2-50 % ear weight) and the ear's direction (up) stood the cards up there,
   showing dark roots: an ear's own direction now counts only past 50 % ear weight, the rest runs back like the head.

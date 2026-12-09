@@ -2,6 +2,15 @@
  "about": "What's new, newest first. Shown once after an update (the versions newer than settings.json whatsnew_seen); the version number in the top bar and the settings menu open it again. A tip's target is a CSS selector the Show me button points at; how says where to find it when it is not on the screen.",
  "versions": [
   {
+   "version": "0.41.0",
+   "tips": [
+    {
+     "title": "A lope for characters",
+     "text": "A character's clips now include a lope, the easy run between trot and gallop. In Unity the animal changes gait leg by leg and goes walk, trot, lope, gallop as it speeds up."
+    }
+   ]
+  },
+  {
    "version": "0.40.1",
    "tips": [
     {
