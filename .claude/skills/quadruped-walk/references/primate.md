@@ -123,6 +123,17 @@ degree/second, and the lead changes (QuadRun left lead <-> QuadRunR right lead) 
 In the chase test (ball swinging 80 degrees each way 14 m ahead): 4 lead changes, up to 64 deg/s, planted slide median 0,
 90 % 1 cm.
 
+Unity, what else the run needed in the chase (sandbox_primate, December 2026):
+- Walk <-> run switches did not drag (into run 90 % 0.6 cm, into walk 0.2 cm, hands and feet): no footfall gate is needed. Measure
+  a paw as planted against ITS OWN lowest height in the current gait (or read `QuadrupedRig.legs[i].planted`): a fixed 5 cm
+  threshold, or one history shared by both gaits, counted swinging paws and reported 3-34 cm of "slide" that was not there.
+- The follow camera's 0.6 s lag is 4 m behind at 6.4 m/s: drop it to 0.15 s while running. A batch film must move the camera
+  with `SmoothDamp(..., dt)` itself: `QuadrupedFollowCam` uses `Time.deltaTime`, which means nothing outside Play mode.
+- A level: rolling ground 120 m across (the fox kit's `HillHeight` at twice the size), rocks as ground (a MeshCollider of the
+  rock's own shape on the ground layer, tops under about 0.6 m: `groundRange` is one hip height) so hands and feet step on them,
+  trees as scenery. On a rocky strip: walk 72 steps, 6 on rocks, slide at most 1.3 cm; run 32 steps, 4 on rocks, at most 6.2 cm;
+  no toe under the surface. On the hills the planted slide is median 0, 90 % 2.7 cm, worst 15 cm.
+
 Unity: set `QuadrupedRig.keepSpeedInAir` while running. Without it the body stood still for 6 frames a cycle and a paw
 dragged 21 cm: the rig learns each paw's standing height from the last 2.5 s, and just after the walk no running paw
 counted as down.
