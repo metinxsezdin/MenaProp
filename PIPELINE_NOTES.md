@@ -18,6 +18,16 @@ nc: "bunu 100 kere yapacağız". Every run adds what was learned here. Short, da
 
 ## Rules learned
 
+- 2026-12-09 (Metin) A SOFTER COAT (0.40.0), on fox1 after the user asked three times: (1) normals 90 % the smoothed body
+  normal (was 60), root/tip shade .90/1.02 (was .80/1.04), neighbour colour jitter .02 (was .05); (2) blunt tips
+  (tip_round .5: the last triangle 30 % shorter and wider), clumps that do not meet (clump_gather .3, was .62), lift .16;
+  (3) per-region width_by / density_by with puff lowered there: tail .18 / 2.0, chest .2 / 1.6, neck .22 / 1.4, head .24
+  / 2.2 (tail clumps 480 -> 159 -> 0); (4) FurCards _TIPFADE: past 55 % of a card pixels drop in an interleaved-gradient
+  screen pattern (URP forward + depth pass, Built-in forward); the 3D view does the same and no longer flips the cards'
+  normals on back faces (three.js DoubleSide did: broken glass), and has a Fur on/off button. Wrap .5 (was .35).
+  MEASURED: 23,528 cards / 117,640 tris (was 17,976 / 89,880); LODs 35,292 / 17,646 / 4,706 tris keeping 99 / 98 / 97 %
+  of the outline; Unity URP chase test unchanged (4 pounces, 0.00 / 0.95 cm); lookdev pictures with and without the fade.
+  NOT measured: the fade's cost on a phone (it discards pixels; the keyword turns it off).
 - 2026-12-09 (Metin) FUR ON CHARACTERS (0.39.0): hair cards on a rigged quadruped, from the blue monkey's groom notes
   (M:/Menaworks/Transfer/Groom_Notes; skills fur-card-groom + fur-guide-sheet now in the repo, scripts/quadruped new).
   Flow (character.fur, server.py char_fur_*): after the rig, card char_fur_images (Higgsfield Nano Banana Pro, 2 images, 2

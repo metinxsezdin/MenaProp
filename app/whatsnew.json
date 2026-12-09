@@ -2,6 +2,20 @@
  "about": "What's new, newest first. Shown once after an update (the versions newer than settings.json whatsnew_seen); the version number in the top bar and the settings menu open it again. A tip's target is a CSS selector the Show me button points at; how says where to find it when it is not on the screen.",
  "versions": [
   {
+   "version": "0.40.0",
+   "tips": [
+    {
+     "title": "Fur on and off in the 3D view",
+     "text": "A character's 3D view has a Fur button next to Rig: the coat on or off, here and in the full viewer.",
+     "target": "#vFur"
+    },
+    {
+     "title": "A softer coat",
+     "text": "Fur cards end in blunt tips that fade out, clumps no longer meet in spikes, and the coat shades as one soft volume (also in the 3D view, where it looked like broken glass before). A tail, a chest or a head can get thinner, closer cards of its own: ask the character's chat for a softer tail, for example."
+    }
+   ]
+  },
+  {
    "version": "0.39.0",
    "tips": [
     {

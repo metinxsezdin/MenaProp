@@ -23,7 +23,7 @@ params.json (any key may be left out; lengths in the rig's units, the animal is 
   {"length": {"head": .05, "neck": .09, "trunk": .08, "belly": .06, "chest": .09, "limb": .04, "paw": .02, "tail": .12},
    "puff":   {"head": .5, "neck": .8, "trunk": .3, "belly": .3, "chest": .9, "limb": .1, "paw": 0, "tail": .9},
    "droop":  {"trunk": .45, "neck": .3, "tail": .2},
-   "lift": .22,                      # how far a blade rises from the skin before it lies down (0.14-0.30 worked)
+   "lift": .16,                      # how far a blade rises from the skin before it lies down (0.14-0.30 worked)
    "width": .34,                     # blade width / length (0.50 looked like leaves)
    "density": 1.0,                   # more = closer roots
    "color":  {"base": "#c8642a", "head": "#c8642a", "belly": "#efe6d8", "chest": "#f2ece2", "limb": "#3a2a22",
@@ -33,6 +33,9 @@ params.json (any key may be left out; lengths in the rig's units, the animal is 
    "color_over": {"paw": "#2a201c"}, # region colours laid over the body's colour (optional)
    "bare": [{"at": [x, y, z], "r": .04}],   # spheres with no fur (nose, eyes, pads); mirrored to the other side
    "bare_below": .015,               # no fur below this height (paw soles)
+   "normal_body": .9, "root_dark": .9, "tip_light": 1.02, "jitter": .02,   # softness (monkey: .6 / .80 / 1.04 / .05)
+   "tip_round": .5, "clump_gather": .3, "clump_width": .8,              # blunter tips, looser clumps (monkey: 0 / .62 / 1)
+   "width_by": {"tail": .2}, "density_by": {"tail": 1.8},              # per region: a tail of thin, close blades reads soft
    "seed": 7}
 """
 import bpy, sys, os, json, math
@@ -201,10 +204,20 @@ def spine(root, length, ang, lift, seg, dome=0.):
 
 
 V = []; NN = []; CC = []; TT = []; UV = []; OWN = []
-def blade(ri, root, length, width, ang, lift, col, sm, dome=0., prof=(.75, 1., .62, 0.), lo=.80, hi=1.04):
+SOFT_N = float(P.get("normal_body", .9))        # share of the smoothed body normal at the root (monkey: .6); more = softer
+ROOT, TIP = float(P.get("root_dark", .9)), float(P.get("tip_light", 1.02))   # root-to-tip shade (monkey .80 / 1.04: noisy)
+JIT = float(P.get("jitter", .02))                 # colour difference between neighbouring cards (monkey .05: speckled)
+TIPR = float(P.get("tip_round", .5))              # 0 = a long needle tip (monkey); 1 = a short, wide, blunt end
+GATHER = float(P.get("clump_gather", .3))         # how far a clump's blades lean together at the tips (monkey .62: star spikes)
+CLW = float(P.get("clump_width", .8))             # clump blade width against the monkey's
+def blade(ri, root, length, width, ang, lift, col, sm, dome=0., prof=(.75, 1., .62, 0.), lo=None, hi=None):
+    lo = ROOT if lo is None else lo; hi = TIP if hi is None else hi
     sp = spine(root, length, ang, lift, 3, dome); b = len(V)
+    if TIPR > 0:          # the tip comes back toward the last pair, which widens: a blunt end instead of a needle
+        q2, q3 = sp[2][0], sp[3][0]; sp[3] = (q3 + (q2 - q3) * .6 * TIPR,) + sp[3][1:]
+        prof = (prof[0], prof[1], prof[2] + (1 - prof[2]) * .5 * TIPR, 0.)
     for k, (q, nn, sd, sn) in enumerate(sp):
-        u = k / 3; hw = width * prof[k] / 2; cl = np.clip(col * (lo + (hi - lo) * u), 0, 1); nrm = norm(.6 * sm + .4 * sn)
+        u = k / 3; hw = width * prof[k] / 2; cl = np.clip(col * (lo + (hi - lo) * u), 0, 1); nrm = norm(SOFT_N * sm + (1 - SOFT_N) * sn)
         for e in ((-1, 1) if k < 3 else (0,)):
             V.append(q + sd * hw * e - nn * hw * .35 * abs(e)); NN.append(nrm); CC.append((*cl, u)); UV.append((e * .5 + .5, u)); OWN.append(ri)
     for k in range(2):
@@ -212,21 +225,23 @@ def blade(ri, root, length, width, ang, lift, col, sm, dome=0., prof=(.75, 1., .
     TT.append((b + 4, b + 5, b + 6))
 
 
-WID = float(P.get("width", .34)); LIFT = float(P.get("lift", .22))
-keep = poisson(np.clip(PL * .25, .011, .022) * (1 + .25 * PU) / math.sqrt(dens)); print("FUR roots", len(keep))
+WID = float(P.get("width", .34)); LIFT = float(P.get("lift", .16))
+WB = P.get("width_by", {}); DB = P.get("density_by", {})          # per region: blade width, root closeness (e.g. a soft tail)
+PWID = at(sum(Rn[k] * float(WB.get(k, WID)) for k in Rn)); PDEN = at(sum(Rn[k] * float(DB.get(k, 1.)) for k in Rn))
+keep = poisson(np.clip(PL * .25, .011, .022) * (1 + .25 * PU) / np.sqrt(dens * PDEN)); print("FUR roots", len(keep))
 for i in keep:
-    l = PL[i] * rng.uniform(.8, 1.2); col = PC[i] * rng.uniform(.95, 1.05); lf = LIFT * rng.uniform(.65, 1.35); dm = .03 * PU[i] * l / .07
-    blade(i, PP[i], l * 1.1, l * WID, rng.normal(0, .12), lf, col, PSN[i], dm)
-    if rng.random() < .30: blade(i, PP[i], l * 1.25, l * WID / 2, rng.choice([-1, 1]) * rng.uniform(.2, .38), lf * 1.15, col * 1.05, PSN[i], dm)
+    l = PL[i] * rng.uniform(.8, 1.2); col = PC[i] * rng.uniform(1 - JIT, 1 + JIT); lf = LIFT * rng.uniform(.65, 1.35); dm = .03 * PU[i] * l / .07
+    blade(i, PP[i], l * 1.1, l * PWID[i], rng.normal(0, .12), lf, col, PSN[i], dm)
+    if rng.random() < .30: blade(i, PP[i], l * 1.25, l * PWID[i] / 2, rng.choice([-1, 1]) * rng.uniform(.2, .38), lf * 1.15, col * 1.05, PSN[i], dm)
 big = [i for i in poisson((.047 - .009 * PU) / math.sqrt(dens)) if PU[i] > .36]; print("FUR clumps", len(big))
 for i in big:
     l = PL[i] * (1.1 + .4 * PU[i]) * rng.uniform(.85, 1.15); Wd = l * .62; a0 = rng.normal(0, .14); lf = LIFT * rng.uniform(.4, .9)
     dm = .048 * PU[i] * rng.uniform(.88, 1.12) * l / .07
-    _, nn0, sd0, _ = spine(PP[i], l, a0, 0, 1)[0]; col = PC[i] * rng.uniform(.92, 1.10)
+    _, nn0, sd0, _ = spine(PP[i], l, a0, 0, 1)[0]; col = PC[i] * rng.uniform(1 - 1.5 * JIT, 1 + 1.5 * JIT)
     for off in (-.5, 0, .5):
         o_ = off * Wd; k = 1 - .40 * abs(off)
-        blade(i, PP[i] + sd0 * o_, l * k, l * (.40 if off else .52), a0 - math.atan2(o_ * .62, l * k), lf * (1 if off else 1.2),
-              col * (1.0 if off else 1.04), PSN[i], dm * (1 if off else 1.06), (.8, 1., .80, 0.), .60, 1.10)
+        blade(i, PP[i] + sd0 * o_, l * k, l * (.40 if off else .52) * CLW * PWID[i] / WID, a0 - math.atan2(o_ * GATHER, l * k), lf * (1 if off else 1.2),
+              col * (1.0 if off else 1.04), PSN[i], dm * (1 if off else 1.06), (.8, 1., .80, 0.), ROOT - .1, TIP + .03)
 V = np.array(V); NN = np.array(NN); CC = np.array(CC); TT = np.array(TT); UV = np.array(UV); OWN = np.array(OWN)
 fm = bpy.data.meshes.new("Fur"); fm.from_pydata(V.tolist(), [], TT.tolist()); fo = bpy.data.objects.new("Fur", fm)
 bpy.context.scene.collection.objects.link(fo); fo["fur"] = 1

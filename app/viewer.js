@@ -126,6 +126,31 @@ function wires(on) {
     if (w) w.visible = on;
   });
 }
+// Fur cards (meshes named Fur*): seen from both sides, but the normal is NEVER flipped on the back face. The normals were
+// transferred from the smooth body so the coat shades as one volume; three.js' DoubleSide flips them on every card seen
+// from behind, and the coat looks like broken glass (the groom notes; FurCards.shader in Unity does the same).
+const NOFLIP = THREE.ShaderChunk.normal_fragment_begin.replace('normal *= faceDirection;', '');
+// the tips thin out like FurCards.shader's _TIPFADE: past 55 % of the card (vertex alpha, root 0, tip 1) pixels drop in a
+// fixed screen pattern, so a coat ends soft instead of in hard points
+const TIPFADE = `#ifdef USE_COLOR_ALPHA
+  float furT = clamp((vColor.a - 0.55) / 0.45, 0.0, 1.0);
+  if (fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) < furT * 0.98) discard;
+#endif`;
+const furFixed = new WeakSet();
+function furFix(o) {
+  if (!o.isMesh || !/^Fur/.test(o.name)) return;
+  for (const m of [].concat(o.material)) {
+    if (!m || furFixed.has(m)) continue;
+    furFixed.add(m); m.side = THREE.DoubleSide;
+    const prev = m.onBeforeCompile;
+    m.onBeforeCompile = (sh, r) => {
+      if (prev) prev(sh, r);
+      sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_begin>', NOFLIP)
+        .replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\n' + TIPFADE);
+    };
+    m.customProgramCacheKey = () => 'fur-noflip'; m.needsUpdate = true;
+  }
+}
 let shade = 'lit', mapView = null;
 function applyMode() {
   if (!model) return;
@@ -139,6 +164,7 @@ function applyMode() {
     o.material = derived(mode, m);
     m.wireframe = wire && o.material === m;
     if (o.material !== m) o.material.wireframe = wire;
+    furFix(o);
   });
   wires(full && mode === 'wire');
 }
@@ -791,6 +817,10 @@ renderer.setAnimationLoop(now => {
   scrubTick(); labelsTick(); gizmoTick();                 // each returns early when nothing moved
 });
 
+// a character's fur cards (Fur_LOD0, ...): shown or hidden, the same for every model this page loads (2026-12-09)
+let furShown = localStorage.getItem('mp.fur') !== '0';
+function furApply() { if (model) model.traverse(o => { if (o.isMesh && /^Fur/.test(o.name)) o.visible = furShown; }); }
+function furCount() { let n = 0; if (model) model.traverse(o => { if (o.isMesh && /^Fur/.test(o.name)) n++; }); return n; }
 window.viewer = {
   // url: the object's preview GLB; partUrls: its separate parts (glass, ...; app/parts.py), each a GLB with its own
   // material, placed in the same space as the low. A part that fails to load is left out, the object still shows.
@@ -808,11 +838,13 @@ window.viewer = {
       box = new THREE.Box3().setFromObject(model);
       model.traverse(o => {
         if (!o.isMesh) return;
+        furFix(o);
         original.set(o, o.material);
         const m = o.material;                // see-through parts (glass) cast no shadow
         o.castShadow = !(m.transmission > 0 || (m.transparent && m.opacity < 0.6));
       });
-      collect(); helpers(); resize(); frame(model); applyMode(); visuals(); animSetup(gltf);
+      collect(); helpers(); resize(); frame(model); applyMode(); visuals(); animSetup(gltf); furApply();
+      window.dispatchEvent(new CustomEvent('viewer-loaded', {detail: {fur: furCount()}}));
       msg.style.display = 'none'; $('fvMsg').hidden = true; lastFrame = -1;
       statsDraw(); renderPane();
     }).catch(err => {
@@ -843,12 +875,15 @@ window.viewer = {
     loadId++; drop(); renderer.clear(); visuals();
     msg.textContent = note = text; msg.style.display = 'flex';
     $('fvMsg').textContent = text; $('fvMsg').hidden = false; statsDraw(); renderPane();
+    window.dispatchEvent(new CustomEvent('viewer-loaded', {detail: {fur: 0}}));
   },
   full: open,
   isFull: () => full,
   previewMaps,
   previewClear,
   info() { if (full) infoSync(); },
+  fur(on) { if (on !== undefined) { furShown = !!on; localStorage.setItem('mp.fur', furShown ? '1' : '0'); furApply(); } return furShown; },
+  hasFur: () => furCount() > 0,
 };
 
 // ---------------------------------------------------------------- small viewer controls (right panel)

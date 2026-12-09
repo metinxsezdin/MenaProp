@@ -2137,6 +2137,10 @@ async function rigClipsDialog(j) {
 // the rigged model (Rig…) in the 3D view instead of the plain one, with its clips; per object, on this computer
 const RIGVIEW = new Set(store('mp.rigview', []));
 const rigGlb = j => j && j.rig && j.rig.glb ? j.rig.glb : null;
+// the fur cards on or off in the 3D view (viewer.js keeps the choice); the button shows when the model has fur
+function furBtn() { const b = $('vFur'); const has = !!(window.viewer && window.viewer.hasFur && window.viewer.hasFur()); b.hidden = !has; if (has) b.classList.toggle('on', window.viewer.fur()); }
+$('vFur').onclick = () => { if (window.viewer) { window.viewer.fur(!window.viewer.fur()); furBtn(); } };
+window.addEventListener('viewer-loaded', furBtn);
 const RIGOFF = new Set();                                          // characters shown without the rig, this session
 $('vRig').onclick = () => {
   const j = current(); if (!rigGlb(j)) return;

@@ -67,7 +67,7 @@ public static class QuadrupedDemoBuilder
         var sh = Shader.Find("Realm/FurCards"); if (!sh) { Say("fur: the FurCards shader is missing, the coat keeps its imported material"); return; }
         string mp = DIR + "/FurCards.mat"; var m = AssetDatabase.LoadAssetAtPath<Material>(mp);
         if (!m) { m = new Material(sh); AssetDatabase.CreateAsset(m, mp); }
-        m.SetColor("_SubsurfaceColor", FurSubsurface(fur[0])); EditorUtility.SetDirty(m);
+        m.SetColor("_SubsurfaceColor", FurSubsurface(fur[0])); m.SetFloat("_TipFade", 1); m.EnableKeyword("_TIPFADE"); EditorUtility.SetDirty(m);   // tips thin out (dithered)
         foreach (var r in fur) { r.sharedMaterials = r.sharedMaterials.Select(_ => m).ToArray(); r.updateWhenOffscreen = true; r.shadowCastingMode = ShadowCastingMode.Off; }   // the body casts the shadow; cards shadowing each other look speckled
         var body = fox.GetComponentsInChildren<Renderer>(true).Where(r => !r.name.StartsWith("Fur_")).ToArray();
         var lg = fox.GetComponent<LODGroup>(); if (!lg) lg = fox.AddComponent<LODGroup>(); float[] h = { .35f, .12f, .01f };

@@ -5,13 +5,15 @@ Shader "Realm/FurCards"
     Properties
     {
         _Tint ("Tint", Color) = (1,1,1,1)
-        _Wrap ("Diffuse Wrap", Range(0,1)) = 0.35
+        _Wrap ("Diffuse Wrap", Range(0,1)) = 0.5
         [HDR] _SubsurfaceColor ("Subsurface Color", Color) = (0.62,0.8,1,1)
         _SubsurfaceStrength ("Subsurface Strength", Range(0,8)) = 1.8
         _RimBase ("Rim Without Back Light", Range(0,1)) = 0.12
         _RimPower ("Rim Power", Range(1,8)) = 4
         _RootThin ("Thinness at the Root", Range(0,1)) = 0.25
         _BackPower ("Back Light Power", Range(1,8)) = 2
+        [Toggle(_TIPFADE)] _TipFade ("Tips Fade Out (dithered)", Float) = 1
+        _FadeStart ("Fade From (root 0, tip 1)", Range(0,1)) = 0.55
     }
     SubShader      // URP
     {
@@ -23,8 +25,17 @@ Shader "Realm/FurCards"
         #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
         CBUFFER_START(UnityPerMaterial)
             half4 _Tint, _SubsurfaceColor;
-            half _Wrap, _SubsurfaceStrength, _RimBase, _RimPower, _BackPower, _RootThin;
+            half _Wrap, _SubsurfaceStrength, _RimBase, _RimPower, _BackPower, _RootThin, _FadeStart;
         CBUFFER_END
+        // Tips that thin out instead of ending in a hard point: past _FadeStart (vertex alpha: root 0, tip 1) more and more
+        // pixels are dropped in a fixed screen pattern. Only with the _TIPFADE keyword (dropping pixels costs on phones).
+        half FurNoise(float2 px) { return frac(52.9829189 * frac(dot(px, float2(0.06711056, 0.00583715)))); }
+        void FurFade(half a, float2 px)
+        {
+            #ifdef _TIPFADE
+            clip(FurNoise(px) - saturate((a - _FadeStart) / max(1 - _FadeStart, 1e-3)) * 0.98);
+            #endif
+        }
         ENDHLSL
 
         Pass
@@ -38,6 +49,7 @@ Shader "Realm/FurCards"
             #pragma multi_compile_fragment _ _SHADOWS_SOFT
             #pragma multi_compile_fog
             #pragma multi_compile_instancing
+            #pragma shader_feature_local _TIPFADE
             struct A { float4 p:POSITION; float3 n:NORMAL; half4 c:COLOR; UNITY_VERTEX_INPUT_INSTANCE_ID };
             struct V { float4 p:SV_POSITION; float3 w:TEXCOORD0; half3 n:TEXCOORD1; half4 c:COLOR; half fog:TEXCOORD2; UNITY_VERTEX_OUTPUT_STEREO };
             V vert(A i)
@@ -56,6 +68,7 @@ Shader "Realm/FurCards"
             }
             half4 frag(V i) : SV_Target
             {
+                FurFade(i.c.a, i.p.xy);
                 half3 n = normalize(i.n);
                 half3 v = GetWorldSpaceNormalizeViewDir(i.w);
                 Light l = GetMainLight(TransformWorldToShadowCoord(i.w));
@@ -100,8 +113,10 @@ Shader "Realm/FurCards"
             HLSLPROGRAM
             #pragma vertex vert
             #pragma fragment frag
-            float4 vert(float4 p:POSITION) : SV_POSITION { return TransformObjectToHClip(p.xyz); }
-            half4 frag() : SV_Target { return 0; }
+            #pragma shader_feature_local _TIPFADE
+            struct DV { float4 p:SV_POSITION; half a:TEXCOORD0; };
+            DV vert(float4 p:POSITION, half4 c:COLOR) { DV o; o.p = TransformObjectToHClip(p.xyz); o.a = c.a; return o; }
+            half4 frag(DV i) : SV_Target { FurFade(i.a, i.p.xy); return 0; }
             ENDHLSL
         }
     }
@@ -117,11 +132,12 @@ Shader "Realm/FurCards"
             #pragma fragment frag
             #pragma multi_compile_fwdbase
             #pragma multi_compile_fog
+            #pragma shader_feature_local _TIPFADE
             #include "UnityCG.cginc"
             #include "Lighting.cginc"
             #include "AutoLight.cginc"
             half4 _Tint, _SubsurfaceColor;
-            half _Wrap, _SubsurfaceStrength, _RimBase, _RimPower, _BackPower, _RootThin;
+            half _Wrap, _SubsurfaceStrength, _RimBase, _RimPower, _BackPower, _RootThin, _FadeStart;
             struct A { float4 vertex:POSITION; float3 normal:NORMAL; half4 color:COLOR; };
             struct V { float4 pos:SV_POSITION; float3 w:TEXCOORD0; half3 n:TEXCOORD1; half4 c:COLOR; SHADOW_COORDS(2) UNITY_FOG_COORDS(3) };
             V vert(A i)
@@ -135,6 +151,9 @@ Shader "Realm/FurCards"
             }
             half4 frag(V i) : SV_Target
             {
+                #ifdef _TIPFADE
+                clip(frac(52.9829189 * frac(dot(i.pos.xy, float2(0.06711056, 0.00583715)))) - saturate((i.c.a - _FadeStart) / max(1 - _FadeStart, 1e-3)) * 0.98);
+                #endif
                 half3 n = normalize(i.n); half3 v = normalize(_WorldSpaceCameraPos - i.w); half3 l = normalize(_WorldSpaceLightPos0.xyz);
                 half diff = saturate((dot(n, l) + _Wrap) / (1 + _Wrap));
                 half3 col = i.c.rgb * (ShadeSH9(half4(n, 1)) + _LightColor0.rgb * diff * SHADOW_ATTENUATION(i));

@@ -29,6 +29,10 @@ skinning come from the rig by themselves; your job is the look: length, puff, dr
    times. What was learnt on the blue monkey:
    - blades as wide as half their length look like leaves; 0.34 reads as fur (`width`)
    - "puffy" is not more lift: a high `lift` gives punk spikes; volume comes from `puff` (short wide clumps)
+   - the defaults are now soft (the fox, 9 Dec 2026): tips blunt, clumps loose, normals mostly the body's. If the user
+     wants softer still, lower `puff` where clumps look like leaves (a brush tail, a ruff) and give that region thin, close
+     blades with `width_by` / `density_by` (fox: tail .18 / 2.0, chest .2 / 1.6, neck .22 / 1.4, head .24 / 2.2); the
+     fur-card-groom SKILL.md table ("A soft coat") lists every param
    - too much colour difference between root and tip looks noisy on short fur
    - the flow must follow the guide picture; if a region runs the wrong way, say so (it comes from the bones)
 5. **Finish** with the best params and `--save` added to the command, so the fur goes into the rig file.

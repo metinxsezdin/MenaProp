@@ -20,6 +20,38 @@ In Unity the cards use `unity/FurCards.shader` (URP and Built-in; normals as imp
 quadruped-walk's scene builder and `QuadrupedFurLookdev` set it up. Measured on the fox (Unity 6000.6 URP, Linear): see
 MenaProp's PIPELINE_NOTES.md, 2026-12-09 FUR.
 
+### A soft coat (the red fox, 9 Dec 2026: what made it read soft, in order of effect)
+
+The monkey's numbers give a crisp, "carved" coat. On the fox the user asked for softer three times; each step below was
+measured against the one before in the same views. All are `groom.py` params (defaults are now the soft ones):
+
+| Param | Monkey | Soft default | What it does |
+| --- | --- | --- | --- |
+| `normal_body` | .6 | .9 | share of the smoothed body normal at the root; the coat shades as one volume |
+| `root_dark` / `tip_light` | .80 / 1.04 | .90 / 1.02 | root-to-tip shade; the monkey's contrast draws every card as a line |
+| `jitter` | .05 | .02 | colour difference between neighbouring cards; more = speckled |
+| `tip_round` | 0 | .5 | the last triangle shorter and wider: a blunt end, not a needle |
+| `clump_gather`, `clump_width` | .62, 1 | .3, .8 | clumps whose tips meet read as star spikes |
+| `lift` | .22 | .16 | blades lie closer; tips tuck under the next row |
+| `width_by`, `density_by` | - | e.g. tail .18 / 2.0, chest .2 / 1.6, neck .22 / 1.4, head .24 / 2.2 | per region: thin, close blades instead of big clumps (with `puff` lowered there) |
+
+- A tail or a ruff made of big `puff` clumps looks like a pile of leaves. Lower `puff` there (fox tail .9 -> .25, chest
+  .7 -> .25) and give the region thin, close blades instead; the volume stays, the leaves go.
+- Every step adds cards: the fox went from 15k to 23.5k cards (75k to 118k triangles). `lods.py` brings it back down.
+- **Tips that fade** (`FurCards.shader`, keyword `_TIPFADE`, `_FadeStart` .55): past 55 % of a card (vertex alpha, root
+  0, tip 1) pixels are dropped in a fixed screen pattern. The silhouette ends in wisps instead of points. Off it is the
+  plain opaque shader; on, the pixel discard may cost on phones (not measured). The scene builder and the lookdev switch it
+  on (`-nofade` on the lookdev to compare).
+- **Never flip the normal on the back face**, anywhere the cards are drawn. Unity: the shader does not. A three.js
+  viewer (MenaProp's 3D view): DoubleSide flips it by default and the coat looks like broken glass; patch
+  `normal_fragment_begin` for meshes named `Fur*`.
+- **Colours from the body**: when the body has a texture (Tripo `texture_model` on the imported body, unlit with
+  `delight`), `body_color.py` writes it to the body as `albedo` and the cards take it (white chest, dark ear tips, without
+  writing colours). Keep `albedo` out of the colour attributes the FBX carries: only `Col`, the root colour under the cards,
+  must reach Unity, or the bright albedo shows between the cards as speckles.
+- In Unity, the cards cast no shadow (they shadow each other into speckles), the subsurface colour is the tips' own colour
+  lightened (never white or the monkey's blue), and a Gamma-space project must not convert the vertex colours.
+
 Comes after `fur-guide-sheet`: that one paints the references, this one makes the 3D fur.
 
 Input: furless mesh (GLB), the furry image (length, volume, colour), the guide image (flow, regions).

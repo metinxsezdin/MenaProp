@@ -37,11 +37,14 @@ public static class QuadrupedFurLookdev
         var fur = fox.GetComponentsInChildren<SkinnedMeshRenderer>(true).Where(r => r.name.StartsWith("Fur_LOD")).OrderBy(r => r.name).ToArray();
         if (fur.Length == 0) { Finish(log.AppendLine("no Fur_LOD meshes in " + path), outDir, 1); return; }
         var sh = Shader.Find("Realm/FurCards"); var mat = new Material(sh); mat.SetColor("_SubsurfaceColor", QuadrupedDemoBuilder.FurSubsurface(fur[0]));
+        bool fade = System.Environment.GetCommandLineArgs().Contains("-nofade") == false;          // -nofade: the hard tips, to compare
+        if (fade) { mat.SetFloat("_TipFade", 1); mat.EnableKeyword("_TIPFADE"); } else { mat.SetFloat("_TipFade", 0); mat.DisableKeyword("_TIPFADE"); }
         var body = fox.GetComponentsInChildren<SkinnedMeshRenderer>(true).Where(r => !r.name.StartsWith("Fur_")).ToArray();
         foreach (var r in fur.Concat(body)) { r.sharedMaterials = r.sharedMaterials.Select(_ => mat).ToArray(); r.updateWhenOffscreen = true; }
         foreach (var r in fur) r.shadowCastingMode = ShadowCastingMode.Off;
         log.AppendLine("model " + path + " | pipeline " + (GraphicsSettings.currentRenderPipeline ? GraphicsSettings.currentRenderPipeline.name : "built-in") + " | colour space " + PlayerSettings.colorSpace);
         log.AppendLine("fur " + string.Join(", ", fur.Select(r => r.name + " " + r.sharedMesh.triangles.Length / 3 + " tris")));
+        log.AppendLine("  tip fade " + (mat.IsKeywordEnabled("_TIPFADE") ? "on from " + mat.GetFloat("_FadeStart") : "off"));
         foreach (var p in new[] { "_Wrap", "_SubsurfaceStrength", "_RimBase", "_RimPower", "_BackPower", "_RootThin" }) log.AppendLine("  " + p + " " + mat.GetFloat(p));
         log.AppendLine("  _SubsurfaceColor " + mat.GetColor("_SubsurfaceColor"));
 
