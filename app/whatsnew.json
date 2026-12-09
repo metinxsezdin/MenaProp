@@ -2,6 +2,22 @@
  "about": "What's new, newest first. Shown once after an update (the versions newer than settings.json whatsnew_seen); the version number in the top bar and the settings menu open it again. A tip's target is a CSS selector the Show me button points at; how says where to find it when it is not on the screen.",
  "versions": [
   {
+   "version": "0.38.0",
+   "tips": [
+    {
+     "title": "Characters: four-legged animals",
+     "text": "New object now asks what it is: a Prop or a Character (four legs). A character gets a Tripo Smart Mesh P2 model (after a card) or your own model file, a check against the pose rules, a rig placed by Claude, seven clips (walk, trot, gallop, two pounces, sit, lie), reference videos (on this computer with ComfyUI, or Higgsfield) and the Unity chase scene. Each step after the rig asks first with a card.",
+     "target": "#newBtn",
+     "how": "New object, then Character · four legs at the top of the right card."
+    },
+    {
+     "title": "The Character tab",
+     "text": "A character's right panel has a Character tab instead of Material: the steps, the check, the bone pictures, the clips with what was measured, the videos and the Unity test. Play in 3D plays every clip.",
+     "how": "Select a character, then the Character tab on the right."
+    }
+   ]
+  },
+  {
    "version": "0.37.0",
    "tips": [
     {

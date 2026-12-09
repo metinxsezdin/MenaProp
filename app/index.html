@@ -72,6 +72,9 @@
         <div class="tips"><span><svg class="i" viewBox="0 0 24 24"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg>One object, nothing cropped</span><span><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>Plain, even background</span><span><svg class="i" viewBox="0 0 24 24"><path d="M16.466 7.5C15.643 4.237 13.952 2 12 2 9.239 2 7 6.477 7 12s2.239 10 5 10c.342 0 .677-.069 1-.2"/><path d="m15.194 13.707 3.814 1.86-1.86 3.814"/><path d="M19 15.57c-1.804.885-4.274 1.43-7 1.43-5.523 0-10-2.239-10-5s4.477-5 10-5c4.838 0 8.873 1.718 9.8 4"/></svg>Three-quarter view works best</span></div>
       </div>
       <div class="ncard nsetup">
+        <div class="f" id="kindRow">What it is
+          <div class="kindseg" id="kindSeg"><button type="button" data-kind="prop">Prop</button><button type="button" data-kind="character" title="A four-legged animal or creature: model, rig, walk / trot / gallop / pounce / sit / lie, reference videos, Unity">Character · four legs</button></div>
+        </div>
         <div class="nrow2">
           <label class="f" id="nameRow">Object name<input id="fName" placeholder="e.g. lantern1" autocomplete="off"></label>
           <label class="f" id="assetRow"><span id="assetLbl">Prism asset</span><input class="mono" id="fAsset" placeholder="Props/" autocomplete="off"></label>
@@ -82,6 +85,12 @@
             <button type="button" class="mopt" data-prov="hunyuan"><span class="mt"><img src="/logos/hunyuan.svg" alt="" draggable="false"></span><span class="mx"><b>Hunyuan 3D</b><small id="hyDesc">Needs a key (setup)</small></span><i class="radio"></i></button>
           </div>
           <select id="fProv" hidden><option value="tripo">Tripo</option><option value="hunyuan">Hunyuan 3D</option></select>
+        </div>
+        <div id="charOpts" hidden>
+          <label class="f">Animal, in English (for the video prompts)<input id="fAnimal" placeholder="e.g. red fox" autocomplete="off"></label>
+          <label class="f">Reference videos<select id="fCharVideo"><option value="local">On this computer (ComfyUI, free)</option><option value="higgsfield">Higgsfield (paid, after a card)</option><option value="none">None</option></select></label>
+          <label class="fv"><span class="mx"><b>Into Unity</b><small>The clips, the scripts and the chase scene, after a card.</small></span><input type="checkbox" id="fCharUnity" checked><i class="switch"></i></label>
+          <p class="meta" style="margin:6px 0 0">Model it standing still: four paws flat, legs straight, head straight ahead, tail away from the legs.</p>
         </div>
         <label class="fv" id="mvRow"><span class="mx"><b>Four views first</b><small>AI draws front, left, back and right views before modeling, for better depth. One extra paid image job.</small></span><input type="checkbox" id="fMv"><i class="switch"></i></label>
         <details class="set"><summary><b>Advanced</b><span id="advSum"></span></summary>
@@ -115,7 +124,7 @@
       </div>
     <div class="vcard">
     <nav class="vtabs" id="vtabs">
-      <button data-tab="mat" id="tabMat">Material</button><button data-tab="img">Images</button><button data-tab="prism">Prism</button><button data-tab="3d">Details</button><button data-tab="notes" id="tabNotes">Notes</button><button data-tab="history">History</button><button data-tab="log">Log</button>
+      <button data-tab="mat" id="tabMat">Material</button><button data-tab="img">Images</button><button data-tab="prism">Prism</button><button data-tab="3d">Details</button><button data-tab="notes" id="tabNotes">Notes</button><button data-tab="history">History</button><button data-tab="char" id="tabChar" hidden>Character</button><button data-tab="log">Log</button>
     </nav>
     <div class="vpane scroll" data-pane="3d">
       <div class="vstats" id="vstats"></div>
@@ -125,6 +134,7 @@
     <div class="vpane scroll" data-pane="mat" hidden><div id="matpanel"></div></div>
     <div class="vpane scroll" data-pane="prism" hidden><div id="prismpanel"></div></div>
     <div class="vpane scroll" data-pane="log" hidden><div id="logpanel"></div></div>
+    <div class="vpane scroll" data-pane="char" hidden><div id="charpanel"></div></div>
     <div class="vpane scroll" data-pane="notes" hidden><div id="notespanel"></div></div>
     <div class="vpane scroll" data-pane="history" hidden><div id="histpanel"></div></div>
     <div class="vpane scroll" data-pane="all" hidden><div id="allpanel"></div></div>

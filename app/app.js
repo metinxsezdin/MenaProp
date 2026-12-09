@@ -48,6 +48,7 @@ function backupText(j) {             // the working files' backup on the project
 }
 function statusText(j) {
   if (j.chat_thinking) return 'Claude ' + j.chat_thinking + '…';
+  if (j.kind === 'character' && (j.character || {}).busy) return j.character.busy;
   if ((j.chat || []).some(m => m.role === 'confirm' && m.state === 'pending')) return 'Waiting for your approval';
   return {waiting: 'Waiting for approval', queued: 'Queued', tripo: j.step || 'Tripo', pipeline: j.step || 'Running', done: 'Ready · ' + ago(j.finished),
           failed: 'Error', canceled: 'Cancelled'}[j.status] || j.status;
@@ -582,15 +583,17 @@ function stats(j) {
 // paid generator jobs: recorded by the server when each paid step is submitted (no money amounts)
 const COST_NAMES = {tripo_model: ['Tripo model', 'Tripo models'], tripo_views: ['views job', 'views jobs', 'Tripo four views'],
                     tripo_texture: ['Tripo texture', 'Tripo textures'], hunyuan_model: ['Hunyuan model', 'Hunyuan models'],
-                    tripo_candidate: ['Tripo candidate', 'Tripo candidates'], higgsfield_image: ['Higgsfield image', 'Higgsfield images']};
+                    tripo_candidate: ['Tripo candidate', 'Tripo candidates'], higgsfield_image: ['Higgsfield image', 'Higgsfield images'],
+                    higgsfield_video: ['Higgsfield video', 'Higgsfield videos'], tripo_character: ['Tripo character model', 'Tripo character models']};
 const costName = (k, n) => (COST_NAMES[k] || [k, k])[n === 1 ? 0 : 1];
 // Tripo reference prices (app/credits.py PRICES): what a step costs, shown next to every paid action. Estimates.
-let PRICES = {tripo_model: 40, tripo_model_geo: 30, tripo_views: 10, tripo_texture: 10, p1: 35, p2: 100, remesh: 5, smart: 10};
+let PRICES = {tripo_character: 110, tripo_model: 40, tripo_model_geo: 30, tripo_views: 10, tripo_texture: 10, p1: 35, p2: 100, remesh: 5, smart: 10};
 const crd = n => n ? '≈ ' + Math.round(n).toLocaleString('en-US') + ' credits' : '';
 function tripoCost(type, p, j) {        // the credits one paid request will take (Tripo only; Hunyuan has no price list)
   p = p || {};
   const tex = p.texture_quality === 'detailed' ? 2 * PRICES.tripo_texture : PRICES.tripo_texture;
   const s = (j && j.settings) || {};
+  if (type === 'start' && j && j.kind === 'character') return PRICES.tripo_character || 110;
   if (type === 'start') return s.multiview ? PRICES.tripo_views + PRICES.tripo_model : s.approveModel ? PRICES.tripo_model_geo : PRICES.tripo_model;
   if (type === 'texture' || type === 'retexture') return tex;
   if (type === 'regenerate') return PRICES.tripo_model + (p.multiview ? PRICES.tripo_views : 0) + (p.texture_quality === 'detailed' ? PRICES.tripo_texture : 0);
@@ -688,7 +691,10 @@ function costsHtml(j) {
 function resultCard(j, m) {
   // the finished object as the design's panel: three big numbers, then the renders
   const f = j.files || {}, st = (j.summary || {}).steps || {}, al = st.align || {}, maps = (st.results || {}).maps || {};
-  const facts = [[al.tris != null ? al.tris.toLocaleString('en-US') : '', 'Triangles'],
+  const ch = j.kind === 'character' ? j.character || {} : null;     // a character: its own numbers
+  const facts = ch ? [[(ch.check || {}).faces ? ch.check.faces.toLocaleString('en-US') : '', 'Faces'], [(ch.rig || {}).bones || '', 'Bones'],
+                      [(ch.clips || []).filter(x => x.ok).length || '', 'Clips']].filter(x => x[0]) :
+                [[al.tris != null ? al.tris.toLocaleString('en-US') : '', 'Triangles'],
                  [(j.settings || {}).sizeLog2 ? ({10: '1K', 11: '2K', 12: '4K'}[j.settings.sizeLog2] || 2 ** j.settings.sizeLog2) : '', 'Texture size'],
                  [Object.keys(maps).length || '', 'Unity maps']].filter(x => x[0]);
   const shots = ['preview', 'front', 'maps'].filter(k => f[k]);
@@ -858,9 +864,10 @@ function prettyNote(text) {
 }
 function intro(j) {
   const f = j.files || {}, s = j.settings || {};
-  const what = j.mode === 'files' ? 'Start with my own models' : 'Make a prop from this image';
+  const what = j.kind === 'character' ? (j.mode === 'files' ? 'A character from my model' : 'A character from this image')
+    : j.mode === 'files' ? 'Start with my own models' : 'Make a prop from this image';
   return `<div class="m user">${f.input ? `<img class="concept" src="${fileUrl(j, f.input)}" data-zoom alt="">` : ''}
-    <div class="bub">${what}: <b>${esc(j.name)}</b>${s.faceLimit ? ` · ${s.faceLimit} faces ·${2 ** (s.sizeLog2 || 12)} px` : ''}</div></div>`;
+    <div class="bub">${what}: <b>${esc(j.name)}</b>${j.kind === 'character' ? ` · ${esc((j.character || {}).animal || '')}` : s.faceLimit ? ` · ${s.faceLimit} faces ·${2 ** (s.sizeLog2 || 12)} px` : ''}</div></div>`;
 }
 function renderMsgs(j) {
   const th = activeTh(j), chat = (j.chat || []).filter(m => msgInThread(m, th));
@@ -920,6 +927,15 @@ function renderMsgs(j) {
         ${m.prompt ? `<details class="tprompt"><summary>Its prompt</summary><p>${esc(m.prompt)}</p></details>` : ''}
         <div class="btns"><button class="btn" data-hfuse="revise" data-f="${esc(m.image)}" title="This object's model is made again from this image (a paid Tripo job; a card asks first)">Remake this object</button><button class="btn" data-hfuse="new" data-f="${esc(m.image)}" title="A new object of its own from this image (a paid Tripo job; a card asks first)">New object…</button></div></div>`);
     }
+    else if (m.role === 'confirm' && /^char_/.test((m.action || {}).type || '')) {     // a character's next step
+      const a = m.action, p = a.params || {}, hf = a.type === 'char_videos' && p.source === 'higgsfield';
+      if (m.state !== 'pending') { out.push(`<div class="note">${m.state === 'approved' ? 'Approved' : 'Skipped'}: ${esc(m.text)}</div>`); continue; }
+      const head = hf ? `Spends Higgsfield credits${p.price != null ? `<small>≈ ${esc(p.price)} a video</small>` : ''}`
+        : {char_clips: 'Next: the clips<small>free</small>', char_videos: 'Next: reference videos<small>free · ComfyUI</small>', char_unity: 'Next: Unity<small>free</small>'}[a.type] || 'Next step';
+      out.push(`<div class="card confirm"><div class="h">${head}</div><div>${esc(m.text)}</div>
+        <div class="btns"><button class="btn pri" data-confirm="${m.id}" data-accept="1" data-kind="${hf ? 'charhf' : 'char'}">Go on</button><button class="btn" data-confirm="${m.id}">Skip</button>${a.type !== 'char_clips' ? '<button class="btn" data-act="chartab">Character tab</button>' : '<button class="btn" data-act="chartab">See the rig</button>'}</div></div>`);
+      continue;
+    }
     else if (m.role === 'confirm') {
       const a = m.action || {}, p = a.params || {}, isPrism = a.type === 'publish_prism';
       const det = isPrism ? [(p.project || '').split(/[\\/]/).slice(-3, -2)[0], p.asset_path, p.product].filter(Boolean).map(esc).join(' · ')
@@ -937,7 +953,13 @@ function renderMsgs(j) {
 }
 function renderTail(j) {
   const out = [];
-  if (running(j) && /^Prism/.test(j.step || '')) {
+  const cb = isChar(j) && (j.character || {}).busy;
+  if (isChar(j) && (running(j) || j.status === 'queued' || cb)) {       // a character: its own steps (Character tab)
+    const c = j.character || {}, st = CHAR_STEPS.map(([k, l]) => [charStepState(j, c, k), l]);
+    out.push(`<div class="card prog"><div class="h">${j.status === 'queued' ? 'Queued' : 'Running'}</div><div class="bar">${st.map(([s]) => `<span class="${s === 'ok' ? 'done' : s === 'run' ? 'now' : ''}"></span>`).join('')}</div>
+      <div class="lbl">${st.map(([, l]) => `<span>${l}</span>`).join('')}</div><div class="step">${esc(cb || j.step || '')}</div>
+      <div class="btns">${cb ? '<button class="btn" data-char-stop>Stop</button>' : '<button class="btn" data-act="cancel">Cancel</button>'}</div></div>`);
+  } else if (running(j) && /^Prism/.test(j.step || '')) {
     out.push(`<div class="card prog"><div class="h">Sending to Prism</div><div class="bar"><span class="now"></span></div><div class="step">${esc(j.step)}</div></div>`);
   } else if (running(j) || j.status === 'queued') {
     const idx = stepIndex(j), first = j.mode === 'files' ? 1 : 0;
@@ -1007,14 +1029,15 @@ function renderHead(j) {
   if (canRerun && !j.away) items.push('<button data-act="rename" title="Rename this object, its folder and its files">Rename…</button>');
   if (canRerun && f.maps && PRISM) items.push(`<button data-act="export"${j.export_busy ? ' disabled' : ''}>${j.export_busy ? 'Exporting…' : 'Export to a folder…'}</button>`);
   if (j.export && j.export.folder) items.push('<button data-act="reveal">Open the last export</button>');
-  if (canRerun && !j.away && (f.glb || f.maps)) items.push(`<button data-act="candidates"${j.cand_busy ? ' disabled' : ''}>${j.cand_busy ? 'Making candidates…' : 'Low-poly candidates…'}</button>`);
+  if (canRerun && !j.away && !isChar(j) && (f.glb || f.maps)) items.push(`<button data-act="candidates"${j.cand_busy ? ' disabled' : ''}>${j.cand_busy ? 'Making candidates…' : 'Low-poly candidates…'}</button>`);
   if (canRerun && !j.away && f.maps) items.push('<button data-act="variants" title="New objects from this one, each with another material (clean, worn, a saved look…); no credits">Variations…</button>');
-  if (canRerun && !j.away && (f.glb || f.maps)) items.push(`<button data-act="rig"${j.chat_busy ? ' disabled' : ''}>${j.rig ? 'Rig again…' : 'Rig…'}</button>`);
+  if (isChar(j)) items.push('<button data-act="chartab">Character steps…</button>');      // a character's rig is in its tab
+  else if (canRerun && !j.away && (f.glb || f.maps)) items.push(`<button data-act="rig"${j.chat_busy ? ' disabled' : ''}>${j.rig ? 'Rig again…' : 'Rig…'}</button>`);
   if (j.away && j.taking) items.push('<button disabled>Bringing it here…</button>');
   else if (j.away && j.asked_me) items.push(`<button data-act="takestop" title="It is asked to hand this object over as soon as MenaProp is open there">Asked ${esc(j.home)}: take it back</button>`);
   else if (j.away) items.push(`<button data-act="takeover"${j.asked || j.busy_on ? ' disabled' : ''}>${j.asked ? 'Asked: waiting for ' + esc(j.home) : 'Work on it here…'}</button>`);
-  if (canRerun && (Object.keys(j.tripo || {}).length || j.hunyuan || j.mode === 'files')) items.push('<button data-act="rerun">Run again without credits</button>');
-  if (canRerun && !j.away && j.mode === 'tripo' && (j.provider || 'tripo') === 'tripo' && (j.tripo || {}).hd_model_id)
+  if (canRerun && !isChar(j) && (Object.keys(j.tripo || {}).length || j.hunyuan || j.mode === 'files')) items.push('<button data-act="rerun">Run again without credits</button>');
+  if (canRerun && !j.away && !isChar(j) && j.mode === 'tripo' && (j.provider || 'tripo') === 'tripo' && (j.tripo || {}).hd_model_id)
     items.push(`<button data-act="texpick" title="Pick an image (the source image's references, any Higgsfield image, a file); a card then asks before the paid Tripo job">Texture from another image…</button>`);
   if (j.higgsfield && !j.away) items.push('<button data-act="hfsource" title="The Higgsfield image this object was made from: its prompt and references, kept in the folder; edit the prompt and make the image again">Higgsfield prompt…</button>');
   if (j.status === 'failed' || j.status === 'canceled') items.push('<button data-act="resume">Continue where it stopped</button>');
@@ -1277,9 +1300,13 @@ const onAct = async e => {
     const accept = !!c.dataset.accept;
     const cm = (j.chat || []).find(m => m.id === c.dataset.confirm) || {}, ca = cm.action || {};
     const est = j.provider === 'hunyuan' ? 0 : tripoCost(ca.type, ca.params, j);
-    if (accept && c.dataset.kind === 'hf') {
+    if (accept && c.dataset.kind === 'charhf') {
+      if (!await uiConfirm(`Make the reference videos on Higgsfield?
+
+It spends Higgsfield credits${ca.params && ca.params.price != null ? ' (about ' + ca.params.price + ' a video)' : ''}; a video that fails is not made again by itself.`, 'Spend credits')) return;
+    } else if (accept && c.dataset.kind === 'hf') {
       if (!await uiConfirm(`Make the image on Higgsfield?\n\nIt spends Higgsfield credits${ca.params && ca.params.price != null ? ' (about ' + ca.params.price + ')' : ''} and takes a minute or two.`, 'Spend credits')) return;
-    } else if (accept && c.dataset.kind !== 'prism' && c.dataset.kind !== 'material' && !await uiConfirm('This job spends ' + (j.provider === 'hunyuan' ? 'Hunyuan' : 'Tripo') + ' credits' + (est ? ' (' + crd(est) + ', a reference price)' : '') + '. Approve?')) return;
+    } else if (accept && !['prism', 'material', 'char'].includes(c.dataset.kind) && !await uiConfirm('This job spends ' + (j.provider === 'hunyuan' ? 'Hunyuan' : 'Tripo') + ' credits' + (est ? ' (' + crd(est) + ', a reference price)' : '') + '. Approve?')) return;
     c.disabled = true;
     try { await api(`/api/jobs/${j.id}/confirm`, {msg_id: c.dataset.confirm, accept}); stick = true; refresh(); }
     catch (err) { alert(err.message); c.disabled = false; }
@@ -1313,12 +1340,14 @@ const onAct = async e => {
     return;
   }
   const cl = e.target.closest('#chead [data-cloud]'); if (cl) { cloudShare(cl.dataset.cloud); return; }
+  if (e.target.closest('[data-char-stop]')) { try { await api(`/api/jobs/${j.id}/character`, {action: 'stop'}); refresh(); } catch (err) { alert(err.message); } return; }
   const b = e.target.closest('button[data-act]'); if (!b || b.disabled) return;
   const act = b.dataset.act;
   if (act === 'menu') { $('menu').classList.toggle('on'); return; }
   $('menu') && $('menu').classList.remove('on');
   if (act === 'gallery') { showTab('img'); if (REMOTE && innerWidth <= 820) setRemoteTab('view'); else $('view').classList.add('open'); return; }
   if (act === 'rigview') { if (!RIGVIEW.has(j.id)) $('vRig').click(); return; }
+  if (act === 'chartab') { showTab('char'); if (REMOTE && innerWidth <= 820) setRemoteTab('view'); else $('view').classList.add('open'); return; }
   if (act === 'rigclips') { rigClipsDialog(j); return; }
   if (act === 'takeover') {
     const req = await bringDialog(j);                  // nothing is copied before its "Bring it here"
@@ -1433,6 +1462,8 @@ document.addEventListener('keydown', e => {
 
 // ---------------- new object
 let mode = 'tripo', image = null, hfId = null;
+let OBJKIND = localStorage.getItem('mp.objkind') === 'character' ? 'character' : 'prop';
+function setKind(k) { OBJKIND = k; try { localStorage.setItem('mp.objkind', k); } catch (e) { /* no storage */ } setMode(mode); }
 function setMode(m) {
   mode = m;
   $('paneTripo').hidden = m !== 'tripo'; $('paneFiles').hidden = m !== 'files';
@@ -1442,16 +1473,23 @@ function setMode(m) {
   document.querySelectorAll('#mopts .mopt').forEach(b => { b.classList.toggle('on', b.dataset.prov === $('fProv').value); b.disabled = b.dataset.prov === 'hunyuan' && !HUNYUAN; });
   $('hyDesc').textContent = HUNYUAN ? (HUNYUAN_MODEL || 'Tencent') + ' · paid per model' : 'Needs a key (setup)';
   $('advSum').textContent = `${$('fFaces').value} faces · ${$('fHigh').selectedOptions[0].textContent} detail · ${$('fSize').selectedOptions[0].textContent} px`;
+  const chr = OBJKIND === 'character';
+  document.querySelectorAll('#kindSeg [data-kind]').forEach(b => b.classList.toggle('on', b.dataset.kind === OBJKIND));
+  $('charOpts').hidden = !chr; $('provRow').hidden = $('provRow').hidden || chr;
+  document.querySelector('details.set .row3').hidden = chr;      // a character keeps its own model's faces and has no bake
+  $('fLowFile').closest('label').hidden = chr;                   // and no low-poly
+  if (chr && $('fProv').value === 'hunyuan') $('fProv').value = 'tripo';
   const hy = HUNYUAN && $('fProv').value === 'hunyuan';
-  $('mvRow').hidden = m !== 'tripo' || hy; const mv = !$('mvRow').hidden && $('fMv').checked;
+  $('mvRow').hidden = m !== 'tripo' || hy || chr; const mv = !$('mvRow').hidden && $('fMv').checked;
   const am = m === 'tripo' && !hy && !mv;         // the model first, then the question: which image to texture it from
   const many = m === 'tripo' && batch.length > 1;
   $('assetRow').hidden = !PRISM; $('nameRow').hidden = many; $('assetLbl').textContent = many ? 'Prism folder' : 'Prism asset'; $('batch').hidden = !many;
   $('start').textContent = many ? `Add ${batch.length} to the queue` : 'Start';
-  $('costNote').textContent = many ? 'Nothing is spent yet: each object asks for your approval before it starts.' : m !== 'tripo' ? 'Spends no credits.' : hy ? `Spends Hunyuan credits (one paid job, model ${HUNYUAN_MODEL}).` : mv ? `Spends Tripo credits, ${crd(PRICES.tripo_views + PRICES.tripo_model)}: four views, then the model.` : am ? `Spends Tripo credits: ${crd(PRICES.tripo_model_geo)} for the model, then ${crd(PRICES.tripo_texture)} for its texture after you choose its image (the concept or another one).` : `Spends Tripo credits, ${crd(PRICES.tripo_model)} (one paid job).`;
+  $('costNote').textContent = chr ? (m !== 'tripo' ? 'Spends no credits: your model is checked, rigged and animated here.' : `Spends Tripo credits, ${crd(PRICES.tripo_character || 110)}: a Smart Mesh P2 model (25000 faces, symmetric, textured), after a card. The rig and the clips are free.`) : many ? 'Nothing is spent yet: each object asks for your approval before it starts.' : m !== 'tripo' ? 'Spends no credits.' : hy ? `Spends Hunyuan credits (one paid job, model ${HUNYUAN_MODEL}).` : mv ? `Spends Tripo credits, ${crd(PRICES.tripo_views + PRICES.tripo_model)}: four views, then the model.` : am ? `Spends Tripo credits: ${crd(PRICES.tripo_model_geo)} for the model, then ${crd(PRICES.tripo_texture)} for its texture after you choose its image (the concept or another one).` : `Spends Tripo credits, ${crd(PRICES.tripo_model)} (one paid job).`;
   if (m === 'files') document.querySelector('details.set').open = true;
   validate();
 }
+$('kindSeg').addEventListener('click', e => { const b = e.target.closest('[data-kind]'); if (b) setKind(b.dataset.kind); });
 let HUNYUAN = false, HUNYUAN_MODEL = '';
 $('fProv').value = localStorage.getItem('mp.prov') || 'tripo';
 $('fMv').onchange = () => setMode(mode);
@@ -1827,6 +1865,7 @@ drop.addEventListener('drop', e => takeFiles(e.dataTransfer.files, batch.length 
 $('start').onclick = async () => {
   $('start').disabled = true; $('err').textContent = '';
   const body = {mode, prism_asset: $('fAsset').value.trim() || null, name: $('fName').value.trim(), faceLimit: +$('fFaces').value, highFaces: +$('fHigh').value, sizeLog2: +$('fSize').value};
+  if (OBJKIND === 'character') Object.assign(body, {kind: 'character', animal: $('fAnimal').value.trim(), video: $('fCharVideo').value, unity: $('fCharUnity').checked});
   if (mode === 'tripo') { body.multiview = !$('mvRow').hidden && $('fMv').checked; if (hfId) body.higgsfield_id = hfId; else body.image = image; if (CLEAN.meta) { body.clean = CLEAN.meta; if (CLEAN.concept) body.concept = CLEAN.concept; } if (CLEAN.crop) { body.clean = CLEAN.meta || {model: 'crop', label: 'Cropped'}; if (CLEAN.crop.full && CLEAN.crop.full.startsWith('data:')) body.concept = CLEAN.crop.full; } body.provider = HUNYUAN ? $('fProv').value : 'tripo'; } else { body.highFile = $('fHighFile').value.trim(); body.lowFile = $('fLowFile').value.trim(); }
   try {
     let j = null;
@@ -2122,12 +2161,18 @@ function renderView() {
   const st = j ? stats(j) : [];
   const sh = st.map(x => `<span>${x}</span>`).join('');
   if (keys.vstats !== sh) { $('vstats').innerHTML = sh; $('vstats').hidden = !sh; keys.vstats = sh; }
-  renderGallery(j); renderMaterial(j); renderLog(j); renderPrismTab(j); renderEdit(j); renderNotes(j); renderHistory(j);
+  renderGallery(j); renderMaterial(j); renderLog(j); renderPrismTab(j); renderEdit(j); renderNotes(j); renderHistory(j); renderChar(j);
+  const ch = isChar(j);                                    // a character has the Character tab instead of the Material tab
+  if (keys.charTabs !== ch && sel !== 'master') {
+    keys.charTabs = ch; $('tabChar').hidden = !ch; $('tabMat').hidden = ch;
+    if (ch && vtab === 'mat') showTab('char'); else if (!ch && vtab === 'char') showTab('mat');
+  }
   // master chat: the panel shows every object instead of one object's tabs
   const all = sel === 'master';
   if (keys.allMode !== all) {
     keys.allMode = all;
     document.querySelectorAll('#vtabs [data-tab]').forEach(b => b.hidden = all || (b.dataset.tab === 'prism' && !PRISM));
+    keys.charTabs = null;                                  // Character / Material follow the object again on the next draw
     if (!PRISM && vtab === 'prism') showTab('mat');
     document.querySelectorAll('#view [data-pane]').forEach(p => p.hidden = all ? p.dataset.pane !== 'all' : p.dataset.pane !== vtab);
     window.dispatchEvent(new Event('resize'));
@@ -2673,6 +2718,91 @@ function renderGallery(j) {
   if (keys.gal !== h) { $('gallery').innerHTML = h; keys.gal = h; }
 }
 
+// ---------------- a character (four-legged animal, 2026-12-09): the Character tab. Steps model -> check -> rig ->
+// clips -> reference videos -> Unity; each next step comes as a card in the conversation (app/character.py).
+const isChar = j => !!(j && j.kind === 'character');
+const CHAR_STEPS = [['model', 'Model'], ['check', 'Check'], ['rig', 'Rig'], ['clips', 'Clips'], ['videos', 'Reference videos'], ['unity', 'Unity']];
+function charStepState(j, c, k) {
+  const order = CHAR_STEPS.map(s => s[0]), at = c.step === 'done' ? order.length : order.indexOf(c.step);
+  const i = order.indexOf(k);
+  if (k === 'model') return j.status === 'failed' && c.step === 'model' ? 'bad' : ['queued', 'tripo', 'waiting'].includes(j.status) ? (j.status === 'waiting' ? 'wait' : 'run') : 'ok';
+  if (k === 'check') return c.check ? (c.check.ok ? 'ok' : 'bad') : (j.status === 'pipeline' ? 'run' : 'todo');
+  if (k === 'rig') return c.rig ? (c.rig.ok ? 'ok' : (c.busy && c.step === 'rig' ? 'run' : 'bad')) : (c.busy && c.step === 'rig' ? 'run' : 'todo');
+  if (k === 'clips') return (c.clips || []).length ? ((c.clips || []).every(x => x.ok) ? 'ok' : 'bad') : (c.busy && c.step === 'clips' ? 'run' : 'todo');
+  if (k === 'videos') return c.video === 'none' && !(c.videos || []).length ? 'off' : (c.videos || []).length ? ((c.videos || []).every(x => x.file) ? 'ok' : 'bad') : (c.busy && c.step === 'videos' ? 'run' : 'todo');
+  if (k === 'unity') return !c.unity && !c.unity_result ? 'off' : c.unity_result ? (c.unity_result.tested === false ? 'ok' : c.unity_result.ok ? 'ok' : 'bad') : (c.busy && c.step === 'unity' ? 'run' : 'todo');
+  return i < at ? 'ok' : 'todo';
+}
+const CHAR_MARK = {ok: '✓', bad: '!', run: '…', todo: '·', off: '–', wait: '?'};
+function renderChar(j) {
+  if (!isChar(j)) { if (keys.char !== '') { $('charpanel').innerHTML = ''; keys.char = ''; } return; }
+  const c = j.character || {}, f = rel => fileUrl(j, rel);
+  const pics = (list, n) => `<div class="gal">${(list || []).slice(0, n || 12).map(p => `<figure><img loading="lazy" data-zoom src="${f(p)}" alt=""><figcaption>${esc(p.split('/').pop().replace(/\.jpg$/, '').replace(/_/g, ' '))}</figcaption></figure>`).join('')}</div>`;
+  let h = `<div class="charsteps">${CHAR_STEPS.map(([k, l]) => { const s = charStepState(j, c, k); return `<span class="cs ${s}" title="${s}"><i>${CHAR_MARK[s]}</i>${l}</span>`; }).join('')}</div>`;
+  if (c.busy) h += `<div class="charbusy"><span class="dot"></span>${esc(c.busy)} <button class="link" data-char="stop">Stop</button></div>`;
+  if (c.error) h += `<div class="warnbox">${esc(c.error)}</div>`;
+  h += `<div class="charopts"><label class="f">Animal (for the video prompts)<input id="chAnimal" value="${esc(c.animal || '')}" placeholder="red fox"></label>
+    <label class="f">Reference videos<select id="chVideo">${[['local', 'On this computer (ComfyUI, free)'], ['higgsfield', 'Higgsfield (paid)'], ['none', 'None']].map(([v, l]) => `<option value="${v}"${c.video === v ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
+    <label class="f">Unity<select id="chUnity"><option value="1"${c.unity ? ' selected' : ''}>Put it into Unity</option><option value="0"${c.unity ? '' : ' selected'}>Not now</option></select></label></div>`;
+  // check
+  if (c.check) {
+    const k = c.check;
+    h += `<h4 class="chh">Check <small>${k.faces ? k.faces.toLocaleString('en-US') + ' faces · ' : ''}${k.ok ? 'passes the pose rules' : 'does not pass'}</small></h4>
+      <ul class="chchecks">${k.checks.map(x => `<li class="${x.ok ? 'ok' : x.must ? 'bad' : 'warn'}" title="${esc(x.text)}"><i>${x.ok ? '✓' : x.must ? '✕' : '!'}</i>${esc(x.name)}<small>${esc(x.text)}</small></li>`).join('')}</ul>${pics(k.pictures, 4)}`;
+    if (!k.ok && !c.rig) h += `<div class="btns"><button class="btn" data-char="rig">Rig anyway</button></div>`;
+  }
+  // rig
+  if (c.rig || (c.check && c.check.ok)) {
+    const r = c.rig || {};
+    h += `<h4 class="chh">Rig <small>${r.ok ? `${r.bones} bones${r.ears ? ', ' + r.ears + ' in the ears' : ''}, every vertex weighted` : r.problems ? 'not finished' : c.busy ? 'Claude is working on it' : 'not made yet'}</small></h4>`;
+    if (r.problems && r.problems.length) h += `<div class="warnbox">${r.problems.map(esc).join('<br>')}</div>`;
+    if (r.pictures && r.pictures.length) h += pics(r.pictures, 8);
+    if (!c.busy && !j.chat_busy) h += `<div class="btns"><button class="btn" data-char="rig">${r.t ? 'Rig again (Claude)' : 'Rig (Claude)'}</button>${r.t ? '<button class="btn" data-char="verify" title="Read the rig file again, e.g. after a fix in the chat">Check the rig</button>' : ''}${r.ok && !(c.clips || []).length ? '<button class="btn pri" data-char="next" data-step="clips">Make the clips…</button>' : ''}</div>`;
+  }
+  // clips
+  if ((c.clips || []).length) {
+    h += `<h4 class="chh">Clips <small>${c.clips.filter(x => x.ok).length} of ${c.clips.length} · the fox's measured animation on this rig</small></h4>
+      <table class="chtab"><tr><th>Clip</th><th>Frames</th><th title="Largest distance between where a planted paw / wrist / hock should be and where the leg reached">Miss</th><th title="How far a paw goes under the ground at worst (the skin's lowest point)">Paw under ground</th><th title="Biggest change of a leg bone's turning speed between two frames; the fox's walk reads about 10 at the toes, a click much more">Jerk</th></tr>
+      ${c.clips.map(x => x.ok ? `<tr><td>${esc(x.label)}</td><td>${x.frames || ''}</td><td>${x.miss_cm != null ? x.miss_cm.toFixed(2) + ' cm' : ''}</td><td class="${x.sink_cm > 1 ? 'warn' : ''}">${x.sink_cm != null ? x.sink_cm.toFixed(1) + ' cm' : ''}</td><td class="${x.click_deg > (x.fox_click_deg || 15) * 1.25 + 3 ? 'warn' : ''}" title="${x.fox_click_deg ? 'The fox it came from: ' + x.fox_click_deg + '°' : ''}">${x.click_deg != null ? x.click_deg.toFixed(1) + '°' : ''}${x.fox_click_deg ? ` <small>fox ${x.fox_click_deg}</small>` : ''}</td></tr>` : `<tr><td>${esc(x.label)}</td><td colspan="4" class="warn">failed: ${esc(x.note || '')}</td></tr>`).join('')}</table>
+      <div class="btns">${j.rig && j.rig.glb ? '<button class="btn" data-act="rigview">Play in 3D</button>' : ''}<button class="btn" data-act="open">Open folder</button>${!c.busy ? '<button class="btn" data-char="next" data-step="clips" title="Make them again">Again…</button>' : ''}</div>`;
+  }
+  // videos
+  if ((c.videos || []).length || (c.clips || []).length) {
+    const v = c.videos || [];
+    h += `<h4 class="chh">Reference videos <small>${v.length ? v.filter(x => x.file).length + ' of ' + v.length + ' · ' + (v[0].source === 'higgsfield' ? 'Higgsfield' : 'ComfyUI on this computer') : 'not made yet'}</small></h4>`;
+    if (v.length) h += `<div class="chvids">${v.map(x => x.file ? `<figure><video src="${f(x.file)}" controls loop muted preload="metadata"></video><figcaption>${esc(x.label)}${x.seconds ? ' · ' + Math.round(x.seconds / 60) + ' min' : ''}</figcaption></figure>` : `<figure class="bad"><div class="warnbox">${esc(x.label)}: ${esc(x.error || '')}</div></figure>`).join('')}</div>`;
+    if (!c.busy && (c.clips || []).length) h += `<div class="btns"><button class="btn" data-char="next" data-step="videos">${v.length ? 'Make them again…' : 'Make the videos…'}</button></div>`;
+  }
+  // unity
+  if (c.unity_result || (c.clips || []).length) {
+    const u = c.unity_result;
+    h += `<h4 class="chh">Unity <small>${u ? esc(u.project) : 'project: ' + esc(UNITY.project || 'not set')}</small></h4>`;
+    if (u) {
+      h += u.tested ? (u.ok ? `<ul class="chchecks"><li class="${u.slide_avg_cm > 0.5 ? 'warn' : 'ok'}"><i>✓</i>Planted paws slide<small>${(u.slide_avg_cm || 0).toFixed(2)} cm a frame on average, ${(u.slide_worst_cm || 0).toFixed(2)} at worst</small></li><li class="ok"><i>✓</i>Pounces<small>${u.pounces != null ? u.pounces : '?'} in the test run</small></li><li class="ok"><i>✓</i>Fastest turn<small>${u.turn_deg_s != null ? u.turn_deg_s : '?'} degrees a second</small></li></ul>` : `<div class="warnbox">The test did not pass: ${esc(u.text || '')}</div>`) : `<p class="meta">${esc(u.note || '')}</p>`;
+      if ((u.pictures || []).length) h += pics(u.pictures, 8);
+      if (u.text && u.ok) h += `<details><summary>The whole test report</summary><pre class="logpre">${esc(u.text)}</pre></details>`;
+      if ((u.others || []).length) h += `<p class="meta">Other animals' clips are in this project too (${u.others.map(esc).join(', ')}); the scene uses this one's (quadruped_animal.txt).</p>`;
+    }
+    if (!c.busy && (c.clips || []).length) h += `<div class="btns"><button class="btn" data-unity>Project…</button><button class="btn" data-char="next" data-step="unity">${u ? 'Put it in again…' : 'Put it into Unity…'}</button></div>`;
+  }
+  if (keys.char !== h) { $('charpanel').innerHTML = h; keys.char = h; }
+}
+$('charpanel').addEventListener('change', async e => {
+  const j = current(); if (!isChar(j)) return;
+  const body = {action: 'set'};
+  if (e.target.id === 'chAnimal') body.animal = e.target.value;
+  else if (e.target.id === 'chVideo') body.video = e.target.value;
+  else if (e.target.id === 'chUnity') body.unity = e.target.value === '1';
+  else return;
+  try { await api(`/api/jobs/${j.id}/character`, body); refresh(); } catch (err) { alert(err.message); }
+});
+$('charpanel').addEventListener('click', async e => {
+  if (e.target.closest('[data-unity]')) { askUnity(); return; }
+  const b = e.target.closest('button[data-char]'); const j = current(); if (!b || !isChar(j)) return;
+  if (b.dataset.char === 'stop' && !await uiConfirm('Stop what is running on this character?', 'Stop')) return;
+  b.disabled = true;
+  try { await api(`/api/jobs/${j.id}/character`, {action: b.dataset.char, step: b.dataset.step}); refresh(); } catch (err) { alert(err.message); b.disabled = false; }
+});
 function renderLog(j) {
   let h = '';
   if (j) {

@@ -42,6 +42,15 @@ foreach ($d in 'tripo', 'substance', 'designer', 'prism', 'rigging', 'zbrush') {
     Get-ChildItem (Join-Path $root $d) -File | Where-Object { $_.Extension -in '.py', '.sbsar', '.md' -or $_.Name -eq 'painter_shelf.json' } |
         Copy-Item -Destination (Join-Path $stage $d)
 }
+# a character (app/character.py) runs the quadruped-walk skill's scripts: the scripts, the measured clips (assets\*.json),
+# the Unity run-time scripts (assets\unity) and the notes the rig step reads; not the fox's reference videos and blends
+$sk = Join-Path $root '.claude\skills\quadruped-walk'; $skd = Join-Path $stage '.claude\skills\quadruped-walk'
+New-Item -ItemType Directory -Force (Join-Path $skd 'scripts'), (Join-Path $skd 'assets'), (Join-Path $skd 'references') | Out-Null
+Copy-Item (Join-Path $sk 'SKILL.md') $skd
+Get-ChildItem (Join-Path $sk 'scripts') -File -Filter *.py | Copy-Item -Destination (Join-Path $skd 'scripts')
+Get-ChildItem (Join-Path $sk 'assets') -File -Filter *.json | Copy-Item -Destination (Join-Path $skd 'assets')
+Copy-Item (Join-Path $sk 'assets\unity') (Join-Path $skd 'assets') -Recurse -Force
+Get-ChildItem (Join-Path $sk 'references') -File -Filter *.md | Copy-Item -Destination (Join-Path $skd 'references')
 # the Android companion app (android/build_apk.py), served to phones at /MenaProp-Companion.apk
 $apk = Join-Path $root 'dist\MenaProp-Companion.apk'
 if (Test-Path $apk) {
@@ -61,7 +70,8 @@ if (Get-ChildItem $spsm -Filter *.spsm -ErrorAction SilentlyContinue) {
     Copy-Item (Join-Path $spsm '*.spsm') (Join-Path $stage 'substance\smart_materials')
 }
 foreach ($need in 'MenaProp.exe', 'MenaProp-MCP.exe', '_internal', 'run_prop.py', 'designer\prop_material.sbsar', 
-                  'substance\prop_job_hook.py', 'substance\run_hidden.py', 'prism\publish_prism.py', 'tripo\prepare_pair.py', 'rigging\SKILL.md', 'rigging\rig_build.py',
+                  'substance\prop_job_hook.py', 'substance\run_hidden.py', 'prism\publish_prism.py', 'tripo\prepare_pair.py', 'rigging\SKILL.md', 'rigging\rig_build.py', 'rigging\CHARACTER.md',
+                  '.claude\skills\quadruped-walk\scripts\build_rig.py', '.claude\skills\quadruped-walk\assets\unity\QuadrupedRig.cs',
                   'zbrush\zb_remesh.py', 'zbrush\zb_edit.py', 'zbrush\hd_to_obj.py') {
     if (-not (Test-Path (Join-Path $stage $need))) { throw "The staged program is missing $need" }
 }

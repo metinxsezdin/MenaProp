@@ -117,6 +117,24 @@ If anything failed: ok=false, error = one short English sentence saying which st
 hd_model_id if you already have it."""
 
 
+def character_prompt(image, size_bytes, content_type, key_prefix, attempt=1):
+    """A character (four-legged animal): Smart Mesh P2, quads, 25000 faces, symmetric, textured (2026-12-09). The
+    settings that worked for the quadruped-walk skill's lion and fox (references/model.md); fewer faces broke the face
+    and the mane into shards."""
+    img = image.replace(os.sep, '/')
+    n = '%02d' % attempt
+    return f"""{RULES}
+
+{upload_step(img, size_bytes, content_type)}
+2. tripo_image_to_model(family="smart_mesh", model_version="Nexus-v2.0-20260801", quad=true, face_limit=25000,
+   symmetry=true, texture=true, texture_quality="standard", delight=true, image_key=<object_key>,
+   idempotency_key="{key_prefix}-char-{n}"). Wait for it.
+3. tripo_get_model_asset(model_id=<the model id from step 2>): take model_url.
+Final structured output: ok=true, hd_model_id=<that model id>, high_url=<its model_url>.
+If anything failed: ok=false, error = one short English sentence saying which step failed and why, plus the
+hd_model_id if you already have it."""
+
+
 MULTIVIEW_TOOLS = ['mcp__tripo__tripo_generate_multiview_images', 'mcp__tripo__tripo_get_image_task',
                    'mcp__tripo__tripo_get_image_task_by_idempotency_key', 'mcp__tripo__tripo_get_image_asset',
                    'mcp__tripo__tripo_multiview_to_model']
@@ -293,7 +311,8 @@ def candidates(kind, items, key_prefix, batch, work_dir, on_step, on_proc=None, 
 
 
 def run(image, key_prefix, high_faces, work_dir, on_step, on_proc=None, model='sonnet', timeout_s=40 * 60,
-        existing=None, paid=None, multiview=False, views_dir=None, geometry_only=False, texture_align='original_image'):
+        existing=None, paid=None, multiview=False, views_dir=None, geometry_only=False, texture_align='original_image',
+        character=False):
     """Runs the Tripo step. Returns the structured result dict (ok, hd_model_id, high_url) or raises RuntimeError.
     existing = the job's stored ids. With 'hd_model_id' (a textured HD) no task is started at all, only the short-lived
     download link is read again (free). With only an old untextured 'high_model_id', that model is textured (one paid
@@ -334,7 +353,9 @@ def run(image, key_prefix, high_faces, work_dir, on_step, on_proc=None, model='s
         if size > 20 * 1024 * 1024:
             raise RuntimeError('the image is over the 20 MB limit')
         old = existing.get('high_model_id')
-        if geometry_only and not old:
+        if character:
+            text, allowed = character_prompt(os.path.abspath(image), size, ctype, key_prefix), ALLOWED
+        elif geometry_only and not old:
             text, allowed = prompt(os.path.abspath(image), size, ctype, key_prefix, high_faces, mode='geometry'), ALLOWED
         elif multiview and views_dir and not old:
             os.makedirs(views_dir, exist_ok=True)

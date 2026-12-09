@@ -83,6 +83,11 @@ when the user only wants the Unity side.
     of the project: it prints paw slide, landing distance, turning and sitting. Film a change as well, the numbers do
     not show stiffness. A changed default in a script reaches a scene only when the scene is built again.
 
+MenaProp runs this route as its Character workflow (`app/character.py`; the rig step's instructions are
+`rigging/CHARACTER.md`): model, check, rig, the seven clips on the new rig with the fox's measured params, reference
+clips from `sheet4.py` + `h3_local.py` (or Higgsfield), and Unity. It does not match a new animal to its own
+reference clip (steps 5-8): the clips are the fox's, fitted to the new rig.
+
 ## What to tell the user, every time
 
 - What was measured: overlap per region, paw slide, the biggest per-frame turn.

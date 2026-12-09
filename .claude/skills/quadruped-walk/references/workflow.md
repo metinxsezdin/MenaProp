@@ -21,6 +21,9 @@ B S/inspect_mesh.py -- model.fbx W
 ```
 
 Pass every CHECK (see `model.md`), look at `W/view_*.jpg` and `W/head_*.jpg`. Keep the PROF lines for the next step.
+A `.glb` comes with its vertices split along UV seams and hard edges; bone heat then finds no solution and `build_rig.py`
+weights nothing (the fox exported to `.glb`: 0 of 26218 vertices, then a crash). `inspect_mesh.py` welds them back (a
+`CHECK welded` line says how many; the fox: 153, then all 26065 weighted).
 
 ## 3. Joints JSON
 
@@ -612,6 +615,9 @@ an equal share of what was left). Now the neck bones take `neckShare` (0.35) of 
 rest, and the driver limits the turn to 30 degrees while it stands or sits over the target (70 while moving). Neck
 bones 11 / 23 / 34 degrees off the clip before, 3 / 6 / 9 after.
 An editor that is already open can be asked to build this scene by putting a file `build_chase.flag` next to Assets.
+The builders take the first FBX anywhere under Assets whose name has the word (walk, trot, ...). A project with more than
+one animal needs `quadruped_animal.txt` next to Assets, one line such as `Assets/fox1`: the builders then look only in that
+folder. MenaProp writes it when it puts a character into a project.
 
 `assets/unity/Editor/QuadrupedRigTest.cs` checks it in batch mode
 (`Unity.exe -batchmode -nographics -projectPath <p> -executeMethod QuadrupedRigTest.Run -quit`). Fox trot in Unity
@@ -642,8 +648,10 @@ the tempo changes. The chase test's worst slide went 2.0 -> 1.0 cm, the hills' 9
 `assets/unity/SecondaryMotion`, made by Naci on the fox. The chase and hills scene builders put it on when the rig has ear bones;
 MenaProp > Quadruped > Add soft motion to the fox in the scene does it by hand.
 
-- Rig: `blender --background --factory-startup --python add_ears.py -- rig.blend out.blend` adds `ear_left_a/b`, `ear_right_a/b`. Its ear
-  positions are the fox's, in the script; another animal needs its own. Clips need no change, they are built again on the new rig.
+- Rig: `blender --background --factory-startup --python add_ears.py -- rig.blend out.blend [ears.json]` adds `ear_left_a/b`, `ear_right_a/b`.
+  Without `ears.json` the ears are the fox's; another animal gives its left ear's `base`, `mid` and `tip` (`{"none": true}`
+  for no upright ears). What counts as ear is measured from the base (the fox's thresholds moved with it; the fox gives the
+  same 1055 / 1056 vertices either way). Clips need no change, they are built again on the new rig.
 - `SpringChain`: springs on the tail's five bones and on each ear, on top of the animated pose (it runs after `QuadrupedIdle` and
   `QuadrupedRig`). The tail rests on the ground. `tail_r1` and `tail_r2` stay animated.
 - `SoftSpots`: one spring each for throat, cheeks and belly, no bones; the shader moves the masked skin.

@@ -23,6 +23,12 @@ bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
 for o in list(bpy.data.objects):
     if o is not ob: bpy.data.objects.remove(o)
 me = ob.data
+# a .glb splits vertices along UV seams and hard edges: bone heat then finds no solution and weights nothing
+# (build_rig.py stops). Weld them back; the UVs live on the face corners and stay as they are.
+import bmesh
+_bm = bmesh.new(); _bm.from_mesh(me); _n0 = len(_bm.verts)
+bmesh.ops.remove_doubles(_bm, verts=_bm.verts, dist=1e-5); _bm.to_mesh(me); _bm.free()
+if _n0 != len(me.vertices): print("CHECK welded %d split vertices (seams of a .glb)" % (_n0 - len(me.vertices)))
 co = [v.co.copy() for v in me.vertices]
 mn = Vector([min(c[i] for c in co) for i in range(3)]); mx = Vector([max(c[i] for c in co) for i in range(3)])
 print("CHECK verts %d faces %d (quads %d, triangles %d)" % (len(co), len(me.polygons), sum(1 for p in me.polygons if len(p.vertices) == 4), sum(1 for p in me.polygons if len(p.vertices) == 3)))

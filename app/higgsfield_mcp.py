@@ -277,14 +277,14 @@ def call(tool, args):
         raise HfError('Higgsfield sent a result the app could not read.')
 
 
-def ok_url(u):
-    """https on a Higgsfield file host, an image file."""
+def ok_url(u, kinds=('png', 'jpg', 'jpeg', 'webp')):
+    """https on a Higgsfield file host, an image file (or another kind of file: kinds)."""
     try:
         p = urllib.parse.urlparse(str(u))
     except ValueError:
         return False
     return (p.scheme == 'https' and (p.hostname or '').endswith(HOSTS)
-            and p.path.lower().rsplit('.', 1)[-1] in ('png', 'jpg', 'jpeg', 'webp'))
+            and p.path.lower().rsplit('.', 1)[-1] in kinds)
 
 
 # ------------------------------------------------------------------ the two reads the picker needs
@@ -373,7 +373,8 @@ KEEP_PARAMS = ('aspect_ratio', 'resolution', 'quality', 'variant')    # what a r
 # ------------------------------------------------------------------ the one thing the app makes on Higgsfield (2026-12-06)
 # A clean prop image: the concept redrawn alone on white, for the 3D generator. Only these calls, only from
 # server.clean_image(), and only after the user pressed the button that shows the model and its credits.
-WRITE = ('estimate_image_cost', 'media_upload', 'media_confirm', 'generate_image', 'jobs_wait')
+WRITE = ('estimate_image_cost', 'media_upload', 'media_confirm', 'generate_image', 'jobs_wait',
+         'estimate_video_cost', 'generate_video')          # videos: a character's reference clips (2026-12-09)
 UPLOAD_HOSTS = ('.higgsfield.ai',)
 
 
@@ -433,16 +434,41 @@ def generate(model, params, ref_id, prompt):
     return jid
 
 
-def wait(job_id, timeout_s=300):
-    """Until the job ends; returns the result image's address."""
+VIDEO_MODEL = 'minimax_h3'        # a character's reference clips (MiniMax H3: image references + first / last frame)
+
+
+def video_params(media_id, prompt, seconds=8):
+    """The same request as the local H3 run: the four-view picture as reference, first and last frame."""
+    return {'model': VIDEO_MODEL, 'prompt': prompt, 'duration': int(seconds), 'aspect_ratio': '16:9',
+            'medias': [{'value': media_id, 'role': 'image_references'}, {'value': media_id, 'role': 'start_image'},
+                       {'value': media_id, 'role': 'end_image'}]}
+
+
+def video_estimate(seconds=8):
+    r = call_write('estimate_video_cost', {'params': {'model': VIDEO_MODEL, 'duration': int(seconds), 'aspect_ratio': '16:9'}})
+    c = (r.get('cost') or {}).get('credits') if isinstance(r.get('cost'), dict) else r.get('credits')
+    return c if isinstance(c, (int, float)) else None
+
+
+def video_generate(params):
+    """One video; returns the job id. Paid: only after the user's OK in the app."""
+    r = call_write('generate_video', {'params': dict(params, use_unlim=False)})
+    jid = ((r.get('results') or [{}])[0]).get('id') or r.get('job_id')
+    if not UUID.fullmatch(str(jid or '')):
+        raise HfError('Higgsfield did not start the video: %s' % str(r)[:200])
+    return jid
+
+
+def wait(job_id, timeout_s=300, kinds=('png', 'jpg', 'jpeg', 'webp')):
+    """Until the job ends; returns the result file's address (an image unless kinds says otherwise)."""
     end = time.time() + timeout_s
     while time.time() < end:
         r = call_write('jobs_wait', {'jobs': [{'index': 0, 'job_id': job_id}], 'timeout_seconds': 15})
         j = (r.get('jobs') or [{}])[0]
         st = j.get('status')
         if st == 'completed':
-            if not ok_url(j.get('result_url')):
-                raise HfError('Higgsfield finished, but the result is not an image the app can take.')
+            if not ok_url(j.get('result_url'), kinds):
+                raise HfError('Higgsfield finished, but the result is not a file the app can take.')
             return j['result_url']
         if st in ('failed', 'nsfw', 'ip_detected', 'canceled', 'cancelled'):
             raise HfError('Higgsfield could not make the image (%s%s).' % (st, (': ' + str(j.get('error'))[:160]) if j.get('error') else ''))

@@ -28,9 +28,19 @@ public static class QuadrupedDemoBuilder
     static readonly StringBuilder log = new StringBuilder();
     static void Say(string s) { log.AppendLine(s); Debug.Log("DEMO " + s); }
 
+    // quadruped_animal.txt next to Assets (one line, e.g. Assets/fox1; MenaProp writes it) picks the animal when the project
+    // holds several: without it the first FBX anywhere whose name has the word is taken.
+    static string Animal()
+    {
+        string f = Path.Combine(Directory.GetParent(Application.dataPath).FullName, "quadruped_animal.txt");
+        string d = File.Exists(f) ? File.ReadAllText(f).Trim().Replace('\\', '/') : null;
+        return !string.IsNullOrEmpty(d) && AssetDatabase.IsValidFolder(d) ? d : null;
+    }
     static string Model(string word)
     {
-        return AssetDatabase.FindAssets("t:Model").Select(AssetDatabase.GUIDToAssetPath).FirstOrDefault(p => Path.GetFileName(p).ToLower().Contains(word));
+        string d = Animal();
+        var guids = d != null ? AssetDatabase.FindAssets("t:Model", new[] { d }) : AssetDatabase.FindAssets("t:Model");
+        return guids.Select(AssetDatabase.GUIDToAssetPath).FirstOrDefault(p => Path.GetFileName(p).ToLower().Contains(word));
     }
     static AnimationClip Setup(string path, string clipName, bool loop, int frames, int from = 0)
     {

@@ -1852,3 +1852,29 @@ body.msheet .vbar > .vinfo{order:1!important}
   body.msheet .topbar{gap:8px;min-width:0}
   body.msheet .cpill{min-width:0;flex:0 1 auto}
 }
+/* a character (2026-12-09): the kind switch on the new-object card and the Character tab */
+.kindseg{display:flex;gap:4px;padding:3px;border-radius:10px;background:var(--soft);margin-top:6px}
+.kindseg button{flex:1;padding:7px 10px;border-radius:8px;background:none;border:0;font-size:13px;font-weight:600;color:var(--muted)}
+.kindseg button.on{background:var(--panel);color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,.12)}
+#charOpts{display:grid;gap:10px}
+#charOpts .fv{margin:0}
+.charsteps{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}
+.charsteps .cs{display:flex;align-items:center;gap:5px;padding:4px 9px;border-radius:12px;background:var(--soft);font-size:12px;color:var(--muted)}
+.charsteps .cs i{font-style:normal;font-weight:700}
+.charsteps .cs.ok{color:var(--ink)} .charsteps .cs.ok i{color:#2e9d5b}
+.charsteps .cs.bad i,.chchecks li.bad i{color:#d0453b} .charsteps .cs.run{color:var(--ink);background:rgba(80,140,255,.15)}
+.charsteps .cs.off{opacity:.5}
+.charbusy{display:flex;align-items:center;gap:8px;font-size:13px;margin:0 0 10px}
+.charbusy .dot{width:8px;height:8px;border-radius:50%;background:var(--acc);animation:chpulse 1.2s infinite}
+@keyframes chpulse{50%{opacity:.25}}
+.charopts{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin-bottom:6px}
+.chh{margin:16px 0 8px;font-size:13.5px} .chh small{font-weight:400;color:var(--muted);margin-left:6px}
+.chchecks{list-style:none;margin:0 0 10px;padding:0;display:grid;gap:4px}
+.chchecks li{display:grid;grid-template-columns:18px 150px 1fr;gap:6px;font-size:12.5px;align-items:baseline}
+.chchecks li i{font-style:normal;font-weight:700;color:#2e9d5b} .chchecks li.warn i{color:#d59a1f}
+.chchecks li small{color:var(--muted)}
+.chtab{width:100%;border-collapse:collapse;font-size:12.5px;margin-bottom:8px}
+.chtab th{text-align:left;font-weight:600;color:var(--muted);padding:4px 6px;border-bottom:1px solid var(--line)}
+.chtab td{padding:4px 6px;border-bottom:1px solid var(--line)} .chtab td.warn{color:#c0392b}
+.chvids{display:grid;grid-template-columns:1fr 1fr;gap:10px} .chvids figure{margin:0}
+.chvids video{width:100%;border-radius:8px;background:#222;display:block} .chvids figcaption{font-size:12px;color:var(--muted);padding:4px 2px}

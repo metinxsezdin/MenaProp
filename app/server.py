@@ -56,6 +56,7 @@ import remote  # noqa: E402
 import localllm  # noqa: E402
 import localjobs  # noqa: E402
 import riganim  # noqa: E402
+import character  # noqa: E402
 import unity_agent  # noqa: E402
 import machine  # noqa: E402
 import shared  # noqa: E402
@@ -199,7 +200,7 @@ def costs_month():
                 out[c['kind']] = out.get(c['kind'], 0) + 1
                 if str(c['kind']).startswith('tripo'):     # reference prices, Tripo only
                     out['_credits'] = out.get('_credits', 0) + (c['credits'] if 'credits' in c else credits.price(c['kind'], c.get('key')))
-                elif c['kind'] == 'higgsfield_image':
+                elif c['kind'] in ('higgsfield_image', 'higgsfield_video'):
                     out['_hf_credits'] = out.get('_hf_credits', 0) + (c.get('credits') or 0)
     return out
 
@@ -251,6 +252,9 @@ def new_job(d):
     if not re.fullmatch(r'[A-Za-z0-9_]{1,60}', name):
         raise ValueError('The asset name can only have letters, digits and _ (60 at most).')
     mode = d.get('mode', 'tripo')
+    char = d.get('kind') == 'character'          # a four-legged animal (2026-12-09): character.py, char_* below
+    if char and d.get('provider', 'tripo') != 'tripo':
+        raise ValueError('A character is made with Tripo (Smart Mesh P2) or from your own model file.')
     face_limit = int(d.get('faceLimit', 5000))
     if not 500 <= face_limit <= FACE_MAX:
         raise ValueError('The face limit must be between 500 and %d.' % FACE_MAX)
@@ -276,7 +280,7 @@ def new_job(d):
     os.makedirs(os.path.join(out, 'input'), exist_ok=True)
     try:
         jid = uuid.uuid4().hex[:10]
-        hold = bool(d.get('hold')) and mode == 'tripo'      # several images at once: each waits for its own approval
+        hold = (bool(d.get('hold')) or char) and mode == 'tripo'   # several images at once / a character: its own approval first
         j = {'id': jid, 'name': name, 'mode': mode, 'status': 'waiting' if hold else 'queued',
              'step': 'Waiting for approval' if hold else 'Queued', 'created': now_ms(),
              'settings': {'faceLimit': face_limit, 'highFaces': high_faces, 'sizeLog2': size_log2,
@@ -289,6 +293,11 @@ def new_job(d):
         # "approve the model"). Same price: HD without texture 30 + texture 10 = textured HD 40. Tripo only, and not
         # with the four-views route (kept to the one path that was tried).
         j['settings']['approveModel'] = mode == 'tripo' and provider == 'tripo' and not j['settings']['multiview'] and d.get('approveModel') is not False
+        if char:
+            j['kind'] = 'character'
+            j['settings'].update(multiview=False, approveModel=False)
+            j['character'] = {'step': 'model', 'animal': re.sub(r'[^A-Za-z0-9 \-]', '', str(d.get('animal') or ''))[:40].strip() or 'animal',
+                              'video': d.get('video') if d.get('video') in CHAR_VIDEO else 'local', 'unity': d.get('unity') is not False}
         if mode == 'tripo':
             if d.get('higgsfield_id'):
                 src = HF['urls'].get(str(d['higgsfield_id']))
@@ -319,6 +328,8 @@ def new_job(d):
                     j['higgsfield'] = {'id': d['clean']['job']}   # the redraw is the source: its prompt can be edited later
         elif mode == 'files':
             hf, lf = str(d.get('highFile', '')).strip('" '), str(d.get('lowFile', '')).strip('" ')
+            if char:
+                lf = ''                                # a character is rigged as it is: there is no low
             for p in (hf, lf) if lf else (hf,):        # low optional: without it the low is made from the high
                 if os.path.splitext(p)[1].lower() not in ('.glb', '.fbx') or not os.path.isfile(p):
                     raise ValueError('Model file not found or not .glb/.fbx: %s' % p)
@@ -337,7 +348,9 @@ def new_job(d):
         c = d['clean'].get('credits')
         cost_add(j, 'higgsfield_image', dedupe=False, price=float(c) if isinstance(c, (int, float)) else None)
     if hold:
-        what = ('Hunyuan: textured HD model (one paid job)' if provider == 'hunyuan' else
+        what = ('Tripo: a Smart Mesh P2 character model, 25000 faces, symmetric, textured (one paid job); then the check, '
+                'the rig and the clips (free)' if char else
+                'Hunyuan: textured HD model (one paid job)' if provider == 'hunyuan' else
                 'Tripo: four views, then a textured HD model (two paid jobs)' if j['settings']['multiview'] else
                 'Tripo: the HD model first; its texture after you choose its image (two paid jobs)'
                 if j['settings']['approveModel'] else 'Tripo: textured HD model (one paid job)')
@@ -369,6 +382,8 @@ def run_tripo(j, paid=None, geometry_only=False):
         log(j, 'The HD model exists: adding a texture to it (one paid job)')
     elif s.get('multiview'):
         log(j, 'Tripo started: four views, then a textured HD v3.5 model from them (two paid jobs)')
+    elif is_char(j):
+        log(j, 'Tripo started: Smart Mesh P2 character model, 25000 faces, symmetric, textured (one paid job)')
     else:
         log(j, 'Tripo started: textured HD v3.5 model (one paid job)')
     last = {'label': None}
@@ -376,6 +391,8 @@ def run_tripo(j, paid=None, geometry_only=False):
     def step(label, tool):
         if tool in PAID_TRIPO:
             kind = PAID_TRIPO[tool]
+            if is_char(j) and kind == 'tripo_model':
+                kind = 'tripo_character'          # Smart Mesh P2 + texture
             q = (paid or {}).get('texture_quality') if kind == 'tripo_texture' else None
             cost_add(j, kind, price=credits.price('tripo_model_geo') if geometry_only and kind == 'tripo_model'
                      else credits.price(kind, q))
@@ -391,7 +408,8 @@ def run_tripo(j, paid=None, geometry_only=False):
                           s['highFaces'], os.path.join(APP_DIR, 'agent'), step,
                           on_proc=lambda p: PROCS.__setitem__(j['id'], p), existing=have, paid=paid,
                           multiview=bool(s.get('multiview')), views_dir=os.path.join(j['out_dir'], 'multiview'),
-                          geometry_only=geometry_only, texture_align='geometry' if tex else 'original_image')
+                          geometry_only=geometry_only, texture_align='geometry' if tex else 'original_image',
+                          character=is_char(j))
     ids = dict(have)
     if geometry_only:
         got = res.get('high_model_id') or res.get('hd_model_id')        # the link-only read answers as hd_model_id
@@ -3348,6 +3366,31 @@ def worker():
                     if follow and j.get('status') != 'canceled':
                         schedule(j, follow)
                 continue
+            if is_char(j):                       # a character: the model and its check; the rig, clips ... follow
+                try:
+                    if want not in (None, 'char'):
+                        raise RuntimeError('This step does not exist for a character.')
+                    ck = char_model(j)
+                    update(j, status='done', step='Character: rig' if ck['ok'] else 'Character: check failed', error='', finished=now_ms())
+                    if ck['ok']:
+                        chat_add(j, 'result', 'Model checked: it passes the pose rules. Claude now places the joints (free).', finished=j['finished'])
+                        try:
+                            char_rig_start(j)
+                        except ValueError as e:
+                            chat_note(j, 'The rig did not start: %s' % e)
+                    else:
+                        chat_note(j, 'The model does not pass the pose rules: %s. A new model is the fix (paid); "Rig anyway" '
+                                     'in the Character tab tries it as it is.' % '; '.join(
+                                         c['text'] for c in ck['checks'] if c['must'] and not c['ok']))
+                except Exception as e:  # noqa: BLE001
+                    if j.get('status') != 'canceled':
+                        update(j, status='failed', step='Error', error=str(e)[:600], finished=now_ms())
+                        log(j, 'ERROR: %s' % e)
+                        chat_note(j, 'The run failed: %s' % str(e)[:300])
+                finally:
+                    PROCS.pop(j['id'], None)
+                    j.pop('followup', None)
+                continue
             try:
                 hy = j.get('provider') == 'hunyuan'
                 if want == 'paid':
@@ -3619,6 +3662,8 @@ def chat_note(j, text):
 
 def schedule(j, kind, from_chat=True):
     """Queue a free/paid run of this job; if it is running now, run it right after (one follow-up, the bigger wins)."""
+    if is_char(j) and kind != 'prism':
+        raise ValueError('This is a character: its steps are in the Character tab (no low, no bake, no material).')
     rank = {'prism': 0, 'edit_prep': 0, 'material': 1, 'edit_paint': 1, 'pipeline': 2, 'edit_mesh': 2, 'edit_zbrush': 2, 'edit_nomad': 2, 'edit_nomad_keep': 2, 'paid': 3}
     if kind != 'prism':
         partial_guard(j)
@@ -3720,6 +3765,8 @@ def apply_actions(j, actions):
                         m2['state'] = 'declined'
                 chat_add(j, 'confirm', a.get('summary') or 'Make a new image on Higgsfield from the edited prompt',
                          action={'type': 'hf_image', 'params': {'prompt': prompt, 'price': price}}, state='pending')
+            elif kind in chat.PAID and is_char(j):
+                chat_note(j, 'A new model for a character is a new character object (New, Character): this one keeps its rig and clips.')
             elif kind in chat.PAID:
                 if j['mode'] != 'tripo':
                     chat_note(j, 'This job was made from your own files; there is no Tripo step.')
@@ -4050,6 +4097,357 @@ def rig_register(j, since):
            'warnings': [str(w)[:200] for w in r.get('warnings') or []][:10], 'pictures': pics}
     update(j, rig=rig)
     chat_add(j, 'rig', 'Rig: %d bones%s' % (len(rig['bones']), ', %d clips' % len(rig['clips']) if rig['clips'] else ''), rig=rig)
+
+
+# ---- Characters (2026-12-09): a four-legged animal through the app with the quadruped-walk skill (app/character.py).
+# job['kind'] == 'character'; job['character'] = {step, animal, video: local|higgsfield|none, unity: bool, check, rig,
+# clips, videos, unity_result, busy}. Steps: model -> check -> rig (the object's Claude, rigging/CHARACTER.md) -> card ->
+# clips -> card -> reference videos -> card -> Unity. Every card is a 'confirm' chat message of type char_clips /
+# char_videos / char_unity; the model itself is the usual 'start' card (paid, Tripo Smart Mesh P2).
+CHAR_BUSY = set()
+CHAR_VIDEO = ('local', 'higgsfield', 'none')
+COMFY = 'http://127.0.0.1:8189'
+
+
+def is_char(j):
+    return j.get('kind') == 'character'
+
+
+def char_get(j):
+    return dict(j.get('character') or {})
+
+
+def char_set(j, **kw):
+    c = char_get(j)
+    c.update(kw)
+    update(j, character=c)
+    return c
+
+
+def char_scratch(j):
+    d = os.path.join(j['out_dir'], 'char', 'tmp')
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def char_card(j, kind, text, **params):
+    """The next step's card; an older card of the same kind is replaced."""
+    for m in j.get('chat') or []:
+        if m.get('role') == 'confirm' and m.get('state') == 'pending' and str((m.get('action') or {}).get('type')).startswith('char_'):
+            m['state'] = 'declined'
+    chat_add(j, 'confirm', text, action={'type': kind, 'params': params}, state='pending')
+
+
+def char_model(j):
+    """Worker: the model (Tripo P2 after its card, or the user's file), then the check. Runs as the object's run."""
+    blender = config()['blender']
+    md = character.cdir(j['out_dir'], 'model')
+    if j['mode'] == 'tripo':
+        url = run_tripo(j)
+        update(j, status='pipeline', step='Downloading the model')
+        model = fetch_model(url, md, j['name'])
+    else:
+        src = j['high_file']
+        model = os.path.join(md, j['name'] + os.path.splitext(src)[1].lower())
+        if os.path.normcase(os.path.abspath(src)) != os.path.normcase(model):
+            shutil.copyfile(src, model)
+    char_set(j, step='check', model=os.path.relpath(model, j['out_dir']).replace('\\', '/'))
+    update(j, status='pipeline', step='Character: checking the model (Blender)')
+    log(j, 'Character: checking the model against the pose rules (inspect_mesh.py)')
+    ck = character.check(blender, ROOT, model, j['out_dir'], on_proc=lambda p: PROCS.__setitem__(j['id'], p))
+    character.preview_glb(blender, j['out_dir'], j['name'], char_scratch(j))
+    pics = {os.path.basename(p): os.path.join(j['out_dir'], p) for p in ck['pictures']}
+    update(j, summary={'steps': {'results': {'preview_persp': pics.get('view_q.jpg'), 'preview_front': pics.get('view_side.jpg'),
+                                             'glb': os.path.join(j['out_dir'], j['name'] + '_preview.glb')}}})
+    failed = [c['name'] for c in ck['checks'] if c['must'] and not c['ok']]
+    char_set(j, check=ck, step='rig' if ck['ok'] else 'check')
+    log(j, 'Character check: %s' % ('passed' if ck['ok'] else 'failed (%s)' % ', '.join(failed)))
+    return ck
+
+
+def char_rig_start(j, again=False):
+    """The object's Claude plans the joints and builds the rig (free; rigging/CHARACTER.md)."""
+    if not is_char(j):
+        raise ValueError('This is not a character.')
+    if j['id'] in CHAT_BUSY or j['id'] in CHAR_BUSY:
+        raise ValueError('Something is running on this character; wait for it.')
+    if not os.path.isfile(os.path.join(j['out_dir'], 'char', 'check', 'mesh.blend')):
+        raise ValueError('The model has not been checked yet.')
+    if not tripo_agent.find_claude():
+        raise ValueError('Claude Code not found; it places the joints.')
+    shown = 'Rig this character%s.' % (' again' if again else '')
+    full = shown + '\n\n' + character.rig_brief(ROOT, j['out_dir'], j['name'], config()['blender'])
+    CHAT_BUSY.add(j['id'])
+    chat_add(j, 'user', shown)
+    char_set(j, step='rig', busy='Claude is placing the joints and building the rig')
+    update(j, step='Character: rig (Claude)')
+
+    def go():
+        try:
+            chat_turn(j, shown, full, RIG_MODEL)
+        finally:
+            char_after_rig(j)
+    threading.Thread(target=go, daemon=True).start()
+
+
+def char_after_rig(j):
+    """After the rig turn (or the Check button): read the rig back; a good one gets the card for the clips."""
+    try:
+        v = character.rig_verify(config()['blender'], j['out_dir'], j['name'], char_scratch(j))
+    except Exception as e:  # noqa: BLE001
+        v = {'ok': False, 'problems': ['The rig could not be read: %s' % str(e)[:200]]}
+    char_set(j, rig=v, busy=None, step='rig')
+    update(j, step='Character: rig ready' if v['ok'] else 'Character: rig not finished')
+    if v['ok']:
+        log(j, 'Character rig: %d bones (%d ear bones), every vertex weighted' % (v['bones'], v.get('ears') or 0))
+        char_card(j, 'char_clips', 'The rig is ready (%d bones). Look at the bone pictures in the Character tab; make the clips '
+                  '(walk, trot, gallop, two pounces, sit, lie)? Free, a few minutes.' % v['bones'])
+    else:
+        log(j, 'Character rig not finished: %s' % ' '.join(v.get('problems') or []))
+        chat_note(j, 'The rig is not finished: %s Ask in the chat to fix it, or use "Rig again" in the Character tab.'
+                  % ' '.join(v.get('problems') or []))
+
+
+def char_thread(j, label, fn):
+    if j['id'] in CHAR_BUSY or j['id'] in CHAT_BUSY:
+        raise ValueError('Something is running on this character; wait for it.')
+    CHAR_STOP.discard(j['id'])                    # an old Stop does not stop the next step
+    CHAR_BUSY.add(j['id'])
+    char_set(j, busy=label)
+
+    def go():
+        try:
+            fn()
+        except Exception as e:  # noqa: BLE001  shown in the chat and the tab
+            log(j, 'Character ERROR: %s' % e)
+            chat_note(j, '%s failed: %s' % (label, str(e)[:300]))
+            char_set(j, error=str(e)[:300])
+        finally:
+            CHAR_BUSY.discard(j['id'])
+            PROCS.pop(j['id'], None)
+            char_set(j, busy=None)
+    threading.Thread(target=go, daemon=True).start()
+
+
+def char_clips(j):
+    blender = config()['blender']
+    char_set(j, step='clips', error=None)
+    log(j, 'Character: making the clips on the rig (free)')
+    def step(s):
+        if j['id'] in CHAR_STOP:
+            CHAR_STOP.discard(j['id'])
+            raise RuntimeError('Stopped.')
+        char_set(j, busy=s)
+        update(j, step='Character: ' + s.lower())
+    res = character.clips_build(blender, ROOT, j['out_dir'], j['name'], step, on_proc=lambda p: PROCS.__setitem__(j['id'], p))
+    ok = [c for c in res if c.get('ok')]
+    glb = character.clips_glb(blender, j['out_dir'], j['name'], ok, char_scratch(j)) if ok else None
+    v = char_get(j).get('rig') or {}
+    update(j, rig={'t': now_ms(), 'fbx': None, 'glb': glb, 'bones': ['%d bones' % (v.get('bones') or 0)],
+                   'clips': [c['key'] for c in ok], 'warnings': [], 'pictures': [], 'character': True})
+    char_set(j, clips=res, step='videos')
+    bad = [c['label'] for c in res if not c.get('ok')]
+    worst = max([c.get('miss_cm') or 0 for c in ok] or [0])
+    log(j, 'Character clips: %d of %d made%s; largest target miss %.2f cm' % (len(ok), len(res), (', failed: ' + ', '.join(bad)) if bad else '', worst))
+    chat_add(j, 'result', 'Clips ready: %s.%s The 3D view plays them (Rig button).' % (
+        ', '.join(c['label'].lower() for c in ok), (' Failed: %s.' % ', '.join(bad)) if bad else ''), finished=now_ms())
+    char_next(j, 'clips')
+
+
+def char_next(j, after):
+    """The card of the step after `after`, as the object's options say."""
+    c = char_get(j)
+    if after == 'clips' and c.get('video') in ('local', 'higgsfield'):
+        n = len(character.CLIPS)
+        if c['video'] == 'local':
+            text = ('Make the reference videos on this computer (ComfyUI, MiniMax H3, 4 steps): %d clips of 8 s, about 5 minutes '
+                    'each, free. ComfyUI must be running.' % n)
+            char_card(j, 'char_videos', text, source='local')
+        else:
+            price = None
+            try:
+                price = higgsfield_mcp.video_estimate(8) if higgsfield_mcp.connected() else None
+            except Exception:  # noqa: BLE001  the card shows no price then; the OK still asks
+                pass
+            text = 'Make the reference videos on Higgsfield (MiniMax H3): %d clips of 8 s, %s. Paid.' % (
+                n, ('about %s credits each, %s in all' % (price, round(price * n, 1))) if price else 'price not read')
+            char_card(j, 'char_videos', text, source='higgsfield', price=price)
+        char_set(j, step='videos')
+        return
+    if after in ('clips', 'videos') and c.get('unity'):
+        proj = settings_get().get('unity_project') or ''
+        char_card(j, 'char_unity', 'Put %s into Unity (%s): the clips and the run-time scripts, then the chase scene and its test.'
+                  % (j['name'], proj or 'no project chosen yet: choose one in the Character tab'), project=proj)
+        char_set(j, step='unity')
+        return
+    char_set(j, step='done')
+    update(j, step='Character: done')
+
+
+def char_videos(j, source):
+    c = char_get(j)
+    blender = config()['blender']
+    char_set(j, step='videos', error=None)
+    png = character.sheet(blender, ROOT, j['out_dir'], j['name'], on_proc=lambda p: PROCS.__setitem__(j['id'], p))
+    vd = character.cdir(j['out_dir'], 'videos')
+    animal = c.get('animal') or 'animal'
+    vids = []
+    if source == 'local':
+        if not character.comfy_up(COMFY):
+            raise RuntimeError('ComfyUI is not answering at %s: start it, then "Make videos" in the Character tab.' % COMFY)
+        py = sys.executable if not FROZEN else (shutil.which('python') or shutil.which('py'))
+        if not py:
+            raise RuntimeError('Python not found for the ComfyUI client.')
+    else:
+        if not higgsfield_mcp.connected():
+            raise RuntimeError('Connect Higgsfield first.')
+        with open(png, 'rb') as f:
+            mid = higgsfield_mcp.upload_image(f.read(), 'png')
+    for i, (key, label, _, _) in enumerate(character.CLIPS):
+        if j['id'] in CHAR_STOP:
+            CHAR_STOP.discard(j['id'])
+            raise RuntimeError('Stopped.')
+        char_set(j, busy='Video: %s (%d of %d)' % (label.lower(), i + 1, len(character.CLIPS)))
+        update(j, step='Character: video %s' % label.lower())
+        mp4 = os.path.join(vd, '%s_ref_%s.mp4' % (j['name'], key))
+        t0 = time.time()
+        try:
+            if source == 'local':
+                character.video_local(py, ROOT, png, key, animal, mp4, COMFY, on_proc=lambda p: PROCS.__setitem__(j['id'], p))
+            else:
+                prompt = character.video_prompt(key, animal)
+                with open(os.path.splitext(mp4)[0] + '_prompt.txt', 'w', encoding='utf-8') as f:
+                    f.write(prompt)
+                jid = higgsfield_mcp.video_generate(higgsfield_mcp.video_params(mid, prompt))
+                cost_add(j, 'higgsfield_video', dedupe=False, price=(c.get('video_price') or None))
+                url = higgsfield_mcp.wait(jid, timeout_s=1200, kinds=('mp4', 'webm', 'mov'))
+                req = urllib.request.Request(url, headers={'User-Agent': 'MenaProp'})
+                with urllib.request.urlopen(req, timeout=300) as r, open(mp4, 'wb') as f:
+                    shutil.copyfileobj(r, f)
+            vids.append({'key': key, 'label': label, 'file': os.path.relpath(mp4, j['out_dir']).replace('\\', '/'),
+                         'seconds': round(time.time() - t0), 'source': source})
+        except Exception as e:  # noqa: BLE001  one clip failing does not stop the others (a paid one is never repeated)
+            vids.append({'key': key, 'label': label, 'error': str(e)[:200], 'source': source})
+            log(j, 'Character video %s failed: %s' % (key, e))
+        char_set(j, videos=vids)
+    ok = [v for v in vids if v.get('file')]
+    log(j, 'Character videos: %d of %d made (%s)' % (len(ok), len(vids), source))
+    chat_add(j, 'result', 'Reference videos ready: %d of %d (Character tab).' % (len(ok), len(vids)), finished=now_ms())
+    char_next(j, 'videos')
+
+
+CHAR_STOP = set()
+
+
+def char_unity(j, project):
+    c = char_get(j)
+    if not project or not os.path.isdir(os.path.join(project, 'Assets')):
+        raise RuntimeError('Choose the Unity project first (Character tab).')
+    char_set(j, step='unity', error=None)
+    others = character.unity_others(project, j['name'])
+    dst, n = character.unity_copy(ROOT, j['out_dir'], j['name'], c.get('clips') or [], project)
+    log(j, 'Character: %d FBX into %s, the scripts into Assets/Quadruped' % (n, dst))
+    res = {'project': project, 'folder': dst, 'fbx': n, 'others': [os.path.relpath(o, project) for o in others], 't': now_ms()}
+    if character.unity_open(project):
+        open(os.path.join(project, 'build_chase.flag'), 'w').close()
+        res['tested'] = False
+        res['note'] = ('The project is open in Unity: the editor builds the chase scene itself once the scripts have compiled '
+                       '(Assets/QuadrupedDemo/FoxChase). The batch test runs only on a project no editor holds.')
+    else:
+        exe = character.unity_exe(project)
+        if not exe:
+            res['tested'] = False
+            res['note'] = 'The Unity editor of this project\'s version was not found; open the project and use MenaProp > Quadruped > Build chase scene.'
+        else:
+            char_set(j, busy='Unity: building the chase scene and testing it (batch mode)')
+            update(j, step='Character: Unity test')
+            t = character.unity_test(exe, project, j['out_dir'], on_proc=lambda p: PROCS.__setitem__(j['id'], p))
+            res.update(t, tested=True)
+    char_set(j, unity_result=res, step='done')
+    update(j, step='Character: done', finished=now_ms())
+    if res.get('tested') and res.get('ok'):
+        chat_add(j, 'result', 'Unity: chase scene built and tested. Paws slide %.2f cm a frame on average (worst %.2f), %s pounces, fastest turn %s deg/s.' % (
+            res.get('slide_avg_cm') or 0, res.get('slide_worst_cm') or 0, res.get('pounces', '?'), res.get('turn_deg_s', '?')), finished=now_ms())
+    else:
+        chat_note(j, 'Unity: %d clips copied. %s' % (n, res.get('note') or ('The test did not pass: %s' % (res.get('text') or '')[:300])))
+
+
+def char_confirm(j, msg, accept):
+    kind = msg['action']['type']
+    p = msg['action'].get('params') or {}
+    if not accept:
+        msg['state'] = 'declined'                  # the card itself now reads "Skipped: ..."
+        update(j)
+        nxt = {'char_clips': None, 'char_videos': 'videos', 'char_unity': 'unity'}[kind]
+        if nxt:
+            char_next(j, nxt)
+        return
+    if kind == 'char_videos' and p.get('source') == 'higgsfield' and not higgsfield_mcp.connected():
+        raise ValueError('Connect Higgsfield first (setup screen).')
+    if j['id'] in CHAR_BUSY or j['id'] in CHAT_BUSY:
+        raise ValueError('Something is running on this character; wait for it.')
+    msg['state'] = 'approved'
+    update(j)
+    if kind == 'char_clips':
+        char_thread(j, 'Clips', lambda: char_clips(j))
+    elif kind == 'char_videos':
+        if p.get('price'):
+            char_set(j, video_price=p['price'])
+        char_thread(j, 'Reference videos', lambda: char_videos(j, p.get('source') or 'local'))
+    elif kind == 'char_unity':
+        proj = settings_get().get('unity_project') or p.get('project') or ''
+        char_thread(j, 'Unity', lambda: char_unity(j, proj))
+
+
+def char_act(j, d):
+    """POST /api/jobs/<id>/character {action: set | rig | verify | next | stop, animal, video, unity}."""
+    if not is_char(j):
+        raise ValueError('This is not a character.')
+    a = d.get('action')
+    if a == 'set':
+        kw = {}
+        if 'animal' in d:
+            kw['animal'] = re.sub(r'[^A-Za-z0-9 \-]', '', str(d.get('animal') or ''))[:40].strip() or 'animal'
+        if d.get('video') in CHAR_VIDEO:
+            kw['video'] = d['video']
+        if 'unity' in d:
+            kw['unity'] = bool(d['unity'])
+        char_set(j, **kw)
+        return {'ok': True, 'character': char_get(j)}
+    if j['status'] in ('queued', 'tripo', 'pipeline', 'waiting'):
+        raise ValueError('The model step is still running.')
+    if a == 'rig':
+        char_rig_start(j, again=bool((char_get(j).get('rig') or {}).get('t')))
+    elif a == 'verify':
+        char_after_rig(j)
+    elif a == 'next':                         # the card of a step again (clips / videos / unity), e.g. after a skip
+        step = d.get('step')
+        if step == 'clips':
+            if not (char_get(j).get('rig') or {}).get('ok'):
+                raise ValueError('The rig is not finished.')
+            char_card(j, 'char_clips', 'Make the clips on the rig (walk, trot, gallop, two pounces, sit, lie)? Free, a few minutes.')
+        elif step == 'videos':
+            if not char_get(j).get('clips'):
+                raise ValueError('Make the clips first.')
+            c = char_get(j)
+            if c.get('video') not in ('local', 'higgsfield'):
+                char_set(j, video='local')
+            char_next(j, 'clips')
+        elif step == 'unity':
+            if not char_get(j).get('clips'):
+                raise ValueError('Make the clips first.')
+            char_set(j, unity=True)
+            char_next(j, 'videos')
+        else:
+            raise ValueError('Unknown step.')
+    elif a == 'stop':
+        CHAR_STOP.add(j['id'])
+        kill_tree(PROCS.get(j['id']))
+        if character.comfy_cancel(COMFY, j['name']):            # its own clip in ComfyUI, never another's
+            log(j, 'Character: its ComfyUI clip was stopped')
+    else:
+        raise ValueError('Unknown action.')
+    return {'ok': True, 'character': char_get(j)}
 
 
 def chat_turn(j, text, full=None, model=None, th='main'):
@@ -6192,7 +6590,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(404, {'error': 'file'})
             ext = os.path.splitext(p)[1].lower()
             ctype = {'.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp',
-                     '.glb': 'model/gltf-binary', '.gif': 'image/gif', '.webm': 'video/webm'}.get(ext)   # + turntables
+                     '.glb': 'model/gltf-binary', '.gif': 'image/gif', '.webm': 'video/webm',
+                     '.mp4': 'video/mp4'}.get(ext)   # + turntables, a character's reference videos
             if not ctype:
                 return self._send(404, {'error': 'type'})
             with open(p, 'rb') as f:
@@ -6328,7 +6727,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, prism_review(d))
             if u.path == '/api/prism-projects':
                 return self._send(200, prism_projects(force=bool(d.get('force'))))
-            m = re.fullmatch(r'/api/jobs/([0-9a-f]{10})/(cancel|resume|rerun|open|delete|chat|confirm|prism|material|chatset|chatstop|unity|edit|export|reveal|takeover|candidates|pick|final|rig|notes|shot|matpreview|teximage|hfrefs|hfsource|versions|parts|threads|texsize|turntable|variants|cloud|rename|idmap|prismnote|rigclips|action)', u.path)
+            m = re.fullmatch(r'/api/jobs/([0-9a-f]{10})/(cancel|resume|rerun|open|delete|chat|confirm|prism|material|chatset|chatstop|unity|edit|export|reveal|takeover|candidates|pick|final|rig|notes|shot|matpreview|teximage|hfrefs|hfsource|versions|parts|threads|texsize|turntable|variants|cloud|rename|idmap|prismnote|rigclips|action|character)', u.path)
             if m:
                 j = job(m.group(1))
                 if not j:
@@ -6337,6 +6736,8 @@ class Handler(BaseHTTPRequestHandler):
                 if act == 'candidates':               # low-poly candidates: free ones, or Tripo's after an approval
                     candidates_start(j, d)
                     return self._send(200, {'ok': True})
+                if act == 'character':                # a character's steps (app/character.py)
+                    return self._send(200, char_act(j, d))
                 if act == 'action':                   # one action of the object's chat, without Claude (app/mcp_server.py)
                     return self._send(200, action_now(j, d))
                 if act == 'notes':                    # notes on this prop
@@ -6488,6 +6889,9 @@ class Handler(BaseHTTPRequestHandler):
                     if not msg or msg.get('state') != 'pending':
                         raise ValueError('This confirmation is no longer valid.')
                     kind = msg['action']['type']
+                    if str(kind).startswith('char_'):     # a character's next step (clips / videos / Unity)
+                        char_confirm(j, msg, bool(d.get('accept')))
+                        return self._send(200, {'ok': True})
                     if kind == 'hf_image':                 # Claude's edited prompt: the image is made on Higgsfield (paid)
                         if not d.get('accept'):
                             msg['state'] = 'declined'

@@ -44,6 +44,7 @@ PRICES = {
     'tripo_views': 10,          # ? four views (an image job)
     'tripo_texture': 10,        # texture, standard (detailed: 20)
     'p1': 35, 'p2': 100, 'remesh': 5,
+    'tripo_character': 110,     # a character: Smart Mesh P2 (100) + texture (10)
     'smart': 10,                # ? Smart Low Poly
 }
 

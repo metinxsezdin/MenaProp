@@ -18,6 +18,39 @@ nc: "bunu 100 kere yapacağız". Every run adds what was learned here. Short, da
 
 ## Rules learned
 
+- 2026-12-09 (Metin) CHARACTERS (0.38.0): a four-legged animal through the app with the quadruped-walk skill's scripts
+  (app/character.py; server.py char_*; nothing of the skill rewritten). New object: Prop | Character · four legs, the
+  animal's name (video prompts), reference videos local / Higgsfield / none, Into Unity. job.kind = 'character',
+  job.character = {step, animal, video, unity, check, rig, clips, videos, unity_result, busy, error}; files in <run>/char/.
+  Steps: MODEL Tripo Smart Mesh P2 quad 25000 symmetric textured (tripo_agent.character_prompt; always a 'start' card,
+  credits 'tripo_character' 110) or the user's .glb/.fbx (no low) -> CHECK inspect_mesh.py (CHECK lines -> six rules,
+  "one body" only warns; <name>_preview.glb from the normalised mesh) -> RIG the object's Claude (RIG_MODEL) with
+  rigging/CHARACTER.md writes joints.json + ears.json, runs build_rig.py + add_ears.py; the app reads the rig back
+  (rig_verify: the named bones, no unweighted vertex) -> card char_clips -> CLIPS walk.py / pose_clip.py with the fox's
+  params for walk, trot, gallop, pounce_stand, pounce_run, sit, lie; each measured (target miss, paws under the ground
+  from pawheight.py, jerk from pops.py both sides next to the fox's own number); one <name>_clips.glb with all seven as
+  NLA tracks -> job.rig.glb, so the Rig button of the 3D view plays them -> card char_videos -> sheet4.py + h3_local.py
+  (ComfyUI 127.0.0.1:8189) or Higgsfield minimax_h3 (image reference + first/last frame, 8 s, 16:9, paid, cost
+  'higgsfield_video') -> card char_unity -> FBX to Assets/<name>, assets/unity to Assets/Quadruped,
+  quadruped_animal.txt (the scene builders now look only in that folder); a project no editor holds is built and tested
+  in batch mode WITH graphics (with -nographics the test's chase_shot pictures are empty grey); an open one gets
+  build_chase.flag. Skip on a card goes to the next card; the Character tab offers every step again.
+  Skill changes: inspect_mesh.py welds a .glb's split vertices (without it bone heat weighted 0 of 26218 vertices of the
+  fox exported to .glb and build_rig.py crashed); add_ears.py takes the ear points (fox defaults give the same
+  1055/1056 vertices as before); QuadrupedDemoBuilder reads quadruped_animal.txt.
+  MEASURED (fox mesh exported to .glb, sandbox app D:/mocapanything_test/charflow, own data folder): check 71 s, passes
+  (tail its own shell: warning); Claude's rig 37 bones (own joints, not the example's), every vertex weighted, ears
+  1056 each, 3 min; clips 7/7 in about 3 min, target miss 0.00 cm in all, paws under the ground 1 cm at worst (walk,
+  lie: the same on the skill's fox), jerk = the skill's fox within 4 degrees (pounce_run 61.9 vs 58.3); Unity
+  6000.6.4f1 batch on sandbox_test: chase scene built from fox1's clips (scene and controller reference fox1_walk /
+  fox1_trot, not the old Assets/Fox), 4 pounces, planted paws slide 0.00 cm a frame on average, 1.81 worst, fastest
+  turn 83 deg/s; the test's eight pictures (batch mode with graphics) show fox1 chasing, sitting and lying. Local
+  videos: sheet4.png made, the first clip queued and ran in ComfyUI, then stopped on purpose (ComfyUI was needed by
+  another chat); Stop now also takes this character's own clips out of ComfyUI (comfy_cancel, never another's).
+  NOT TESTED: a finished local reference clip in the app (the script itself made clips before), the Tripo P2 model
+  step (paid; the prompt and the card only), the Higgsfield videos (paid), a non-fox
+  animal (the clips are the fox's params on another rig; a different build may miss targets), the exe / installer
+  build (packaging lines added), the open-editor path (build_chase.flag), the companion and the MCP tools.
 - 2026-12-05 (Metin) MANUAL FIX LOOP (edit by hand, free). 3D tab row "Edit by hand" (finished objects only):
   Open in Blender / Open in Painter, "Use edit" when the edit file was saved after it was made or last used, and
   "Your mesh" / "Hand-painted" with a reset link. POST /api/jobs/<id>/edit {tool: blender|painter, action:
