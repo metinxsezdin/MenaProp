@@ -51,6 +51,8 @@ public class QuadrupedChaseDriver : MonoBehaviour
     public bool canLope = false;
     [Tooltip("Every clip plays this much faster (Animator.speed). The clips keep the cadence of their reference videos, about half a real fox's (walk 0.75, trot 1.35, gallop 1.85 strides a second against about 1.5, 2.5 and 3): at 1 it all looked like slow motion. The paws still do not slide: the body follows them.")]
     public float playbackSpeed = 1.3f;
+    [Tooltip("Seconds over which the body's travel is smoothed while gaits blend (and legs are still changing), and otherwise.")]
+    public float travelSmoothBlend = 0.12f, travelSmooth = 0.04f;
     [Tooltip("Each leg changes gait in its own swing (per-leg layers with \"Gait_<leg>\" parameters, made by the scene builder): a planted paw keeps its gait until it lifts. Without, all four legs blend at one moment and a paw lands and lifts again within a few frames.")]
     public bool legsInSwing = false;
     [Tooltip("How fast a leg in the air moves to the new gait, gait steps per second.")]
@@ -98,7 +100,7 @@ public class QuadrupedChaseDriver : MonoBehaviour
     public float lookAngleResting = 30f;
 
     [System.NonSerialized] public int pounces; [System.NonSerialized] public float lastMiss = -1f, landedAhead; [System.NonSerialized] public string state = "walk";
-    [System.NonSerialized] public float gallop, gait, stride = 1f, dir = 1f; float dirVel, waitT, gallopVel, wind, pace, sitT, stillT = 1f; Vector3 lastTarget; bool seenTarget; bool backing, galloping, gallopOn; float lopeToGallop, lopeVel; float[] legGait;
+    [System.NonSerialized] public float gallop, gait, stride = 1f, dir = 1f; float dirVel, waitT, gallopVel, wind, pace, sitT, stillT = 1f; Vector3 lastTarget; bool seenTarget; bool backing, galloping, gallopOn; float lopeToGallop, lopeVel; float[] legGait; float lastGaitParam;
     Vector3 extra, pouncedAt, setOff, setOffFacing; float flown, gaitVel, strideVel, sharp, sharpVel, frontRate, frontVel, hold = 1f, leanVel; Vector3 lastPos; bool airSeen, landed;
 
     void Update() { Step(Time.deltaTime); }
@@ -133,7 +135,12 @@ public class QuadrupedChaseDriver : MonoBehaviour
         Vector3 up = transform.up, f = rig.Facing, to = target.position - transform.position; to -= up * Vector3.Dot(to, up);
         float hip = rig.HipHeight, dist = to.magnitude, ang = dist > 1e-4f ? Vector3.SignedAngle(f, to, up) : 0f;
 
-        rig.keepSpeedInAir = state == "walk"; rig.travelSmoothing = state == "walk" ? 0.12f : 0f;
+        // The body's travel comes from the planted paws. While two gaits blend, which paw counts as down flickers and the
+        // travel jitters (up to 2.4 m/s between two frames): smoothed 0.12 s then. At other times 0.04: 0.12 made the body lag
+        // the paws, and on hills, where the speed keeps changing, the lag pulled a galloping front paw out of its lock (13 cm in a frame).
+        bool legsBehind = false; if (legGait != null) foreach (var lg in legGait) if (Mathf.Abs(lg - lastGaitParam) > 0.02f) legsBehind = true;
+        bool blending = state == "walk" && gallop > 0.02f && gallop < 0.98f;   // where the jitter was: the trot and the run blending
+        rig.keepSpeedInAir = state == "walk"; rig.travelSmoothing = state != "walk" ? 0f : blending ? travelSmoothBlend : travelSmooth;
         if (state != "walk") rig.stepLift = Mathf.MoveTowards(rig.stepLift, 1f, 4f * dt);
         // the bend and the lean go out whenever it is not walking
         if (state != "walk") { frontRate = 0f; frontVel = 0f; rig.bend = Mathf.MoveTowards(rig.bend * Mathf.Exp(-dt / 0.2f), 0f, 4f * dt); }
@@ -206,7 +213,7 @@ public class QuadrupedChaseDriver : MonoBehaviour
             if (galloping != gallopOn && (gate || !st.IsName("Move") || (gallop > 0.02f && gallop < 0.98f))) gallopOn = galloping;
             gallop = Mathf.SmoothDamp(gallop, gallopOn ? 1f : 0f, ref gallopVel, (gallopOn ? gallopTime : gallopTimeOut) / Mathf.Max(0.1f, playbackSpeed), 20f, dt);   // the change takes the same share of a cycle at any playback speed if (gallop < 0.002f && !gallopOn) gallop = 0f;
             float gaitParam = gallop > 0f ? Mathf.Max(gait, Mathf.Clamp01(gallop * 4f)) + gallop + (canLope ? gallop * lopeToGallop : 0f) : gait;
-            animator.SetFloat("Gait", gaitParam); LegGaits(gaitParam, dt, false);
+            animator.SetFloat("Gait", gaitParam); lastGaitParam = gaitParam; LegGaits(gaitParam, dt, false);
             // with the lope its steps are short at first and lengthen as it winds up (and shorten again as it brakes)
             float runStride = canLope ? Mathf.Lerp(1f, galloping ? Mathf.Lerp(lopeShort, 1f, Mathf.Clamp01(open * 2f)) : lopeShort, gallop) : 1f;
             stride = Mathf.SmoothDamp(stride, Mathf.Lerp(1f, sharpStride, sharp) * runStride, ref strideVel, canLope && gallop > 0.02f && gallop < 0.98f ? 0.02f : 0.25f, 40f, dt); animator.SetFloat("Stride", stride);

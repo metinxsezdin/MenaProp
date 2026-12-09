@@ -277,8 +277,15 @@ ran without a lope):
 - **"Everything looks like slow motion"**: the cadences came from generated references and are about half a real fox's
   (walk 0.75, trot 1.35, gallop 1.85 strides a second against about 1.5, 2.5 and 3). `playbackSpeed` (Animator.speed,
   default 1.3, every clip) fixes it with no slide, because the body follows the paws. Every change time and the leg
-  rate are scaled by it, or the changes cover more of a cycle and the feet mix again (13 -> 29). On the hills the
-  faster run slides more: worst planted paw 7 -> 13 cm, pelvis 13 -> 20 m/s2 (still open).
+  rate are scaled by it, or the changes cover more of a cycle and the feet mix again (13 -> 29).
+- **Galloping front paws slid on the hills (13 cm a frame at 1.3)**: every slide had the lock at its limit (`maxPull`). Off
+  one at a time: body tilt on the slope, nothing; a bigger limit, 9 cm; the travel smoothing (0.12 s), 4.8 cm. The body's
+  travel lagged the paws, and on hills, where the speed keeps changing, the lag piled up in the locks. The smoothing was
+  there for the jitter while two gaits blend (up to 2.4 m/s between two frames, all of it with the run weight between
+  0.02 and 0.98), so it is now 0.12 s only then and 0.04 s otherwise (`travelSmoothBlend`, `travelSmooth`): hills worst
+  7.0 cm, speed jumps over 0.6 m/s 6 in 50 s (21 with 0.04 everywhere), gallop drops 1.4 cm. Counting every frame a leg
+  was still changing as blending gave the slides back (11.9 cm). Making the body catch up with the paws' pull instead
+  did not cut the slides and threw the pounces off (16-30 cm).
 
 In Unity it is the third step of the `Gait` blend tree (0 walk, 1 trot, 2 gallop; 3 with a lope at 2). The driver gallops beyond 10 hip
 heights when the target is nearly ahead. Half trot and half gallop is neither, so the change is short (0.2 s), and the

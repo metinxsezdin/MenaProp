@@ -91,6 +91,7 @@ Details and numbers: `workflow.md`, "In Unity: corrections at run time".
 | It speeds up or brakes all at once | The run came in at full pace, the wind-up counted while waiting for the gate, tempo and stride lagged the blend | Lope on short steps first (`lopeShort`), wind-up from when the lope is in, no smoothing during the blend, `gallopBrake` 10 |
 | "Slow motion speeding up and slowing down" | Speed changed by the tempo, so the rhythm changed | Change the stride length, keep the cadence (`lopeSlow` 0.9) |
 | The feet mix during a change of gait ("right, then suddenly left") | All four legs blended at one phase | Per-leg layers, each leg changes gait in its own swing (`legsInSwing`) |
+| Galloping front paws slide on hills | The body's travel is smoothed and lags the paws while the speed keeps changing; the lag piles up in the locks | Smooth 0.12 s only while trot and run blend, 0.04 s otherwise |
 | Everything looks like slow motion | The clips' cadence is about half a real animal's | `playbackSpeed` 1.3; scale change times with it |
 | It drops from a full gallop into a trot as if braked by hand | The gaits differ four times in speed and only the blend eased it | Ease the tempo before the blend (`gallopSlow`, `gallopWindUp`, `gallopBrake`) |
 | The tail is under the ground for a few frames while it sits or lies down | The clip's keys are clear of it, the frames between are not | Soft motion (`SpringChain` on the tail): it rests on the ground and is flattened there |
