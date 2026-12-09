@@ -37,6 +37,14 @@ public static class QuadrupedDemoBuilder
         string d = File.Exists(f) ? File.ReadAllText(f).Trim().Replace('\\', '/') : null;
         return !string.IsNullOrEmpty(d) && AssetDatabase.IsValidFolder(d) ? d : null;
     }
+    // quadruped_scale.txt next to Assets (one number, e.g. 1.7) makes the animal that many times bigger in the chase scene.
+    // Every distance, speed and threshold of the rig and the driver is in hip heights, so they grow with it; only the
+    // ball's arrow-key speed is in metres and is scaled here.
+    static float Size()
+    {
+        string f = Path.Combine(Directory.GetParent(Application.dataPath).FullName, "quadruped_scale.txt");
+        float s; return File.Exists(f) && float.TryParse(File.ReadAllText(f).Trim(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out s) && s > 0.05f ? s : 1f;
+    }
     static string Model(string word)
     {
         string d = Animal();
@@ -216,7 +224,7 @@ public static class QuadrupedDemoBuilder
         var up = sSit.AddTransition(sWalk); up.hasExitTime = false; up.hasFixedDuration = true; up.duration = 0.35f; up.AddCondition(AnimatorConditionMode.If, 0, "Walk");
 
         var scene = EditorSceneManager.NewScene(NewSceneSetup.DefaultGameObjects, NewSceneMode.Single); if (hills) Hills(); else Ground();
-        var fox = (GameObject)PrefabUtility.InstantiatePrefab(AssetDatabase.LoadAssetAtPath<GameObject>(walkPath)); fox.name = "Fox"; FurSetup(fox);
+        var fox = (GameObject)PrefabUtility.InstantiatePrefab(AssetDatabase.LoadAssetAtPath<GameObject>(walkPath)); fox.name = "Fox"; FurSetup(fox); float size = Size(); fox.transform.localScale = Vector3.one * size; if (size != 1f) Say("animal scaled x" + size);
         var anim = fox.GetComponent<Animator>(); if (!anim) anim = fox.AddComponent<Animator>();
         anim.runtimeAnimatorController = ctrl; anim.applyRootMotion = false; anim.cullingMode = AnimatorCullingMode.AlwaysAnimate;
         LegLayers(ctrl, fox, sWalk, stand, tree);
@@ -224,7 +232,7 @@ public static class QuadrupedDemoBuilder
         Vector3 f = rig.Facing, side = Vector3.Cross(Vector3.up, f); float hip = rig.HipHeight;
         var ball = GameObject.CreatePrimitive(PrimitiveType.Sphere); ball.name = "Ball"; ball.transform.localScale = Vector3.one * 0.22f * hip;
         Object.DestroyImmediate(ball.GetComponent<Collider>()); ball.GetComponent<Renderer>().sharedMaterial = Mat("Ball", new Color(0.9f, 0.25f, 0.15f));
-        var bl = ball.AddComponent<QuadrupedBall>(); if (hills) bl.groundMask = 1; ball.transform.position = f * (4.5f * hip) + side * (2.0f * hip) + Vector3.up * 0.11f * hip;
+        var bl = ball.AddComponent<QuadrupedBall>(); bl.keySpeed *= size; if (hills) bl.groundMask = 1; ball.transform.position = f * (4.5f * hip) + side * (2.0f * hip) + Vector3.up * 0.11f * hip;
         var idle = fox.AddComponent<QuadrupedIdle>(); idle.rig = rig; idle.weight = 0f; idle.Bind();
         var drv = fox.AddComponent<QuadrupedChaseDriver>(); drv.animator = anim; drv.rig = rig; drv.idle = idle; drv.target = ball.transform; drv.canGallop = gallop != null; drv.canLope = gallop != null && lope != null; drv.legsInSwing = true; if (drv.canLope) { drv.gallopWindUp = 2f; drv.gallopBrake = 10f; drv.gallopTime = 0.1f; drv.gallopTimeOut = 0.1f; }   // 0.1 s changes: half the paws that land and lift again within 0.12 s of a change (49 -> 25 in 30 changes)   // with the lope: open up over 2 s, start braking 10 hip heights out (hardest change of speed 6.3 -> 3.7 m/s2 up, 9.5 -> 4.8 down) drv.canLie = lie != null;
         if (SoftMotionSetup.Add(fox, hills ? 1 : 0)) Say("soft motion: tail, ears, throat, cheeks and belly are on");
