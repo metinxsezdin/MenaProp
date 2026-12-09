@@ -41,7 +41,7 @@ A finished animal ships with the skill, so nobody starts from nothing (and nothi
 - `assets/fox/ref_walk.mp4`, `ref_trot.mp4`, `ref_pounce.mp4`, `ref_pounce_4cam.mp4`, `ref_gallop_4cam.mp4` - the reference clips its
   animations were matched against.
 - The params and clip JSON files in `assets/` are the animations themselves. FBX files are not in the repository;
-  one command builds all seven (walk, trot, gallop, pounce from a stand, pounce out of the trot, sit, lie) in half a minute:
+  one command builds all eight (walk, trot, lope, gallop, pounce from a stand, pounce out of the trot, sit, lie) in half a minute:
 
   `python scripts/build_fox_clips.py <out_dir> [--unity <UnityProject>]`
 

@@ -20,6 +20,7 @@ public static class QuadrupedDemoBuilder
 {
     const int CYCLE = 30;              // frames in one trot cycle
     const int TAKEOVER = 25;           // trot frame (from 0) after which the take-off clip takes over
+    const int LOPE_CYCLE = 45, LOPE_FROM = 45;         // the lope: 72 fps, 3 cycles of 15 keys; the middle one, which starts as a hind paw lands
     const int GALLOP_CYCLE = 39, GALLOP_FROM = 45;   // frames in one gallop cycle (that clip is 72 fps, 3 cycles), and where to cut in: the left paws then swing about when the trot's do
     const int WALK_CYCLE = 40;         // frames in one walk cycle
     const int STAND_FROM = 61;         // frame of the standing pounce to come in at (from 0)
@@ -171,6 +172,7 @@ public static class QuadrupedDemoBuilder
         var walk = Setup(walkPath, "Walk", true, WALK_CYCLE); var trot = Setup(trotPath, "Trot", true, CYCLE); var pounce = Setup(pouncePath, "Pounce", false, 0, STAND_FROM);
         var sit = Setup(sitPath, "Sit", false, 0);
         string liePath = Model("_lie"); var lie = liePath != null ? Setup(liePath, "Lie", false, 0) : null;   // optional, like the gallop
+        string lopePath = Model("lope"); var lope = lopePath != null ? Setup(lopePath, "Lope", true, LOPE_CYCLE, LOPE_FROM) : null;   // optional: between trot and gallop
         string gallopPath = Model("gallop"); var gallop = gallopPath != null ? Setup(gallopPath, "Gallop", true, GALLOP_CYCLE, GALLOP_FROM) : null;   // optional
         Say("clips: Walk " + walk.length.ToString("0.00") + " s (loop), Trot " + trot.length.ToString("0.00") + " s (loop, played x" + TROT_RATE + "), Pounce " + pounce.length.ToString("0.00") + " s");
         var ctrl = AnimatorController.CreateAnimatorControllerAtPath(DIR + "/FoxChase.controller");
@@ -196,7 +198,7 @@ public static class QuadrupedDemoBuilder
         topTree.blendType = BlendTreeType.Simple1D; topTree.blendParameter = "Stride"; topTree.useAutomaticThresholds = false;
         topTree.AddChild(stand, 0f); var tree = topTree.CreateBlendTreeChild(1f); tree.name = "Gait";
         tree.blendType = BlendTreeType.Simple1D; tree.blendParameter = "Gait"; tree.useAutomaticThresholds = false;
-        tree.AddChild(walk, 0f); tree.AddChild(trot, 1f); if (gallop) tree.AddChild(gallop, 2f);
+        tree.AddChild(walk, 0f); tree.AddChild(trot, 1f); if (gallop && lope) { tree.AddChild(lope, 2f); tree.AddChild(gallop, 3f); } else if (gallop) tree.AddChild(gallop, 2f);
         var kids = tree.children; kids[1].timeScale = TROT_RATE; tree.children = kids;
         sWalk.speedParameterActive = true; sWalk.speedParameter = "Dir";                 // -1 plays the gaits backwards: backing away
         var sPounce = sm.AddState("Pounce"); sPounce.motion = pounce; sm.defaultState = sWalk;
@@ -217,13 +219,14 @@ public static class QuadrupedDemoBuilder
         var fox = (GameObject)PrefabUtility.InstantiatePrefab(AssetDatabase.LoadAssetAtPath<GameObject>(walkPath)); fox.name = "Fox"; FurSetup(fox);
         var anim = fox.GetComponent<Animator>(); if (!anim) anim = fox.AddComponent<Animator>();
         anim.runtimeAnimatorController = ctrl; anim.applyRootMotion = false; anim.cullingMode = AnimatorCullingMode.AlwaysAnimate;
+        LegLayers(ctrl, fox, sWalk, stand, tree);
         var rig = fox.AddComponent<QuadrupedRig>(); rig.rootFromPaws = true; rig.footLock = true; rig.lookSpeed = 120f; rig.lookMaxAngle = 70f; rig.maxPull = 0.4f; if (hills) rig.groundMask = 1; rig.Bind();
         Vector3 f = rig.Facing, side = Vector3.Cross(Vector3.up, f); float hip = rig.HipHeight;
         var ball = GameObject.CreatePrimitive(PrimitiveType.Sphere); ball.name = "Ball"; ball.transform.localScale = Vector3.one * 0.22f * hip;
         Object.DestroyImmediate(ball.GetComponent<Collider>()); ball.GetComponent<Renderer>().sharedMaterial = Mat("Ball", new Color(0.9f, 0.25f, 0.15f));
         var bl = ball.AddComponent<QuadrupedBall>(); if (hills) bl.groundMask = 1; ball.transform.position = f * (4.5f * hip) + side * (2.0f * hip) + Vector3.up * 0.11f * hip;
         var idle = fox.AddComponent<QuadrupedIdle>(); idle.rig = rig; idle.weight = 0f; idle.Bind();
-        var drv = fox.AddComponent<QuadrupedChaseDriver>(); drv.animator = anim; drv.rig = rig; drv.idle = idle; drv.target = ball.transform; drv.canGallop = gallop != null; drv.canLie = lie != null;
+        var drv = fox.AddComponent<QuadrupedChaseDriver>(); drv.animator = anim; drv.rig = rig; drv.idle = idle; drv.target = ball.transform; drv.canGallop = gallop != null; drv.canLope = gallop != null && lope != null; drv.legsInSwing = true; if (drv.canLope) { drv.gallopWindUp = 2f; drv.gallopBrake = 10f; drv.gallopTime = 0.1f; drv.gallopTimeOut = 0.1f; }   // 0.1 s changes: half the paws that land and lift again within 0.12 s of a change (49 -> 25 in 30 changes)   // with the lope: open up over 2 s, start braking 10 hip heights out (hardest change of speed 6.3 -> 3.7 m/s2 up, 9.5 -> 4.8 down) drv.canLie = lie != null;
         if (SoftMotionSetup.Add(fox, hills ? 1 : 0)) Say("soft motion: tail, ears, throat, cheeks and belly are on");
         var cam = Camera.main; var fc = cam.gameObject.AddComponent<QuadrupedFollowCam>(); fc.target = fox.transform; fc.lag = 0.6f;
         fc.offset = -f * (7.5f * hip) + Vector3.up * (5.0f * hip) + side * (2.0f * hip);
@@ -232,6 +235,33 @@ public static class QuadrupedDemoBuilder
         var list = EditorBuildSettings.scenes.Where(x => !x.path.EndsWith(SCENE + ".unity")).ToList(); list.Add(new EditorBuildSettingsScene(DIR + "/" + SCENE + ".unity", true));
         EditorBuildSettings.scenes = list.ToArray(); AssetDatabase.SaveAssets();
         Say("scene saved: " + DIR + "/" + SCENE + ".unity (press Play; hold the left mouse button in the Game view to move the ball, or use the arrow keys)");
+    }
+
+    public static readonly string[] LEGS = { "arm_left", "arm_right", "leg_left", "leg_right" };
+    // One synced layer per leg, masked to that leg's bones, with its own copy of the gait tree driven by "Gait_<leg>".
+    // The driver moves a leg's value only while that leg is in the air, so every leg changes gait in its own swing - the
+    // way an animal goes from trot to lope - instead of all four being blended at one phase, where a planted paw of one
+    // gait meets a lifted paw of the other and lands and lifts again within a few frames.
+    static void LegLayers(AnimatorController ctrl, GameObject fox, AnimatorState move, AnimationClip stand, BlendTree gaitTree)
+    {
+        var all = fox.GetComponentsInChildren<Transform>(true).Where(t => t != fox.transform).ToArray();
+        foreach (var leg in LEGS)
+        {
+            ctrl.AddParameter("Gait_" + leg, AnimatorControllerParameterType.Float);
+            var mask = new AvatarMask { name = "Leg_" + leg, transformCount = all.Length };
+            for (int i = 0; i < all.Length; i++) { mask.SetTransformPath(i, AnimationUtility.CalculateTransformPath(all[i], fox.transform)); mask.SetTransformActive(i, all[i].name.StartsWith(leg + "_")); }
+            AssetDatabase.CreateAsset(mask, DIR + "/Leg_" + leg + ".mask");
+            var top = new BlendTree { name = "Move_" + leg, blendType = BlendTreeType.Simple1D, blendParameter = "Stride", useAutomaticThresholds = false, hideFlags = HideFlags.HideInHierarchy };
+            AssetDatabase.AddObjectToAsset(top, ctrl); top.AddChild(stand, 0f);
+            var g = top.CreateBlendTreeChild(1f); g.name = "Gait_" + leg; g.blendType = BlendTreeType.Simple1D; g.blendParameter = "Gait_" + leg; g.useAutomaticThresholds = false;
+            foreach (var ch in gaitTree.children) g.AddChild(ch.motion, ch.threshold);
+            var gk = g.children; for (int i = 0; i < gk.Length; i++) gk[i].timeScale = gaitTree.children[i].timeScale; g.children = gk;
+            ctrl.AddLayer(new AnimatorControllerLayer { name = "Leg_" + leg, defaultWeight = 1f, avatarMask = mask, syncedLayerIndex = 0, blendingMode = AnimatorLayerBlendingMode.Override, stateMachine = new AnimatorStateMachine() });
+            var layers = ctrl.layers; var L = layers[layers.Length - 1];
+            foreach (var cs in ctrl.layers[0].stateMachine.states) L.SetOverrideMotion(cs.state, cs.state == move ? (Motion)top : cs.state.motion);
+            layers[layers.Length - 1] = L; ctrl.layers = layers;
+        }
+        AssetDatabase.SaveAssets();
     }
 
     // Steps the chase scene by hand with the ball put in three places, and measures it.

@@ -227,7 +227,60 @@ clips"): the first clip was a level-back gallop with the gallop's footfalls and 
 trot and the gallop. The gate on the drop from the gallop (below, "changing between gaits at the right moment") had
 already removed most of the slide a canter was meant to fix.
 
-In Unity it is the third step of the `Gait` blend tree (0 walk, 1 trot, 2 gallop). The driver gallops beyond 10 hip
+### The lope: the gallop retimed, then fitted
+
+A lope (an easy, level-backed run between trot and gallop) from MiniMax H3, single side view ("the easy rocking lope of
+a fox, wolf or dog"): a stride every 15 frames at 24 fps, planted paws back 3.8 m/s, hind, hind, front, front, a short
+time in the air. No true three-beat canter came out of six tries; see `model.md`.
+
+1. **Start from the gallop, not from nothing.** Same order of footfalls, nearly the same cycle (0.63 against 0.54 s): the
+   middle gallop cycle resampled to 15 keys, toe travel x0.77 about the standing toe (the slower ground speed over the
+   longer cycle), lifts x0.8, spine, pitch, neck and head swing halved about their mean. Overlap 0.68 (body 0.78).
+2. **Phase**: try `start` a few frames each way; the best was where the clip's first key is a hind paw landing.
+3. **fit_pose --legs --scap on the middle cycle**, copied to the other two: 0.79 (body 0.89), but the legs stayed at 0.40.
+   The fit does not move planted paws, so a wrong footfall time stays wrong.
+4. **Each leg's timing**: `paw_contacts.py` on the bake against `refmatch.py paws` on the reference. The fronts landed
+   0.06-0.1 of a cycle late; each leg was taken from the gallop at its own phase shift (front -0.1 / -0.07, hind +0.05 /
+   -0.05; the sign that makes it land EARLIER is the one that samples the gallop later: the first try had it backwards
+   and lost 0.01), then fitted again: 0.825 (front legs 0.56, hind 0.46, body 0.90). Gallop 0.81, trot 0.83.
+5. **A paw that touches twice.** `paw_contacts.py` showed the left front down, up and down again within 0.07 of a cycle:
+   the key before the planted stretch was 1.3 cm up. Flat on the first and last planted key, it lands once.
+
+In Unity it is step 2 of the `Gait` blend tree and the gallop moves to 3 (`canLope`, set by the scene builder when a
+`*lope*` FBX is there). The run breaks into the lope and opens into the gallop over `gallopWindUp`, and comes back
+through the lope near the target; the speed now changes by the clips, so the gallop's slowed tempo (`gallopSlow`) is not
+used. Without a lope clip everything is as before.
+
+What the user saw in the first lope build, and what fixed each (test copy, measured with probes that step the chase by
+hand; check that the scene really has the clip: a `quadruped_animal.txt` next to Assets makes the builder take the
+FBX from that folder only, and a copied project brought another session's animal with it, so the first "lope" tests
+ran without a lope):
+
+- **"It stalls when it breaks into the run"**: the body's speed is read from the planted paws, and begun anywhere the
+  trot and the lope disagreed which paws are down: 1.2 -> 0.5 m/s for a few frames in 11 of 12 starts. The rise waits
+  for a window too (`gallopGateIn` 0.30-0.45; anything from 0.20 to 0.55 had no dip at all).
+- **"It suddenly speeds up"** (6.3 m/s2): three causes. The lope came in at its full pace; the wind-up counted from the
+  DECISION, so it was half done when the lope came in after waiting for its gate (it now counts once the lope is in);
+  and the tempo and stride followed the blend 0.2 s late (no smoothing while the gaits blend).
+- **"Slow motion speeding up and slowing down"**: changing the speed by the tempo (0.35 -> 1) changes the rhythm. An
+  animal changes its speed by its stride length and its gait, not its cadence: the lope starts on short steps
+  (`lopeShort` 0.45, by the `Stride` blend with the standing pose) at nearly its own rhythm (`lopeSlow` 0.9) and
+  lengthens them over the first half of `gallopWindUp`, then opens into the gallop. The builder sets `gallopWindUp` 2 s
+  and `gallopBrake` 10 hip heights with the lope. Hardest change of speed 6.3 -> 3.4 m/s2 up, 9.5 -> 5 down.
+- **"The feet mix: it steps right, then suddenly left"**: trot and lope put different paws down at any phase, so in a
+  blend a paw lands and lifts again within 0.12 s (49 times in 30 changes). Cut points from the contact tables and a
+  mirrored lope did not help (76-94, the tables and Unity's cut disagree). What did: **each leg changes gait in its own
+  swing.** The builder adds one synced layer per leg, masked to that leg's bones, with its own gait tree on
+  `Gait_<leg>`; `QuadrupedChaseDriver.legsInSwing` moves a leg's value only while `rig.legs[k].planted` is false
+  (`legGaitRate`). Body, head and tail change at once. 49 -> 11 (rise 1, drop 10), with 0.1 s changes. Left: one drop
+  in 15 drags a paw 5-6 cm.
+- **"Everything looks like slow motion"**: the cadences came from generated references and are about half a real fox's
+  (walk 0.75, trot 1.35, gallop 1.85 strides a second against about 1.5, 2.5 and 3). `playbackSpeed` (Animator.speed,
+  default 1.3, every clip) fixes it with no slide, because the body follows the paws. Every change time and the leg
+  rate are scaled by it, or the changes cover more of a cycle and the feet mix again (13 -> 29). On the hills the
+  faster run slides more: worst planted paw 7 -> 13 cm, pelvis 13 -> 20 m/s2 (still open).
+
+In Unity it is the third step of the `Gait` blend tree (0 walk, 1 trot, 2 gallop; 3 with a lope at 2). The driver gallops beyond 10 hip
 heights when the target is nearly ahead. Half trot and half gallop is neither, so the change is short (0.2 s), and the
 TEMPO does the easing: it winds up from 0.55 in a second and slows to it again near the target. Without that the speed
 fell from 5.6 to 1.6 m/s at once. Left: single planted paws slide up to 4.7 cm in about 10 frames of a change (60 fps).

@@ -87,9 +87,15 @@ Details and numbers: `workflow.md`, "In Unity: corrections at run time".
 | Paws under or over the ground on hills | `groundMask` is empty, or the ground has no collider on that layer | Set it on the rig (and on the ball); the body then follows height and slope by itself |
 | It slows to a crawl when the target moves aside during a run | The short-step turn for standing took over, or the target passed close by and it braked | Turn in an arc at speed (`runTurnSpeed`), no braking for a moving target (`movingTarget`) |
 | A front paw drags 5-15 cm when the gallop drops back to the trot | The gaits were blended at a phase where one has the paw down and the other lifted | Begin the drop only where they agree (`gallopGateOut`; `paw_contacts.py` shows the phases, `GallopChangesAndTest` measures it) |
+| It stalls when it breaks into the run | The change began at a phase where trot and lope put different paws down; the body's speed comes from the planted paws | `gallopGateIn` (0.30-0.45) |
+| It speeds up or brakes all at once | The run came in at full pace, the wind-up counted while waiting for the gate, tempo and stride lagged the blend | Lope on short steps first (`lopeShort`), wind-up from when the lope is in, no smoothing during the blend, `gallopBrake` 10 |
+| "Slow motion speeding up and slowing down" | Speed changed by the tempo, so the rhythm changed | Change the stride length, keep the cadence (`lopeSlow` 0.9) |
+| The feet mix during a change of gait ("right, then suddenly left") | All four legs blended at one phase | Per-leg layers, each leg changes gait in its own swing (`legsInSwing`) |
+| Everything looks like slow motion | The clips' cadence is about half a real animal's | `playbackSpeed` 1.3; scale change times with it |
 | It drops from a full gallop into a trot as if braked by hand | The gaits differ four times in speed and only the blend eased it | Ease the tempo before the blend (`gallopSlow`, `gallopWindUp`, `gallopBrake`) |
 | The tail is under the ground for a few frames while it sits or lies down | The clip's keys are clear of it, the frames between are not | Soft motion (`SpringChain` on the tail): it rests on the ground and is flattened there |
 | No soft motion after Build chase scene | No ear bones in the FBX, or the FBX is not in `Assets/Fox` or `Assets/FoxChase` (no masks) | `add_ears.py` and build the clips again; move the FBX |
+| `ref_masks.py` crawls (a frame every few seconds) | ComfyUI still holds the H3 models on the same GPU | `POST /free` to ComfyUI, or `h3_local.py --free` on the last run |
 | A changed script default does nothing | The scene holds the old value | Build the scene again from the menu |
 | Test pictures show a straight back and the same leg pose in every frame | The skin is not updated inside one stepped loop | `forceMatrixRecalculationPerRender = true` on the SkinnedMeshRenderer |
 

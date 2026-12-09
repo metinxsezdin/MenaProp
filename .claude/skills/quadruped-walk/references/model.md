@@ -95,13 +95,22 @@ More that held for the local clips (fox, December 2026):
   ffmpeg it to 24 fps and give it with `h3_local.py --ref-video` (`<Video 1>`). "The gait between the trot of
   <Video 1> and the gallop of <Video 2>" shows the model this animal's own legs and proportions. Keep each reference
   SHORT: two or three cycles, 39 frames (1.6 s). With 6.6 s and 4.8 s references ComfyUI died at the first step
-  ("CUDA error: an illegal memory access" in sage attention); it was restarted without `--use-sage-attention`.
-  Which of the two caused it is not known.
+  ("CUDA error: an illegal memory access" in sage attention). Restarted without `--use-sage-attention`, every step
+  took three times as long (163 s instead of 50). With the references cut to 39 frames and sage attention on again it
+  ran: so the length was the cause, keep sage on. Two short references still double the time of a step (about
+  100 s on an RTX 3080 Ti at 1280x704).
 - **Measure the gait before keying.** "Canter on the spot" (four views) gave a gallop with a level back: hind, hind,
   front, front, then 3 frames in the air, the planted paws going back 0.25 m a frame (6 m/s), a stride every 0.5 s,
   the same as our gallop. Only `refmatch.py paws` on the calibrated side panel showed it. A stricter prompt (single
   side view, every beat spelled out, "the two hind paws never land together") gave a stride every 0.6 s; read its
   footfalls the same way before using it. "Slow motion, half speed" gave neither a slower stride nor a clearer one.
+- **A slow gallop, not a canter.** The single-view prompt that spelled out the three beats gave (measured, rest pose
+  0.97 on frame 1): hind paws one frame apart, front paws three frames apart, then the air; a stride every 15 frames
+  (0.63 s), planted paws back 0.17 m a frame (4 m/s). The gallop's order at two thirds of its speed. Usable as a step
+  in speed between trot (1.2 m/s in the game) and gallop (5.7), not as a bridge between their footfalls.
+- **Free the card before masks.** ComfyUI keeps the H3 models on the GPU after a job (11 of 12 GB). BEN2 on the same
+  card then made a mask every few seconds; after `POST /free` (`h3_local.py --free` does it) 1.5 a second, a 192-frame
+  clip in about two minutes.
 - **Frame-to-frame artefacts.** Legs on the same side merge and paws smear for a frame or two in fast strides; follow
   each leg by its speed when keying, as with the gallop.
 - **The server can fall over**: a dead ComfyUI drops every queued job and the waiting `h3_local.py` exits with a
