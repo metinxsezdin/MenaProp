@@ -2,6 +2,13 @@
 Plain Python with onnxruntime, numpy and Pillow (not Blender).
 
   python ref_masks.py ref_frames_dir masks_dir [--model path/to/BEN2_Base.onnx] [--from 0 --to 191]
+  python ref_masks.py ref_frames_dir masks_dir --ben3 path/to/BEN3_folder [--from 0 --to 191]
+
+--ben3: use BEN3 instead (Prama LLC, December 2026; Hugging Face PramaLLC/BEN3, MIT): a folder holding its ben3.py and
+ben3.pth (464 MB), run with a Python that has torch, transformers, opencv-python (not the onnxruntime build env).
+Monkey rise clip, 192 frames on an RTX 3080 Ti: 9.5 frames a second against BEN2's 1.4, the two masks overlapping at
+0.987 (BEN3's edge a pixel tighter, and it left out a gap between the legs that BEN2 filled). Checkpoints saved for
+transformers 4 name the DINOv3 layers encoder.layer.*; transformers 5 calls them encoder.model.layer.* - renamed on load.
 
 Then put "masks": "<masks_dir>" in calib.json: refmatch.py uses these instead of its own brightness threshold.
 
@@ -21,22 +28,39 @@ from PIL import Image
 def opt(name, default=None):
     return sys.argv[sys.argv.index(name) + 1] if name in sys.argv else default
 src, dst = sys.argv[1], sys.argv[2]
+B3 = opt("--ben3")
+if B3:
+    sys.path.insert(0, os.path.abspath(B3)); import torch
+    from ben3 import BEN3
+    _load = torch.load
+    def _renamed(*a, **k):                                        # transformers 5 renamed the DINOv3 layers
+        sd = _load(*a, **k)
+        return {("encoder.model.layer." + x[len("encoder.layer."):] if x.startswith("encoder.layer.") else x): v for x, v in sd.items()}
+    try: M3 = BEN3(os.path.join(B3, "ben3.pth"), device="cuda" if torch.cuda.is_available() else "cpu")
+    except RuntimeError as e:
+        if "encoder.model.layer" not in str(e): raise
+        torch.load = _renamed
+        try: M3 = BEN3(os.path.join(B3, "ben3.pth"), device="cuda" if torch.cuda.is_available() else "cpu")
+        finally: torch.load = _load
+    print("MASKS BEN3 on", M3.device)
+    def alpha(img): return M3.inference(img.convert("RGB"))[1].convert("L").resize(img.size, Image.BILINEAR)
 model = opt("--model", os.path.join(os.environ.get("LOCALAPPDATA", ""), "PropPipeline", "models", "BEN2_Base.onnx"))
-if not os.path.exists(model): sys.exit("MASKS no model at %s - pass --model" % model)
-import onnxruntime
-def session(gpu):
-    o = onnxruntime.SessionOptions(); o.log_severity_level = 3
-    if gpu: o.enable_mem_pattern = False; o.execution_mode = onnxruntime.ExecutionMode.ORT_SEQUENTIAL   # DirectML needs both
-    return onnxruntime.InferenceSession(model, o, providers=["DmlExecutionProvider", "CPUExecutionProvider"] if gpu else ["CPUExecutionProvider"])
-try: S = session("DmlExecutionProvider" in onnxruntime.get_available_providers())
-except Exception: S = session(False)
-print("MASKS model on", S.get_providers()[0])
-INP = S.get_inputs()[0]; SIZE = INP.shape[2] if isinstance(INP.shape[2], int) else 1024
+if not B3 and not os.path.exists(model): sys.exit("MASKS no model at %s - pass --model" % model)
+if not B3:
+  import onnxruntime
+  def session(gpu):
+      o = onnxruntime.SessionOptions(); o.log_severity_level = 3
+      if gpu: o.enable_mem_pattern = False; o.execution_mode = onnxruntime.ExecutionMode.ORT_SEQUENTIAL   # DirectML needs both
+      return onnxruntime.InferenceSession(model, o, providers=["DmlExecutionProvider", "CPUExecutionProvider"] if gpu else ["CPUExecutionProvider"])
+  try: S = session("DmlExecutionProvider" in onnxruntime.get_available_providers())
+  except Exception: S = session(False)
+  print("MASKS model on", S.get_providers()[0])
+  INP = S.get_inputs()[0]; SIZE = INP.shape[2] if isinstance(INP.shape[2], int) else 1024
 
-def alpha(img):
-    x = np.asarray(img.convert("RGB").resize((SIZE, SIZE), Image.BILINEAR), dtype=np.float32) / 255.0
-    out = np.clip(np.squeeze(S.run(None, {INP.name: x.transpose(2, 0, 1)[None]})[0]).astype(np.float32), 0.0, 1.0)
-    return Image.fromarray((out * 255).astype(np.uint8), "L").resize(img.size, Image.BILINEAR)
+  def alpha(img):
+      x = np.asarray(img.convert("RGB").resize((SIZE, SIZE), Image.BILINEAR), dtype=np.float32) / 255.0
+      out = np.clip(np.squeeze(S.run(None, {INP.name: x.transpose(2, 0, 1)[None]})[0]).astype(np.float32), 0.0, 1.0)
+      return Image.fromarray((out * 255).astype(np.uint8), "L").resize(img.size, Image.BILINEAR)
 
 os.makedirs(dst, exist_ok=True)
 names = sorted(n for n in os.listdir(src) if n.lower().endswith(".png"))

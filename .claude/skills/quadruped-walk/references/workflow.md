@@ -191,6 +191,9 @@ differs and fills the holes. A light backdrop needs neither.
 **Masks.** If BEN2 is on the machine (MenaProp's cut-out feature installs it), run `ref_masks.py` once and put
 `"masks"` in the calibration: it gives the outline itself, with no shadow, no holes and whole paws, at any backdrop.
 The thresholds above are the fallback, and each of them costs something (a sliver under the paws, an eaten toe).
+BEN3 (`ref_masks.py --ben3 <folder with ben3.py and ben3.pth>`, Hugging Face PramaLLC/BEN3, 464 MB; a Python with torch and
+transformers) gives the same outline (0.987 overlap with BEN2 on the monkey's rise clip) about seven times faster: 192 frames
+in 49 s with both passes, against BEN2's 1.4 frames a second. Download it only with the user's go-ahead.
 
 ## 6. Read the gait from the reference
 
