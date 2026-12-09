@@ -18,6 +18,14 @@ nc: "bunu 100 kere yapacağız". Every run adds what was learned here. Short, da
 
 ## Rules learned
 
+- 2026-12-09 (Metin) FUR BEHIND THE EARS AND ON THE CHEEKS (0.40.1), fox1 v15, two places the user circled. (1) The ear
+  bones' weights reach the skull (733 vertices at 2-50 % ear weight) and the ear's direction (up) stood the cards up there,
+  showing dark roots: an ear's own direction now counts only past 50 % ear weight, the rest runs back like the head.
+  (2) Tripo's sculpted cheek tufts are thin, mostly open sheets that stuck out of the coat seen from behind: groom.py
+  "tuck" pulls back head vertices thinner than 2 cm (ray straight in, or no hit: an open sheet) standing more than 6 mm
+  outside the body smoothed 25 times, to 4 mm (809 vertices). MEASURED on the side outline: head only, tail -0.9 %, body
+  +0.3 %; the same on the whole body (v13) took 6 % of the body and flattened the chest ruff, so it stays on the head.
+  23,311 cards; LODs 34,968 / 17,484 / 4,663 tris (99 / 98 / 97 % outline); Unity chase test unchanged (0.00 / 0.95 cm).
 - 2026-12-09 (Metin) A SOFTER COAT (0.40.0), on fox1 after the user asked three times: (1) normals 90 % the smoothed body
   normal (was 60), root/tip shade .90/1.02 (was .80/1.04), neighbour colour jitter .02 (was .05); (2) blunt tips
   (tip_round .5: the last triangle 30 % shorter and wider), clumps that do not meet (clump_gather .3, was .62), lift .16;

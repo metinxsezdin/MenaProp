@@ -42,6 +42,15 @@ measured against the one before in the same views. All are `groom.py` params (de
   0, tip 1) pixels are dropped in a fixed screen pattern. The silhouette ends in wisps instead of points. Off it is the
   plain opaque shader; on, the pixel discard may cost on phones (not measured). The scene builder and the lookdev switch it
   on (`-nofade` on the lookdev to compare).
+- **Behind the ears** the ear bones' weights reach onto the skull, and the ear's direction (up, toward its tip) pulled the
+  fur there upward: the cards stood up and showed their dark roots. `groom.py` uses an ear's own direction only where its
+  weight passes 50 %; below that the share runs back like the head's.
+- **Sculpted tufts in the body** (Tripo makes fur tufts in the mesh): a thin one stands out through the coat (fox1: the
+  cheek tufts, seen from behind). `groom.py` pulls them back first ("tuck": thinner than 2 cm by a ray straight in, or an
+  open sheet the ray goes out of, and more than 6 mm outside the body smoothed 25 times; pulled back to 4 mm). Only on the
+  head (`"tuck": {"bones": [...]}` for more): on the whole body it took 6 % of the body's outline and flattened the chest
+  ruff, whose sculpted volume the coat needs. `"tuck": {"on": false}` leaves the body alone. The rig file gets the tucked
+  body (with `--save`).
 - **Never flip the normal on the back face**, anywhere the cards are drawn. Unity: the shader does not. A three.js
   viewer (MenaProp's 3D view): DoubleSide flips it by default and the coat looks like broken glass; patch
   `normal_fragment_begin` for meshes named `Fur*`.

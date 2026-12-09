@@ -2,6 +2,15 @@
  "about": "What's new, newest first. Shown once after an update (the versions newer than settings.json whatsnew_seen); the version number in the top bar and the settings menu open it again. A tip's target is a CSS selector the Show me button points at; how says where to find it when it is not on the screen.",
  "versions": [
   {
+   "version": "0.40.1",
+   "tips": [
+    {
+     "title": "Fur behind the ears and on the cheeks",
+     "text": "Behind the ears the fur now runs back like the head's instead of standing up, and thin sculpted tufts of the model on the head (a fox's cheek tufts, say) are tucked under the coat before the cards go on, so they no longer stick out of it."
+    }
+   ]
+  },
+  {
    "version": "0.40.0",
    "tips": [
     {

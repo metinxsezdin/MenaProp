@@ -80,6 +80,38 @@ def smooth(x, n, unit=False):
 
 
 SN = smooth(N, 60, True)
+
+# ---- tuck thin flaps of the body back in. Tripo sculpts fur tufts into the mesh; a thin one stands out through the
+# cards (fox1: the cheek tufts, seen from behind). A flap is thinner than "thin" (a ray straight in, or no
+# hit at all: an open sheet) and stands more than "above" outside the body smoothed 25 times; it is pulled back to "keep"
+# above it. Only on the "bones" (default the head) and never the ears: the same on the whole body (fox1 v13/v14) flattened
+# the chest ruff and thinned the tail, whose sculpted volume the coat needs.
+TK = {"thin": .02, "above": .006, "keep": .004, "bones": ["head"]}; TK.update(P.get("tuck", {}))
+TUCKED = 0
+if TK.get("on", True):
+    _bv = BVHTree.FromPolygons(v.tolist(), F.tolist()); th = np.full(nv, 9.)
+    for i in range(nv):
+        h_ = _bv.ray_cast(Vector(v[i] - N[i] * 1e-4), Vector(-N[i]), .2)
+        if h_[0] is not None: th[i] = h_[3]
+    _ear = np.zeros(nv); _in = np.zeros(nv); _tot = np.zeros(nv)
+    for vx in me.vertices:
+        for g in vx.groups:
+            gn = body.vertex_groups[g.group].name; _tot[vx.index] += g.weight
+            if gn.startswith("ear_"): _ear[vx.index] += g.weight
+            if any(gn == b or gn.startswith(b + "_") for b in TK["bones"]): _in[vx.index] += g.weight
+    _ear /= np.maximum(_tot, 1e-9); _in /= np.maximum(_tot, 1e-9)
+    _vs = smooth(v.copy(), 25); _d = ((v - _vs) * SN).sum(1)
+    # no hit going in = an open sheet (a sculpted tuft is often one): thin as well (fox1: the cheek tufts were all open)
+    flap = (((th < TK["thin"]) | (th > 1)) & (_d > TK["above"]) & (_ear < .3) & (_in > .3)).astype(float)
+    fl = np.clip(smooth(flap[:, None], 2)[:, 0] * 2, 0, 1) * (_ear < .3)   # a little around them too, so no step is left
+    mv = SN * (np.maximum(_d - TK["keep"], 0) * fl)[:, None]
+    if fl.any():
+        v = v - mv; TUCKED = int((flap > 0).sum())
+        loc = (v - M[:3, 3]) @ np.linalg.inv(M[:3, :3]).T; me.vertices.foreach_set("co", loc.ravel()); me.update()
+        fn = np.cross(v[F[:, 1]] - v[F[:, 0]], v[F[:, 2]] - v[F[:, 0]]); N = np.zeros((nv, 3))
+        for k in range(3): np.add.at(N, F[:, k], fn)
+        N = norm(N); SN = smooth(N, 60, True)
+print("FUR tucked", TUCKED, "flap vertices")
 X, Y, Z = v.T
 
 # ---- skin weights -> regions and flow
@@ -107,11 +139,18 @@ Rn = {k: x / tot for k, x in Rs.items()}                       # shares that add
 rest = {b.name: (np.array(b.head_local), np.array(b.tail_local)) for b in rig.data.bones}
 RM = np.array(rig.matrix_world)
 D = np.zeros((nv, 3))
+# an ear's weights reach onto the skull around its base: there the fur must run back like the head's, not up toward the ear
+# tip (fox1: 733 vertices at 2-50 % ear weight; the cards stood up behind the ears and showed their dark roots). The ear's
+# own direction takes over only where the ear weight passes 50 %; below that its share follows the head.
+EARW = grp(lambda n: n.startswith("ear_")); EARF = ss(.5, .85, EARW)[:, None]
 for n, i in gi.items():
     if n not in rest: continue
     h, t = rest[n]; d = norm((t - h) @ RM[:3, :3].T)
     if n in ("hips", "spine_a", "spine_b", "spine_c", "head") or n.startswith("neck"):
         d = -d                                                 # trunk, neck and head fur runs toward the tail
+    if n.startswith("ear_") and "head" in rest:
+        hh, ht = rest["head"]; dh = -norm((ht - hh) @ RM[:3, :3].T)
+        D += W[:, i:i + 1] * (EARF * d + (1 - EARF) * dh); continue
     D += W[:, i:i + 1] * d
 dr = P.get("droop", {}); drp = sum(Rn[k] * float(dr.get(k, dflt)) for k, dflt in (("trunk", .45), ("neck", .3), ("tail", .15), ("chest", .5), ("belly", .2), ("head", .25)))
 D = norm(D) + (drp * (1 - abs(SN[:, 2])))[:, None] * np.array([0, 0, -1.])
@@ -336,6 +375,7 @@ def shot(name, dr, scale, tgt=None, sd=(.45, .55, .75)):
 hd = v[head > .5].mean(0) if (head > .5).any() else mid
 shot("q", (1, -.75, .3), size * 1.15); shot("side", (0, -1, 0), size * 1.1); shot("front", (1, 0, 0), size * .95); shot("back", (-1, 0, .25), size * .95, sd=(-.5, .5, .75))
 shot("head", (1, -.7, .15), size * .35, hd); shot("rim", (0, -1, .05), size * 1.1, sd=(.2, 1, .45))
+shot("nape", (-1, -.25, .55), size * .3, hd, sd=(-.3, .6, .75))      # behind the ears: where the ear flow meets the head
 fo.hide_render = True; go.hide_render = False; s.render.engine = "BLENDER_WORKBENCH"; s.display.shading.color_type = "MATERIAL"; mt.diffuse_color = (.35, .35, .37, 1)
 shot("guides", (1, -.75, .3), size * 1.15)
 go.hide_render = True; fo.hide_render = False; bpy.data.objects.remove(co); s.render.engine = "BLENDER_EEVEE"
@@ -345,8 +385,7 @@ for i, x in enumerate(norm(np.array([.45, .55, .75]))): sun.inputs[i].default_va
 def load(p):
     im = bpy.data.images.load(p); w, h = im.size; x = np.empty(w * h * 4, np.float32); im.pixels.foreach_get(x); bpy.data.images.remove(im)
     return x.reshape(h, w, 4)
-tiles = [load(os.path.join(OUT, "renders", "%s_%s.png" % (VER, k))) for k in ("q", "side", "front", "back", "head", "rim", "guides")]
-tiles.append(np.ones_like(tiles[0]))
+tiles = [load(os.path.join(OUT, "renders", "%s_%s.png" % (VER, k))) for k in ("q", "side", "front", "back", "head", "rim", "guides", "nape")]
 h, w = tiles[0].shape[:2]; sheet = np.ones((h * 4, w * 2, 4), np.float32)
 for i, t in enumerate(tiles):
     r, c = 3 - i // 2, i % 2; sheet[r * h:(r + 1) * h, c * w:(c + 1) * w] = t
@@ -358,7 +397,7 @@ me.materials.clear()
 for m in body_mats: me.materials.append(m)
 go.hide_set(True)
 rep = {"version": VER, "cards": len(V) // 7, "tris": int(len(TT)), "roots": len(keep), "clumps": len(big), "guides": len(gk),
-       "bare_vertices": int((bare > .5).sum()), "body_vertices": nv,
+       "bare_vertices": int((bare > .5).sum()), "body_vertices": nv, "tucked": TUCKED,
        "length_range": [round(float(L.min()), 4), round(float(L.max()), 4)],
        "regions": {k: int((Rn[k] > .5).sum()) for k in Rn}, "colours_from": CFROM, "params": P}
 json.dump(rep, open(os.path.join(OUT, "%s.json" % VER), "w"), indent=1)
