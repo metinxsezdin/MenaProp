@@ -1,12 +1,14 @@
 """A reference clip from MiniMax H3 running on this computer in ComfyUI (no credits). Plain Python, no packages.
 
   python h3_local.py start.png prompt.txt out.mp4 [--server http://127.0.0.1:8189] [--seconds 8] [--size 1280x704]
-                     [--seed 1] [--steps 4] [--lora <file>] [--mode r2v|fl2v]
+                     [--seed 1] [--steps 4] [--lora <file>] [--mode r2v|fl2v] [--ref-video clip.mp4 ...]
 
 r2v (default): the H3 reference model with the 4-step Turbo Fusion LoRA (lightx2v/Minimax-H3-Turbo-Fusion, the
 `pruned/` file to go with the pruned model), Euler, shift 12 / 3, 4 steps. The picture is reference <Picture 1>
 and is also pinned as the first and the last frame, so the animal starts and ends in its rest pose and a four-view
 layout holds. Write "<Picture 1>" in the prompt.
+--ref-video (r2v, up to three, 2-15 s, 24 fps): motion references, <Video 1>, <Video 2>... in the order given. Our own
+clip rendered from the side ("run like <Video 1>, but faster") shows the model our animal moving.
 fl2v: the first-last-frame model, no LoRA, res_multistep, 20 steps (2.5 times slower here, same kind of motion).
 
 Size must be a multiple of 32 (1280x704 for 720p); length is 24 fps, snapped to 17k + 5 frames (8 s = 192).
@@ -26,11 +28,13 @@ lora = opt("--lora", "minimax_h3_ref2v_turbo_fusion_4step_v1.0_lite_r32_pruned_c
 prompt = open(prompt_file, encoding="utf-8").read()
 if W % 32 or H % 32: sys.exit("H3 size must be a multiple of 32, e.g. 1280x704")
 
-# upload the picture
-boundary = uuid.uuid4().hex; name = "h3_" + uuid.uuid4().hex[:8] + ".png"
-body = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"image\"; filename=\"{name}\"\r\nContent-Type: image/png\r\n\r\n").encode() \
-    + open(image, "rb").read() + f"\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"overwrite\"\r\n\r\ntrue\r\n--{boundary}--\r\n".encode()
-up = json.load(urllib.request.urlopen(urllib.request.Request(server + "/upload/image", body, {"Content-Type": "multipart/form-data; boundary=" + boundary})))
+def upload(path, kind):
+    boundary = uuid.uuid4().hex; name = "h3_" + uuid.uuid4().hex[:8] + os.path.splitext(path)[1].lower()
+    body = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"image\"; filename=\"{name}\"\r\nContent-Type: {kind}\r\n\r\n").encode() \
+        + open(path, "rb").read() + f"\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"overwrite\"\r\n\r\ntrue\r\n--{boundary}--\r\n".encode()
+    return json.load(urllib.request.urlopen(urllib.request.Request(server + "/upload/image", body, {"Content-Type": "multipart/form-data; boundary=" + boundary})))["name"]
+up = {"name": upload(image, "image/png")}
+videos = [a[i + 1] for i, x in enumerate(a) if x == "--ref-video"][:3]
 
 g = {"2": {"class_type": "CLIPLoader", "inputs": {"clip_name": "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors", "type": "minimax", "device": "default"}},
      "3": {"class_type": "VAELoader", "inputs": {"vae_name": "minimax_h3_video_vae_fp16.safetensors"}},
@@ -52,6 +56,10 @@ if mode == "r2v":
               "6b": {"class_type": "MiniMaxH3AddGuide", "inputs": {"positive": ["6a", 0], "vae": ["3", 0], "latent": ["6a", 1], "image": ["5", 0], "frame_idx": 0}},
               "6": {"class_type": "MiniMaxH3AddGuide", "inputs": {"positive": ["6b", 0], "vae": ["3", 0], "latent": ["6a", 1], "image": ["5", 0], "frame_idx": -1}},
               "9": {"class_type": "KSamplerSelect", "inputs": {"sampler_name": "euler"}}})
+    for i, v in enumerate(videos):
+        g["v%d" % i] = {"class_type": "LoadVideo", "inputs": {"file": upload(v, "video/mp4")}}
+        g["vc%d" % i] = {"class_type": "GetVideoComponents", "inputs": {"video": ["v%d" % i, 0]}}
+        g["6a"]["inputs"]["ref_videos.ref_video_%d" % i] = ["vc%d" % i, 0]
 else:
     g.update({"1": {"class_type": "UNETLoader", "inputs": {"unet_name": "minimax_h3_fl2va_pruned_int8_convrot.safetensors", "weight_dtype": "default"}},
               "6": {"class_type": "MiniMaxH3ImageToVideo", "inputs": {"clip": ["2", 0], "vae": ["3", 0], "prompt": prompt, "width": W, "height": H, "length": n, "first_frame": ["5", 0], "last_frame": ["5", 0]}},
@@ -63,7 +71,7 @@ try:
     pid = json.load(urllib.request.urlopen(urllib.request.Request(server + "/prompt", json.dumps({"prompt": g}).encode(), {"Content-Type": "application/json"})))["prompt_id"]
 except urllib.error.HTTPError as e:
     sys.exit("H3 refused: " + e.read().decode("utf-8", "replace")[:1500])
-print("H3 queued", pid, mode, f"{W}x{H}", n, "frames", steps, "steps", flush=True)
+print("H3 queued", pid, mode, len(videos), "ref videos", f"{W}x{H}", n, "frames", steps, "steps", flush=True)
 while True:
     time.sleep(10); h = json.load(urllib.request.urlopen(server + "/history/" + pid))
     if pid in h: break

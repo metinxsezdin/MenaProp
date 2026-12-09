@@ -222,6 +222,11 @@ times. It is a `pose_clip.py` clip (`assets/clip_fox_gallop.json`), three cycles
    bone the wave of the one before it 0.05 of a cycle later; front paws 3.5 cm in towards the middle line, hind paws
    passing outside them when gathered.
 
+A canter between trot and gallop was tried as a reference first (see `model.md`, "More that held for the local
+clips"): the first clip was a level-back gallop with the gallop's footfalls and speed, and would not have bridged the
+trot and the gallop. The gate on the drop from the gallop (below, "changing between gaits at the right moment") had
+already removed most of the slide a canter was meant to fix.
+
 In Unity it is the third step of the `Gait` blend tree (0 walk, 1 trot, 2 gallop). The driver gallops beyond 10 hip
 heights when the target is nearly ahead. Half trot and half gallop is neither, so the change is short (0.2 s), and the
 TEMPO does the easing: it winds up from 0.55 in a second and slows to it again near the target. Without that the speed

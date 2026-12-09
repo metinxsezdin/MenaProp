@@ -80,7 +80,32 @@ first-last-frame model without a LoRA at 20 steps about 20 minutes; the 4-step a
 motion. The LoRA outside `pruned/` does not fit the pruned model: ComfyUI logs `ERROR lora ... adaln_proj ... shape`
 for 384 layers and still runs, so read the log. Write the action as a timeline (`[0s-1.5s] ...`); ask for what you
 want to see, in the picture's words ("a large clear gap of empty background between the paws and the ground"). A jump
-asked as "straight up" came out as rearing on the hind legs three times out of three.
+asked as "straight up" came out as rearing on the hind legs three times out of three (five of five, two prompts).
+
+More that held for the local clips (fox, December 2026):
+
+- **One view when the clip is for keys.** `scripts/side_render.py` renders the rest pose from the exact side at 1280x704:
+  four times the pixels of a four-view panel, and the side is all the keys are read from. Use the four views only
+  when the other angles are needed. A four-view panel used for keys must be flipped (the tools want the animal
+  facing left) and enlarged x2.
+- **Calibration is free** when the start picture is our own render: px per metre = image width / the camera's ortho
+  width (four-view panel: 640 / 5.6, x2 after enlarging = 228.6), nose and ground row from the first mask. The rest
+  pose then overlapped the first frame at 0.94 with no nudging.
+- **Our own clip as a motion reference.** `side_render.py clip.blend --frames 1 90` renders a baked clip from the side;
+  ffmpeg it to 24 fps and give it with `h3_local.py --ref-video` (`<Video 1>`). "The gait between the trot of
+  <Video 1> and the gallop of <Video 2>" shows the model this animal's own legs and proportions. Keep each reference
+  SHORT: two or three cycles, 39 frames (1.6 s). With 6.6 s and 4.8 s references ComfyUI died at the first step
+  ("CUDA error: an illegal memory access" in sage attention); it was restarted without `--use-sage-attention`.
+  Which of the two caused it is not known.
+- **Measure the gait before keying.** "Canter on the spot" (four views) gave a gallop with a level back: hind, hind,
+  front, front, then 3 frames in the air, the planted paws going back 0.25 m a frame (6 m/s), a stride every 0.5 s,
+  the same as our gallop. Only `refmatch.py paws` on the calibrated side panel showed it. A stricter prompt (single
+  side view, every beat spelled out, "the two hind paws never land together") gave a stride every 0.6 s; read its
+  footfalls the same way before using it. "Slow motion, half speed" gave neither a slower stride nor a clearer one.
+- **Frame-to-frame artefacts.** Legs on the same side merge and paws smear for a frame or two in fast strides; follow
+  each leg by its speed when keying, as with the gallop.
+- **The server can fall over**: a dead ComfyUI drops every queued job and the waiting `h3_local.py` exits with a
+  connection error. Start it again and queue the jobs again; nothing is saved halfway.
 
 ### Walk-cycle video prompt (image-to-video, start frame = the side image)
 

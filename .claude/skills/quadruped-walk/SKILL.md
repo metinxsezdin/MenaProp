@@ -57,7 +57,8 @@ when the user only wants the Unity side.
 1. **Reference clip.** A side-view walk cycle, animal facing left, plain backdrop, walking in place. If there is
    none, write prompts for one (`references/model.md` has the image and video prompts). Split it into frames.
    Once a rig exists, further clips come from MiniMax H3 running locally in ComfyUI with the 4-step Turbo Fusion
-   LoRA (`scripts/sheet4.py`, then `scripts/h3_local.py`; no credits).
+   LoRA (`scripts/side_render.py` or `scripts/sheet4.py` for the start picture, our own clips as `--ref-video`,
+   then `scripts/h3_local.py`; no credits).
 2. **Model.** Generate from the clip's first (standing) frame with Tripo image-to-model: Smart Mesh P2
    (`Nexus-v2.0-20260801`), quad, `face_limit` 25000, `symmetry` true. Paid: only with the user's go-ahead, and
    never retry a paid step on your own.
