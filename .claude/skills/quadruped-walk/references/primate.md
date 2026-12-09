@@ -1,0 +1,91 @@
+# Primates on all fours (monkey), and what differs from the fox
+
+The route is the same as for any quadruped (model, inspect, joints, rig, walk, match). This file is what the first
+monkey (Blue_Monkey, a macaque, December 2026) needed on top of it. The biped walk and the rise / drop between the two
+are not done yet; see "Not done yet" at the end.
+
+## Model
+
+- A macaque stands palmigrade: palms and soles flat on the ground, fingers forward. `inspect_mesh.py` then reports
+  9 ground contacts instead of 4; that is right for flat hands and feet.
+- Use the furless body, not the raw generated mesh: Tripo HD gave 1 M triangles and `inspect_mesh.py` did not finish in
+  6 minutes. The 60k body from the groom export (`Monkey_Body`) went through in seconds.
+
+## Joints (`build_rig.py`)
+
+Same bone names as the fox, so `walk.py`, `pose_clip.py`, the Unity scripts and MenaProp's character check work
+unchanged: `arm` = shoulder-blade top, shoulder, elbow, wrist, knuckles (MCP), fingertip; `leg` = hip, knee, ankle,
+ball (MTP), toe tip. The foot bone `leg_*_c` runs heel side to ball: plantigrade, not a hock.
+
+Where the joints went on the monkey (model units, the body is 2 long with the tail):
+
+| Joint | Monkey | Why |
+| --- | --- | --- |
+| Shoulder-blade top | `[0.34, 0.08, 1.18]` | On the back, not inside the chest |
+| Shoulder | `[0.52, 0.20, 0.99]` | First guess 0.88 was low: the upper arm came out 0.35 long against a 0.45 forearm. A macaque's upper arm is at least as long as its forearm. The bones drawn on the reference (`joints2d.py` + `refmatch.py bones`) showed it low in every frame |
+| Elbow | `[0.44, 0.21, 0.52]` | Between the point of the elbow (rear-most point of the arm, x 0.372 at z 0.51) and the crease in front; read off a slice of the arm, not by eye |
+| `elbow_tip` | `[0.372, 0.51]`, `elbow_r` 0.07 | On the point itself |
+
+Weight options the monkey needed (all optional; the fox and the lion are unchanged by them):
+
+- `arm_front` 0.08 (the fox's -0.05 left the front half of the monkey's upper arm out of the shoulder mask).
+- `elbow_blend` 0.05: upper arm / forearm split at the elbow, as `joint_blend` does at the wrist.
+- `arm_limit` `{"y_in": [0.10, 0.16], "x_back": [0.22, 0.32], "z_free": 0.68, "smooth": 8, "free_r": 0.11}`.
+- `shoulder_helper` `{"r": 0.26, "share": 0.5, "amount": 1.0}` (adds `arm_*_delt`, 34 bones).
+
+Two fixed numbers inside `build_rig.py` were the fox's and are now scaled (same result on fox and lion): the band in
+which the upper arm keeps its skin grows with the upper arm's length, and the shoulder-blade mask follows the blade's top
+joint instead of the fox's withers height. Without these the monkey's upper arm left its top half to the chest and the
+shoulder blade had no skin at all.
+
+### Bone heat fails: weight a proxy and transfer
+
+Bone heat weighted 0 of 30k vertices on the monkey body (37 open edges, 71 non-manifold; filling the holes was not
+enough). What worked:
+
+1. A watertight proxy: voxel remesh 0.007, decimate 0.35 (about 50k vertices), saved as the `mesh.blend` that
+   `build_rig.py` reads.
+2. `build_rig.py` on the proxy (every clean-up runs there).
+3. Data Transfer of all vertex groups from proxy to the real body (`POLYINTERP_NEAREST`), limit 4, normalise, parent
+   to the armature.
+4. Weight smoothing on the real body only around the armpit and shoulder (12 passes, vertex-selection mask). The proxy
+   closes the narrow gap between arm and chest, so the inside of the arm comes over with chest weight and jitter; on
+   the real mesh arm and chest are separate surfaces again and the smoothing does not mix them.
+
+These steps are scripts in the test folder, not yet in `scripts/`.
+
+## The walk (`walk.py`)
+
+Measured on a locally generated reference (H3, no own clip given as `--ref-video`) with BEN2 masks, `refmatch.py paws`
+and Track-On-R points:
+
+- Cycle 28 frames at 24 fps (1.17 s): `cycle_frames` 35 at 30 fps. Duty: hands about 0.5-0.6, feet 0.66.
+- Footfall order: the generated monkey walked a LATERAL sequence (hind foot, then the hand on the same side 0.19 of
+  a cycle later), although real macaques walk a diagonal one (limb phase about 0.7). The outline cannot tell the two
+  apart: the overlap was 0.79 either way. The tracked points showed the near arm 26 cm off, half a cycle out. Match
+  the reference, or generate a new one if the diagonal sequence is wanted.
+- Long strides: `speed` 1.45 per cycle, hands land as far forward as the nose.
+- `body_x` -0.05: the tracked points put trunk, head and tail 5 cm behind ours; after it they sat 2-3 cm away.
+- Hands lift off by bending at the wrist (the hand hangs, palm back) while the arm stays fairly straight: stance end
+  60 degrees, swing keys from 60 through 95 back to 0, `toe_up` 40 for the fingers. Feet roll heel to toe: hind
+  `toe_up` 4 (toes stay flat on the ground while the heel rises), toes curl in the swing.
+- `elbow_out` and `scap_slide` (workflow.md, section 7) to keep the elbow under the shoulder and to bring the shoulder
+  itself forward with the reach. The monkey: `elbow_out` 30 degrees around lift-off and 25 late in the swing,
+  `scap_slide` 0.10, `duty_arm` 0.49, `off_arm` -0.10, `reach` 0.5 (0.8 overshot the wrist target by 3-5 cm).
+
+Still open on the walk: the shoulder joint travels 27 cm per cycle (blade slide plus swing); with less slide the hand
+cannot reach where the reference lands it. At lift-off the wrist is still 16 cm behind the shoulder, so the elbow sits
+further back than in the reference for a few frames.
+
+## Look at the shoulder up close
+
+The overlap number and the tracked points both said the shoulder was fine while the user saw a web under the armpit,
+a creased chest and a blotchy inner biceps. Render the shoulder close (side, three-quarter, and from the front-left
+low, which shows the inside of the arm) at the frames where the arm is furthest forward and furthest back, and colour
+each bone's weight on its own (a heat map per bone). Each fault above showed in one of those pictures first.
+
+## Not done yet
+
+Biped walk, rise and drop clips; a quadrupedal run; Unity (`QuadrupedRig` counts a hand as planted when it is at its
+lowest of the last 2.5 s, so a hand held up while standing would lock in the air; the helper bone `arm_*_delt` is
+keyed in the clip and does not follow run-time corrections).

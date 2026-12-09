@@ -196,6 +196,14 @@ for f in range(1, N + 1):
     set_rot("spine_c", f, (Z, 0.55 * yaw_s), (X, 0.6 * roll_s))
     for side in ("left", "right"):
         set_rot(f"arm_{side}_shoulder", f, (Y, P["scap_amp"] * C(t, touchdown(f"arm_{side}") + 0.5) + P["scap_off"]))
+        # "scap_slide" (metres, optional): the shoulder blade also SLIDES along the ribs, forward as the arm reaches and back
+        # as it pushes, carrying the shoulder joint with it (a primate's blade travels several cm; a rotation alone keeps
+        # the joint in place and only the arm swings: "you moved the arm forward, not the shoulder"). Peaks at touch-down
+        # plus "scap_slide_phase" (share of the cycle). The arm is not connected to the spine, so the joint moves freely.
+        if P.get("scap_slide"):
+            pb = rig.pose.bones[f"arm_{side}_shoulder"]
+            fwd = P["scap_slide"] * -C(t, touchdown(f"arm_{side}") + 0.5 + P.get("scap_slide_phase", 0.0))
+            pb.location = pb.bone.matrix_local.to_3x3().inverted() @ Vector((fwd, 0, 0.25 * abs(fwd))); pb.keyframe_insert("location", frame=f)
     nod = P["nod"] * C(t, touchdown("arm_left") + 0.10, 2)
     for nm in NECK:                                      # a neck in several bones shares the angles
         set_rot(nm, f, (Y, (P["neck"] + nod - 0.5 * pitch) / len(NECK)), (Z, -0.65 * yaw_s / len(NECK)), (X, -0.6 * roll_s / len(NECK)))
@@ -223,12 +231,68 @@ if P.get("head_z") is not None:
             for nm in NECK:
                 nb = rig.pose.bones[nm]; nb.rotation_quaternion = nb.rotation_quaternion @ local_q(nb, Y, d / len(NECK)); nb.keyframe_insert("rotation_quaternion", frame=f)
 
+# "elbow_out" (fore only, optional): [[u, degrees], ...], u = share of the cycle after the paw's touch-down. The two-bone
+# IK has no pole, so it always bends the arm in the side plane and the elbow goes straight back whenever the wrist comes
+# closer to the shoulder. A monkey's elbow turns OUT instead as the hand lifts and hangs (in a side view the forearm then
+# looks short and the elbow stays under the shoulder): on our clip the elbow was 8-15 cm behind the reference's for six
+# frames after every lift-off. This turns the bend plane about the shoulder-wrist line by that angle (0 = back, as
+# without it, 90 = straight out); the wrist stays where it was. Without the key nothing changes.
+poles = []
+if P["fore"].get("elbow_out"):
+    EO = P["fore"]["elbow_out"]
+    for limb in ("arm_left", "arm_right"):
+        sgn = 1 if limb.endswith("left") else -1
+        pb_b = rig.pose.bones[FOOT[limb]].parent; pb_a = pb_b.parent
+        ik = [k for k in pb_b.constraints if k.type == "IK"][0]
+        pole = bpy.data.objects.new("pole_" + limb, None); scn.collection.objects.link(pole); poles.append(pole)
+        def place(f, deg, key):
+            scn.frame_set(f); bpy.context.view_layer.update()
+            S = rig.matrix_world @ pb_a.head; W = joint[limb][0].matrix_world.translation.copy()
+            a = (W - S).normalized(); back = Vector((-1, 0, 0)); b0 = (back - a * back.dot(a)).normalized()
+            o0 = Vector((0, sgn, 0)); o0 = (o0 - a * o0.dot(a) - b0 * o0.dot(b0)).normalized()
+            r = math.radians(deg); pole.location = (S + W) / 2 + (b0 * math.cos(r) + o0 * math.sin(r)) * 1.0
+            if key: pole.keyframe_insert("location", frame=f)
+        # calibrate on the frame where the arm is bent most: on a nearly straight arm the bend plane is undefined
+        def reach(f):
+            scn.frame_set(f); bpy.context.view_layer.update()
+            return ((rig.matrix_world @ pb_a.head) - joint[limb][0].matrix_world.translation).length
+        fc = min(range(1, N + 1), key=reach)
+        scn.frame_set(fc); bpy.context.view_layer.update(); E0 = (rig.matrix_world @ pb_b.head).copy()
+        place(fc, 0.0, False); ik.pole_target = pole; best = None
+        for ang in (0.0, 90.0, -90.0, 180.0):                    # the pole angle depends on the bone's roll: pick the one
+            ik.pole_angle = math.radians(ang); bpy.context.view_layer.update()   # that reproduces the no-pole elbow at 0
+            d = ((rig.matrix_world @ pb_b.head) - E0).length
+            if best is None or d < best[0]: best = (d, ang)
+        ik.pole_angle = math.radians(best[1])
+        print("WALK elbow_out %s: pole angle %d, elbow %.4f m from the no-pole solution at 0 degrees" % (limb, best[1], best[0]))
+        for f in range(1, N + 1):
+            u = ((f - 1) / T - touchdown(limb)) % 1.0
+            place(f, curve(EO, u), True)
+
 scn.frame_start, scn.frame_end = 1, N
 bpy.ops.object.select_all(action="DESELECT"); rig.select_set(True); bpy.context.view_layer.objects.active = rig
 bpy.ops.object.mode_set(mode="POSE"); bpy.ops.pose.select_all(action="SELECT")
 bpy.ops.nla.bake(frame_start=1, frame_end=N, only_selected=True, visual_keying=True, clear_constraints=True, use_current_action=True, bake_types={"POSE"})
 bpy.ops.object.mode_set(mode="OBJECT")
 for e, _ in list(ball.values()) + list(joint.values()): bpy.data.objects.remove(e)
+for e in poles: bpy.data.objects.remove(e)
+# A pole that turns the bend plane also turns the upper arm about its own length (monkey: up to 43 degrees). The shoulder's
+# skin is shared with the chest, so that twist shears it ("the inside of the biceps looks strange"). Take the twist off the
+# upper arm and hand it to the forearm (which turns along its length anyway): the arm points the same way, the wrist stays.
+if poles:
+    import mathutils
+    for f in range(1, N + 1):
+        scn.frame_set(f); bpy.context.view_layer.update()
+        for limb in ("arm_left", "arm_right"):
+            pb_b = rig.pose.bones[FOOT[limb]].parent; pb_a = pb_b.parent
+            Mb = pb_b.matrix.copy()                                         # forearm in armature space, to restore
+            q = pb_a.rotation_quaternion.copy(); swing, tw = q.to_swing_twist("Y")
+            pb_a.rotation_quaternion = swing; bpy.context.view_layer.update()
+            pb_b.matrix = Mb; bpy.context.view_layer.update()
+            pb_a.keyframe_insert("rotation_quaternion", frame=f); pb_b.keyframe_insert("rotation_quaternion", frame=f)
+            hd = rig.pose.bones.get(limb + "_delt")                          # build_rig.py "shoulder_helper": half the upper arm's turn
+            if hd: hd.rotation_quaternion = Quaternion().slerp(pb_a.rotation_quaternion, rig.get("delt_share", 0.5)); hd.keyframe_insert("rotation_quaternion", frame=f)
+    print("WALK elbow_out: upper-arm twist moved to the forearm")
 rig.animation_data.action.name = "Walk"
 
 miss_b = miss_j = 0.0

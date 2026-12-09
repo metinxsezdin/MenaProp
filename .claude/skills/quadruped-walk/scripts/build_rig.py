@@ -94,7 +94,12 @@ for v in me.vertices:
             if f"_{other}_" in n: give(n, 0.0, "spine_c" if n.startswith("arm") else "hips")
     k = 0.45 * ss(x, ST[0] - 0.17, ST[0] - 0.09) * (1 - ss(x, SH[0] - 0.03, SH[0] + 0.05)) * ss(z, SH[2] - 0.05, SH[2] + 0.03) * (1 - ss(z, ST[2], ST[2] + 0.08)) * ss(ay, 0.09, 0.15)
     give(f"arm_{side}_shoulder", k, "spine_c")
-    k = (1 - ss(z, EL[2] + 0.04, EL[2] + 0.18)) * (1 - ss(x, SH[0] + 0.04, SH[0] + 0.11)) * ss(ay, 0.04, 0.09)
+    # the upper arm keeps its skin up to most of the way to the shoulder. The band was fixed at 4-18 cm above the elbow,
+    # which is nearly up to the shoulder on the fox (upper arm 0.21) and the lion (0.13), but on the monkey (0.46) gave the
+    # top half of the arm's skin to the chest: the arm moved out of a frozen sleeve and a web opened under the armpit.
+    # So the band grows with the upper arm (0.19 and 0.86 of it), never below the old values (fox and lion unchanged).
+    UA = max(0.0, SH[2] - EL[2])
+    k = (1 - ss(z, EL[2] + max(0.04, 0.19 * UA), EL[2] + max(0.18, 0.86 * UA))) * (1 - ss(x, SH[0] + 0.04, SH[0] + 0.11)) * ss(ay, 0.04, 0.09)
     give(f"arm_{side}_a", k, "spine_c")
     give(f"arm_{side}_b", 1 - ss(z, EL[2] + 0.02, EL[2] + 0.10), "spine_c")
     k = (1 - ss(z, HIP[2] - 0.06, HIP[2] + 0.06)) * (1 - ss(x, KN[0] + 0.07, KN[0] + 0.17)) * ss(ay, 0.03, 0.08)
@@ -115,7 +120,9 @@ if J.get("arm_masks"):
         x, y, z = v.co; ay = abs(y); side = "left" if y > 0 else "right"
         soft = J.get('mask_soft')
         Ma = (0.7 if soft else 0.8) * ss(ay, 0.07 if soft else 0.09, 0.16 if soft else 0.15) * (1 - ss(d2(x, z, SH, EL), 0.03 if soft else 0.05, 0.24 if soft else 0.19)) * (1 - ss(x, SH[0] + J.get('arm_front', 0.03), SH[0] + J.get('arm_front', 0.03) + 0.07)) * ss(z, EL[2] - 0.06, EL[2])
-        Ms = 0.45 * ss(ay, 0.07, 0.13) * (1 - ss(d2(x, z, ST, SH), 0.05, 0.17)) * (1 - ss(z, 0.86, 0.93)) * (1 - ss(x, SH[0] - 0.02, SH[0] + 0.06))
+        # the top of the shoulder-blade mask was a fixed height (0.86-0.93, the fox's withers); a taller animal (monkey: blade
+        # top at 1.18) got no blade weight at all. It now follows the blade's top joint, never below the old values.
+        Ms = 0.45 * ss(ay, 0.07, 0.13) * (1 - ss(d2(x, z, ST, SH), 0.05, 0.17)) * (1 - ss(z, max(0.86, ST[2] - 0.04), max(0.93, ST[2] + 0.03))) * (1 - ss(x, SH[0] - 0.02, SH[0] + 0.06))
         Mb = 0.0
         if J.get("elbow_tip"):       # the point of the elbow is part of the forearm bone (ulna): it must swing with the forearm
             et = J["elbow_tip"]; er = J.get('elbow_r', 0.13); Mb = J.get('elbow_w', 0.6) * ss(ay, 0.05, 0.10) * (1 - ss(((x - et[0]) ** 2 + (z - et[1]) ** 2) ** 0.5, 0.02, er))
@@ -190,6 +197,119 @@ if J.get("joint_blend"):
                 t = ss((v.co - jn).dot(n), -h, h)
                 gb.add([v.index], tot * (1 - t), "REPLACE"); gc.add([v.index], tot * t, "REPLACE")
     print("RIG joint blend", h)
+# --- "elbow_blend": 0.05 (metres, optional): the same re-split for the upper arm / forearm at the elbow. Without it the two
+#     bones' weights fade into each other over the whole smoothing distance; on the monkey (arm 0.9 long, elbow bent 90
+#     degrees whenever a hand lifts) the elbow then turned into a soft hose with a spike behind. A wider band than the
+#     wrist's, because the elbow has muscle round it. The point of the elbow ("elbow_tip") stays with the forearm.
+if J.get("elbow_blend"):
+    h = float(J["elbow_blend"]); et = J.get("elbow_tip"); er = J.get("elbow_r", 0.13)
+    for side, sgn in (("left", 1), ("right", -1)):
+        up, jn, dn = (Vector((q[0], q[1] * sgn, q[2])) for q in (J["arm"][1], J["arm"][2], J["arm"][3]))
+        n = ((jn - up).normalized() + (dn - jn).normalized()).normalized()
+        ga, gb = lion.vertex_groups[f"arm_{side}_a"], lion.vertex_groups[f"arm_{side}_b"]
+        for v in me.vertices:
+            w = {g.group: g.weight for g in v.groups}; tot = w.get(ga.index, 0.0) + w.get(gb.index, 0.0)
+            if tot < 0.05 or (v.co - jn).length > 0.25 or v.co.y * sgn < 0.03: continue
+            t = ss((v.co - jn).dot(n), -h, h)
+            if et: t = max(t, ss(-(((v.co.x - et[0]) ** 2 + (v.co.z - et[1]) ** 2) ** 0.5), -er, -0.02))
+            ga.add([v.index], tot * (1 - t), "REPLACE"); gb.add([v.index], tot * t, "REPLACE")
+    print("RIG elbow blend", h)
+# --- "arm_limit" (optional): {"y_in": [0.10, 0.15], "x_back": [0.28, 0.36], "smooth": 6}. Keeps the upper arm's weight on
+#     the arm: it fades out towards the middle of the chest (|y| below y_in) and behind the arm onto the ribs (x below
+#     x_back); what it gives up goes to spine_c. Then the arm / chest and blade / chest shares are averaged with their
+#     neighbours "smooth" times inside the shoulder region (the transfer from a heat proxy leaves ragged edges). On the
+#     monkey the left upper arm held a strip down the breastbone and a lobe on the ribs: the chest creased when the arm
+#     reached forward.
+if J.get("arm_limit"):
+    AL = J["arm_limit"]; yi, xb = AL.get("y_in", [0.10, 0.15]), AL.get("x_back", [0.28, 0.36]); SHx, SHz, ELz = J["arm"][1][0], J["arm"][1][2], J["arm"][2][2]
+    gs = lion.vertex_groups["spine_c"]; nb = {}
+    for e in me.edges:
+        a_, b_ = e.vertices; nb.setdefault(a_, []).append(b_); nb.setdefault(b_, []).append(a_)
+    region = [v.index for v in me.vertices if abs(v.co.x - SHx) < 0.45 and v.co.z > ELz - 0.02]
+    moved = 0
+    for side in ("left", "right"):
+        sgn = 1 if side == "left" else -1
+        ga, gsh = lion.vertex_groups[f"arm_{side}_a"], lion.vertex_groups[f"arm_{side}_shoulder"]
+        def wt(g, i):
+            try: return g.weight(i)
+            except RuntimeError: return 0.0
+        zf = AL.get("z_free", ELz + 0.1)                     # below this (the armpit) the arm hangs free: no limit there
+        # ... and there it is ALL arm: trunk weight on the free part of the arm (within "free_r" of the upper-arm bone,
+        # below the armpit) goes to the upper arm. On the monkey the inside of the biceps kept 10-15 % spine_c and was
+        # pulled towards the chest whenever the arm moved.
+        if AL.get("free_r"):
+            Sh = Vector((J["arm"][1][0], J["arm"][1][1] * sgn, J["arm"][1][2])); El = Vector((J["arm"][2][0], J["arm"][2][1] * sgn, J["arm"][2][2]))
+            TR = [lion.vertex_groups[n] for n in ("spine_c", "spine_b", "neck") if n in lion.vertex_groups]
+            for i in region:
+                v = me.vertices[i]
+                if v.co.z >= zf or v.co.y * sgn <= 0: continue
+                ab = El - Sh; tt = max(0.0, min(1.0, (v.co - Sh).dot(ab) / ab.length_squared))
+                d = (v.co - (Sh + ab * tt)).length; f = 1 - ss(d, AL["free_r"] * 0.8, AL["free_r"])
+                if f <= 0: continue
+                f *= ss(zf - v.co.z, 0.0, 0.04)              # blend in over 4 cm below the armpit
+                tw = sum(wt(g, i) for g in TR)
+                if tw <= 1e-4: continue
+                for g in TR: g.add([i], wt(g, i) * (1 - f), "REPLACE")
+                ga.add([i], wt(ga, i) + tw * f, "REPLACE")
+        for i in region:
+            v = me.vertices[i]
+            w = wt(ga, i)
+            if w <= 0 or v.co.z < zf: continue
+            # signed: a vertex just across the middle line (|y| < 3 cm is not cleaned above) loses this side's arm entirely
+            keep = ss(v.co.y * sgn, yi[0], yi[1]) * ss(v.co.x, xb[0], xb[1])
+            if keep < 0.999:
+                ga.add([i], w * keep, "REPLACE"); gs.add([i], wt(gs, i) + w * (1 - keep), "REPLACE"); moved += 1
+        for g in (ga, gsh):                                   # average each pair's split over the neighbours
+            for _ in range(int(AL.get("smooth", 6))):
+                share = {}
+                for i in region:
+                    if me.vertices[i].co.y * sgn <= 0: continue
+                    t = wt(g, i) + wt(gs, i)
+                    share[i] = (wt(g, i) / t, t) if t > 1e-4 else None
+                for i, s in share.items():
+                    if s is None: continue
+                    ns = [share[j][0] for j in nb.get(i, []) if share.get(j)]
+                    if not ns: continue
+                    r = 0.5 * s[0] + 0.5 * sum(ns) / len(ns)
+                    g.add([i], s[1] * r, "REPLACE"); gs.add([i], s[1] * (1 - r), "REPLACE")
+    print("RIG arm_limit: %d vertices gave upper-arm weight back to the chest" % moved)
+# --- "shoulder_helper" (optional): {"r": 0.20, "share": 0.5, "amount": 0.8}. A helper bone per shoulder, arm_<side>_delt:
+#     same head, direction and roll as the upper arm, child of the shoulder blade, turned "share" of the upper arm's turn by
+#     a Copy Rotation constraint (the clip scripts bake it, so the FBX carries plain keys). Within "r" of the shoulder joint
+#     the skin that is shared between upper arm and chest / blade gives "amount" of the shared part to the helper. The blend
+#     zone then turns half way as a bone instead of being a straight mix of two bones, which collapses and creases: on the
+#     monkey the front of the shoulder and the inside of the biceps went blotchy whenever the arm swung out.
+HELP = {}
+if J.get("shoulder_helper"):
+    SHH = J["shoulder_helper"] if isinstance(J["shoulder_helper"], dict) else {}
+    r_h, share_h, amt_h = SHH.get("r", 0.20), SHH.get("share", 0.5), SHH.get("amount", 0.8)
+    bpy.context.view_layer.objects.active = rig; bpy.ops.object.mode_set(mode="EDIT")
+    for side in ("left", "right"):
+        ua = arm.edit_bones[f"arm_{side}_a"]; e = arm.edit_bones.new(f"arm_{side}_delt")
+        e.head = ua.head.copy(); e.tail = ua.head + (ua.tail - ua.head) * 0.5; e.roll = ua.roll; e.parent = arm.edit_bones[f"arm_{side}_shoulder"]; e.use_connect = False
+    bpy.ops.object.mode_set(mode="OBJECT")
+    for side in ("left", "right"):
+        c = rig.pose.bones[f"arm_{side}_delt"].constraints.new("COPY_ROTATION"); c.target = rig; c.subtarget = f"arm_{side}_a"
+        c.target_space = c.owner_space = "LOCAL"; c.influence = share_h; c.name = "half_arm"
+    nh = 0
+    for side, sgn in (("left", 1), ("right", -1)):
+        Sh = Vector((J["arm"][1][0], J["arm"][1][1] * sgn, J["arm"][1][2]))
+        gd = lion.vertex_groups.new(name=f"arm_{side}_delt"); ga = lion.vertex_groups[f"arm_{side}_a"]
+        GB = [lion.vertex_groups[n] for n in ("spine_c", f"arm_{side}_shoulder", "neck") if n in lion.vertex_groups]
+        for v in me.vertices:
+            if v.co.y * sgn <= 0: continue
+            k = amt_h * (1 - ss((v.co - Sh).length, 0.6 * r_h, r_h))
+            if k <= 0: continue
+            w = {g.group: g.weight for g in v.groups}; wa = w.get(ga.index, 0.0); wb = sum(w.get(g.index, 0.0) for g in GB)
+            t = 2 * min(wa, wb) * k                          # the shared part, taken equally from both sides
+            if t < 1e-3: continue
+            ga.add([v.index], wa - t / 2, "REPLACE")
+            for g in GB:
+                x = w.get(g.index, 0.0)
+                if x > 0: g.add([v.index], x - (t / 2) * x / wb, "REPLACE")
+            gd.add([v.index], t, "REPLACE"); nh += 1
+    rig["delt_share"] = share_h
+    print("RIG shoulder helper: %d vertices share the shoulder with arm_*_delt" % nh)
 # --- "trunk_split": 0.09 and "tail_split": 0.05 (metres, half the blend at each joint): whatever weight a vertex has on the
 #     trunk bones together (hips, spine_a, b, c) is shared out again by where it lies ALONG the body, and the same for the
 #     five tail bones along the tail. Bone heat shares by distance to the bone, and the spine runs along the back: the belly,
@@ -294,7 +414,7 @@ if J.get("skull_rigid", True):
     band = [v.index for v in me.vertices if -blend - 0.05 < (v.co - jn).dot(nrm) + back < 0.0]
     spatial_avg(band, 0.05, 2); cnt = harden()
     print("RIG skull rigid:", cnt, "vertices follow the head bone alone")
-lr = 0; dom = {}
+lr = 0; dom = {}; N = {g.index: g.name for g in lion.vertex_groups}      # groups added since (shoulder helper)
 for v in me.vertices:
     ns = [N[g.group] for g in v.groups if g.weight > 0.05]
     if any("_left_" in n for n in ns) and any("_right_" in n for n in ns): lr += 1

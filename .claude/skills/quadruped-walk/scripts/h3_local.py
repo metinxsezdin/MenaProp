@@ -1,7 +1,9 @@
 """A reference clip from MiniMax H3 running on this computer in ComfyUI (no credits). Plain Python, no packages.
 
   python h3_local.py start.png prompt.txt out.mp4 [--server http://127.0.0.1:8189] [--seconds 8] [--size 1280x704]
-                     [--seed 1] [--steps 4] [--lora <file>] [--mode r2v|fl2v] [--ref-video clip.mp4 ...] [--free]
+                     [--seed 1] [--steps 4] [--lora <file>] [--mode r2v|fl2v] [--ref-video clip.mp4 ...] [--keep-models]
+
+When the clip is saved it asks ComfyUI to unload its models and free the GPU (--keep-models: leave them loaded).
 
 r2v (default): the H3 reference model with the 4-step Turbo Fusion LoRA (lightx2v/Minimax-H3-Turbo-Fusion, the
 `pruned/` file to go with the pruned model), Euler, shift 12 / 3, 4 steps. The picture is reference <Picture 1>
@@ -9,9 +11,9 @@ and is also pinned as the first and the last frame, so the animal starts and end
 layout holds. Write "<Picture 1>" in the prompt.
 --ref-video (r2v, up to three, 2-15 s, 24 fps): motion references, <Video 1>, <Video 2>... in the order given. Our own
 clip rendered from the side ("run like <Video 1>, but faster") shows the model our animal moving.
---free: afterwards ComfyUI lets go of the models. It keeps about 11 GB on the card otherwise, and BEN2 (ref_masks.py)
-on the same card then made a mask every few seconds instead of 1.5 a second. Leave it off between H3 runs (reloading
-the models costs time).
+Freeing: ComfyUI keeps about 11 GB on the card otherwise, and BEN2 (ref_masks.py) on the same card then made a mask
+every few seconds instead of 1.5 a second. --keep-models between H3 runs of a batch (reloading the models costs time);
+--free is still accepted (it is the default now).
 fl2v: the first-last-frame model, no LoRA, res_multistep, 20 steps (2.5 times slower here, same kind of motion).
 
 Size must be a multiple of 32 (1280x704 for 720p); length is 24 fps, snapped to 17k + 5 frames (8 s = 192).
@@ -85,6 +87,11 @@ f = h[pid]["outputs"]["15"]["images"][0]
 q = urllib.parse.urlencode({"filename": f["filename"], "subfolder": f["subfolder"], "type": f["type"]})
 os.makedirs(os.path.dirname(out), exist_ok=True); open(out, "wb").write(urllib.request.urlopen(server + "/view?" + q).read())
 print("H3 done", out, round(time.time() - t0), "s")
-if "--free" in a:
-    urllib.request.urlopen(urllib.request.Request(server + "/free", json.dumps({"unload_models": True, "free_memory": True}).encode(), {"Content-Type": "application/json"}))
-    print("H3 models unloaded")
+# Empty the GPU when done: the H3 models otherwise stay in VRAM and the next GPU job (BEN2 masks, Blender) crawls
+# (BEN2 ran at a frame every ~10 s next to them, 1.3 frames a second after). --keep-models skips it, for a batch of clips.
+if "--keep-models" not in a:
+    try:
+        urllib.request.urlopen(urllib.request.Request(server + "/free", json.dumps({"unload_models": True, "free_memory": True}).encode(), {"Content-Type": "application/json"}), timeout=30)
+        print("H3 GPU freed (ComfyUI models unloaded)")
+    except Exception as e:
+        print("H3 could not free the GPU:", e)

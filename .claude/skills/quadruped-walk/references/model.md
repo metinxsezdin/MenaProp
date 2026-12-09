@@ -91,7 +91,9 @@ More that held for the local clips (fox, December 2026):
 - **Calibration is free** when the start picture is our own render: px per metre = image width / the camera's ortho
   width (four-view panel: 640 / 5.6, x2 after enlarging = 228.6), nose and ground row from the first mask. The rest
   pose then overlapped the first frame at 0.94 with no nudging.
-- **Our own clip as a motion reference.** `side_render.py clip.blend --frames 1 90` renders a baked clip from the side;
+- **A reference to match against must NOT be given our own clip** (user, December 2026): the model then copies our motion and matching against it proves nothing. Prompt and start picture only. The monkey's walk generated that way showed what ours had wrong (stride half as long, hands landing far ahead); the one made from our clip looked like ours.
+- **`h3_local.py` frees the GPU when the clip is saved** (ComfyUI unloads its models). With the H3 models still in VRAM, BEN2 masks ran at a frame every ~10 s instead of 1.3 frames a second. `--keep-models` skips it for a batch of clips.
+- **Our own clip as a motion reference** (only for a NEW motion, never for a reference to match against). `side_render.py clip.blend --frames 1 90` renders a baked clip from the side;
   ffmpeg it to 24 fps and give it with `h3_local.py --ref-video` (`<Video 1>`). "The gait between the trot of
   <Video 1> and the gallop of <Video 2>" shows the model this animal's own legs and proportions. Keep each reference
   SHORT: two or three cycles, 39 frames (1.6 s). With 6.6 s and 4.8 s references ComfyUI died at the first step
@@ -109,7 +111,7 @@ More that held for the local clips (fox, December 2026):
   (0.63 s), planted paws back 0.17 m a frame (4 m/s). The gallop's order at two thirds of its speed. Usable as a step
   in speed between trot (1.2 m/s in the game) and gallop (5.7), not as a bridge between their footfalls.
 - **Free the card before masks.** ComfyUI keeps the H3 models on the GPU after a job (11 of 12 GB). BEN2 on the same
-  card then made a mask every few seconds; after `POST /free` (`h3_local.py --free` does it) 1.5 a second, a 192-frame
+  card then made a mask every few seconds; after `POST /free` (`h3_local.py` does it by default now) 1.5 a second, a 192-frame
   clip in about two minutes.
 - **Frame-to-frame artefacts.** Legs on the same side merge and paws smear for a frame or two in fast strides; follow
   each leg by its speed when keying, as with the gallop.

@@ -93,6 +93,40 @@ fade into the paw bone's over 12 cm of a leg that is 4 cm thick, and a wrist fol
 into a curved hose. This re-splits the two bones' weight by distance from the joint itself, over +- that many metres.
 Walk and trot scores do not change with it; any action that folds a leg needs it.
 
+For a long arm that swings wide (primates; `references/primate.md` has the monkey's values). All optional, and a rig
+built without them is the same as before:
+
+- `elbow_blend` (`0.05`): the same re-split at the elbow, between upper arm and forearm. `elbow_tip` stays with the
+  forearm. Without it the bent elbow went soft with a spike behind.
+- `arm_limit` (`{"y_in": [a, b], "x_back": [a, b], "z_free": z, "smooth": n, "free_r": r}`): above the armpit (`z_free`)
+  the upper arm's weight fades out towards the middle of the chest (`y_in`, signed, so a vertex just across the middle
+  line loses this side's arm) and behind the arm onto the ribs (`x_back`); below it, within `free_r` of the upper-arm
+  bone, the arm hangs free and all trunk weight there goes to the upper arm. Then the arm / chest and blade / chest shares
+  are averaged with their neighbours `smooth` times around the shoulder. The monkey's left upper arm held a strip down
+  the breastbone and a lobe on the ribs: the chest creased whenever the arm reached forward. Too close a `x_back` cuts
+  into the back of the arm itself and leaves a step there.
+- `shoulder_helper` (`{"r": 0.26, "share": 0.5, "amount": 1.0}`): a helper bone `arm_<side>_delt` per shoulder, with the
+  upper arm's head, direction and roll, child of the shoulder blade, turning `share` of the upper arm's turn (a Copy
+  Rotation constraint that `walk.py` and `pose_clip.py` bake into keys). Within `r` of the shoulder joint, `amount` of
+  the skin shared between upper arm and chest / blade moves to it, so the blend zone turns half way as a bone instead of
+  being a straight mix of two bones. The monkey's front shoulder and inner biceps went blotchy whenever the arm swung out;
+  with the helper much less. Unity: the helper is keyed in the clip and does not follow run-time IK corrections.
+
+Two numbers that were fixed for the fox now scale with the joints (fox and lion give the same weights as before): the
+band in which the upper arm keeps its skin (4-18 cm above the elbow, now at least 0.19-0.86 of the upper arm's length;
+the monkey's upper arm is 0.46 and lost its top half to the chest), and the top of the shoulder-blade mask (z 0.86-0.93,
+now following the blade's top joint; the monkey's blade at 1.18 had no skin at all).
+
+**Look at the weights, one bone at a time.** A picture coloured by dominant bone hides a 15 % share. Colour each bone's
+weight on its own (shoulder blade, upper arm, `spine_c`) in side, front and top views; the strip on the breastbone and
+the lobe on the ribs were obvious only there.
+
+**When bone heat weights nothing** (a generated mesh with open edges or non-manifold parts: "Bone Heat Weighting:
+failed to find solution", 0 vertices weighted), weight a watertight proxy (voxel remesh, decimate) with `build_rig.py`
+and transfer the vertex groups to the real mesh (Data Transfer, nearest face interpolated), then smooth the weights on
+the real mesh around the armpit: the proxy closes narrow gaps like the armpit, so the inside of the arm arrives with
+chest weight. `references/primate.md` has the numbers.
+
 - **The upper arm is about as long as the forearm** in a dog or a fox (general anatomy, not measured here). The fox's was
   0.17 against 0.38 for months: the elbow was nearly right (the corner behind the leg, at the height of the chest's
   underside; the joint sits 3 cm in front of that corner) but the SHOULDER was 5 cm too low and too far back. Standing and
@@ -339,6 +373,26 @@ How each leg is driven, and why it is built this way:
 - **A shorter stance needs a gentler toe roll.** `toe_up` / `toe_start` made for a walk flip the toes at 37 degrees a
   frame on a trot's stance. Lower `toe_up` (95 -> 70) and start earlier (`toe_start` 0.8 -> 0.72) until `pops.py`
   shows a ramp, not a spike.
+
+- **The elbow's direction** (`fore.elbow_out`, optional): `[[u, degrees], ...]`, u = share of the cycle after the
+  hand's touch-down. The two-bone IK has no pole, so it bends the arm in the side plane and the elbow goes straight back
+  whenever the wrist comes close to the shoulder (a hand that hangs at lift-off). With the key a pole turns the bend plane
+  about the shoulder-wrist line (0 = back as before, 90 = straight out); the wrist stays put. The pole's angle is
+  calibrated on the most bent frame. Because turning the bend plane also turns the upper arm about its own length (43
+  degrees on the monkey, which sheared the shoulder's skin), `walk.py` takes that twist off the upper arm after the bake
+  and hands it to the forearm. The monkey: 30 degrees round lift-off, 25 late in the swing.
+- **The shoulder blade slides** (`scap_slide`, metres, optional; `scap_slide_phase`): `scap_amp` only turns the blade,
+  so the shoulder joint stays where it is and only the arm swings ("you moved the arm forward, not the shoulder"). With
+  it the blade moves forward (and a little up) as the arm reaches and back as it pushes, carrying the shoulder joint.
+  It needs the blade to have skin (`build_rig.py` blade mask) and moves the shoulder skin a long way: 0.10 on the monkey
+  gave 27 cm of shoulder travel per cycle; less and the hand could not reach where the reference lands it.
+- **A plantigrade foot rolls heel to toe**: the toes stay flat while the heel rises, so the hind `toe_up` (the toes'
+  angle in the world at the end of the stance) must be near 0, not near the foot's own `stance` end angle. On the monkey
+  `toe_up` 35 against a stance end of 45 left the toes in line with the foot: the whole foot tipped as one piece and the
+  user saw no toe roll. `toe_up` 4 with `toe_start` 0.6, toes curling in the swing.
+- **Measure an arm, do not only look at it**: print, per frame, shoulder-to-wrist distance against the arm's length
+  (a straight arm everywhere reads as stretched), the shoulder joint's travel, and how far behind the shoulder the wrist
+  is at lift-off (the elbow goes back by about that much).
 
 Equal `speed_arm` and `speed_leg` is the default because a game with root motion needs it. A reference may show them
 different; matching that is a choice to state.
