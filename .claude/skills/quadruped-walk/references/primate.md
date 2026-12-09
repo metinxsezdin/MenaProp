@@ -93,6 +93,40 @@ Still open on the walk: the shoulder joint travels 27 cm per cycle (blade slide 
 cannot reach where the reference lands it. At lift-off the wrist is still 16 cm behind the shoulder, so the elbow sits
 further back than in the reference for a few frames.
 
+## The run (bound), and turning while running
+
+Made for the P2 monkey (December 2026) against a local H3 clip ("a bounding primate gallop, NOT a walk and NOT a trot",
+the two hind feet push as a pair, stretched / gathered body, a moment with all four limbs in the air). What it measured:
+cycle 0.55 s (13.1 frames at 24, found as the mask self-overlap peak), hands land 0.24 of a cycle apart, feet about 0.2,
+duty about 0.3, planted paws going back 0.26 model units per reference frame. Our clip: 16 frames at 30 fps, 6.39 m/s.
+
+- `scripts/gen_run.py params.json clip.json` writes a `pose_clip.py` clip in which every channel is a function of the cycle
+  phase, keyed on every frame: frame N+1 equals frame 1 in value AND speed (no seam to fix afterwards). Planted paws move
+  back at one exact speed; a swing is a Hermite curve whose end speeds are that same speed, so touch-down and lift-off have
+  no kink. Paw and toe angles are smoothed cyclically (`angle_sigma` frames). Body, spine, neck, head, tail and shoulder blades
+  are short Fourier series. `assets/primate/params_monkey_run.json` is the monkey's (`rest_tip` = the rig's `POSE rest` toe tips).
+- Fit like this: guess the legs from `refmatch.py paws`, then `fit_pose.py --scap --tracks 4` (body only; tracked legs hop
+  between near and far leg in a fast gait), then `scripts/fold_run.py` folds the fitted keys back into two harmonics, then
+  search the leg numbers (touch-down phases, stance centre, duty, lift) on the leg overlap plus a price for reach misses,
+  and fit the body once more. Overlap went 0.46 -> 0.63 whole, legs 0.19 / 0.15 -> 0.30 / 0.27, tracked points 10 -> 5.6 cm.
+- Every swing must start at the angle its stance ended with: toes jumping from 5 to 50 degrees at lift-off was the only
+  seam the per-part acceleration test found. Clicks that stay at a contact when the loop start is shifted are motion, not
+  the seam: here the elbow and knee snapping straight at full reach; a slightly shorter hind stance and more angle
+  smoothing took the worst from 24 to 17 cm/frame2.
+- Mirror clip for the other lead: the same params with left and right limb names swapped (`QuadRunR`).
+
+Turning at speed (Demes et al. 2006 J Exp Biol 209:927 on lemurs and patas; Maeta et al. 2025 Front. Neurorobot. on gallop
+turns; a 2026 model of speed-dependent turning): fast animals curve instead of pivoting, roll into the curve (the roll is what
+makes the inside forelimb lead), and the outside limbs carry most of the load. `assets/primate/MonkeyRunTurn.cs` does this in
+Unity: yaw rate at most ground speed / `minRadius` (2.6 m), lean 0.6 x atan(v w / g) up to 18 degrees, bend 0.12 per
+degree/second, and the lead changes (QuadRun left lead <-> QuadRunR right lead) only in the flight (0.62-0.70 of the cycle).
+In the chase test (ball swinging 80 degrees each way 14 m ahead): 4 lead changes, up to 64 deg/s, planted slide median 0,
+90 % 1 cm.
+
+Unity: set `QuadrupedRig.keepSpeedInAir` while running. Without it the body stood still for 6 frames a cycle and a paw
+dragged 21 cm: the rig learns each paw's standing height from the last 2.5 s, and just after the walk no running paw
+counted as down.
+
 ## Look at the shoulder up close
 
 The overlap number and the tracked points both said the shoulder was fine while the user saw a web under the armpit,
@@ -102,6 +136,6 @@ each bone's weight on its own (a heat map per bone). Each fault above showed in 
 
 ## Not done yet
 
-Biped walk, rise and drop clips; a quadrupedal run; Unity (`QuadrupedRig` counts a hand as planted when it is at its
+Biped walk, rise and drop clips; Unity (`QuadrupedRig` counts a hand as planted when it is at its
 lowest of the last 2.5 s, so a hand held up while standing would lock in the air; the helper bone `arm_*_delt` is
 keyed in the clip and does not follow run-time corrections).
