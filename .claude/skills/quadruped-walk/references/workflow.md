@@ -751,7 +751,11 @@ bones 11 / 23 / 34 degrees off the clip before, 3 / 6 / 9 after.
 An editor that is already open can be asked to build this scene by putting a file `build_chase.flag` next to Assets.
 The builders take the first FBX anywhere under Assets whose name has the word (walk, trot, ...). A project with more than
 one animal needs `quadruped_animal.txt` next to Assets, one line such as `Assets/fox1`: the builders then look only in that
-folder. MenaProp writes it when it puts a character into a project.
+folder. MenaProp writes it when it puts a character into a project. `quadruped_scale.txt` next to Assets (one number,
+e.g. `1.7`) makes the animal that many times bigger in the chase scene. Every distance, speed and threshold of the rig
+and the driver is in hip heights, so nothing else needs changing; only the ball's arrow-key speed is in metres and the
+builder scales it. Measured with the fox at x1.7 (hip 80 -> 135 cm): the same pounces, slides and gait changes in hip
+heights, top run speed 2.7 -> 4.6 m/s, paws land 8 cm from the ball instead of 5.
 
 `assets/unity/Editor/QuadrupedRigTest.cs` checks it in batch mode
 (`Unity.exe -batchmode -nographics -projectPath <p> -executeMethod QuadrupedRigTest.Run -quit`). Fox trot in Unity
