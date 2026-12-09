@@ -62,6 +62,26 @@ Orthographic character model sheet of ONE red fox, four views of the exact same 
 For the clip, give the sheet as `image_references` and start the video prompt with "Seamless looping walk cycle of
 the gray clay <animal> from the reference model sheet, shown once, as a single <animal>, exact left side view".
 
+### Reference clips on this computer: MiniMax H3 in ComfyUI (the default, no credits)
+
+Once the animal is rigged, make every further reference clip locally:
+
+1. `blender --background --factory-startup rig.blend --python scripts/sheet4.py -- start.png` renders the animal's own
+   model as a four-view picture (side facing right, front, top with the head to the left, three-quarter), small and
+   low in each panel so a jump stays inside.
+2. `python scripts/h3_local.py start.png prompt.txt clip.mp4` sends it to a running ComfyUI. The picture is the
+   reference `<Picture 1>` and is pinned as the first and the last frame, so the clip starts and ends in the rest pose
+   and the four panels stay in sync. MiniMax H3 reference model (pruned int8) with the 4-step Turbo Fusion LoRA from
+   `lightx2v/Minimax-H3-Turbo-Fusion`, the file in `pruned/` (`..._4step_v1.0_lite_r32_pruned_comfyui`, 819 MB);
+   Euler, shift 12 / 3, 4 steps, 1280x704, 8 s at 24 fps.
+
+Measured on an RTX 3080 Ti (12 GB), fox jump, same prompt and seed: 4-step Fusion about 5 minutes, 8-step 8,
+first-last-frame model without a LoRA at 20 steps about 20 minutes; the 4-step and 8-step clips were nearly the same
+motion. The LoRA outside `pruned/` does not fit the pruned model: ComfyUI logs `ERROR lora ... adaln_proj ... shape`
+for 384 layers and still runs, so read the log. Write the action as a timeline (`[0s-1.5s] ...`); ask for what you
+want to see, in the picture's words ("a large clear gap of empty background between the paws and the ground"). A jump
+asked as "straight up" came out as rearing on the hind legs three times out of three.
+
 ### Walk-cycle video prompt (image-to-video, start frame = the side image)
 
 ```text

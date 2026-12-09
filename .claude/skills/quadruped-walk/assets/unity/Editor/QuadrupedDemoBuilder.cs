@@ -289,6 +289,35 @@ public static class QuadrupedDemoBuilder
         Finish(0, "chase_test.txt");
     }
 
+    // Straight run, the ball 1000 hip heights ahead and still; every 2.9 s the gallop is called off and on again (16 times
+    // each way). Measures what a planted paw is dragged while the gaits blend, per change, and the pelvis' jolt.
+    public static void GallopChangesAndTest()
+    {
+        QuadrupedDemoBuilder.BuildChase(); var fox = GameObject.Find("Fox"); var anim = fox.GetComponent<Animator>(); var rig = fox.GetComponent<QuadrupedRig>(); var drv = fox.GetComponent<QuadrupedChaseDriver>(); var idl = fox.GetComponent<QuadrupedIdle>(); var ball = GameObject.Find("Ball").transform;
+        foreach (var c in fox.GetComponents<SpringChain>()) c.enabled = false; var so = fox.GetComponent<SoftSpots>(); if (so) so.enabled = false;
+        
+        var hipsT = fox.GetComponentsInChildren<Transform>().First(x => x.name == "hips"); Vector3 hp0 = Vector3.zero, hv0 = Vector3.zero; float accDrop = 0f, accRun = 0f;
+        var drops = new System.Collections.Generic.List<float>(); float cur = 0f;
+        anim.Rebind(); anim.Update(0f); rig.Bind(); drv.state = "walk"; float hip = rig.HipHeight, dt = 1f / 30f; float within = drv.gallopWithin, beyond = drv.gallopBeyond;
+        var last = rig.legs.Select(l => l.toe.position).ToArray(); var was = new bool[4]; float inMax = 0, outMax = 0, inSum = 0, outSum = 0; int inN = 0, outN = 0, ins = 0, outs = 0; bool prevOn = false; float lastChange = -9f, delay = 0f, asked = -1f; float t = 0;
+        for (int i = 0; i < 30 * 90; i++, t += dt) {
+          // ball always far ahead and still; every 2.9 s the drop-back distance flips between huge (trot) and normal (gallop)
+          if (i == 0) ball.position = fox.transform.position + rig.Facing * 1000f * hip + Vector3.up * 0.11f * hip;
+          bool wantTrot = (int)(t / 2.9f) % 2 == 1; drv.gallopWithin = wantTrot ? 5000f : within; drv.gallopBeyond = wantTrot ? 6000f : beyond;
+          anim.Update(dt); drv.Step(dt); idl.Apply(dt); rig.Solve(dt);
+          bool on = drv.gallop > 0.5f; if (on != prevOn) { if (on) { ins++; } else { outs++; } lastChange = t; prevOn = on; }
+          if (!wantTrot && cur > 0f) { drops.Add(cur); cur = 0f; }
+          Vector3 hv = (hipsT.position - hp0) / dt; float acc = (hv - hv0).magnitude / dt; if (i > 60) { if (drv.gallop > 0.02f && drv.gallop < 0.98f && wantTrot) accDrop = Mathf.Max(accDrop, acc); else if (drv.gallop >= 0.98f) accRun = Mathf.Max(accRun, acc); } hp0 = hipsT.position; hv0 = hv;
+          bool changing = drv.gallop > 0.02f && drv.gallop < 0.98f; bool goingIn = drv.gallop > 0.02f && wantTrot == false;
+          for (int k = 0; k < 4; k++) { var L = rig.legs[k]; Vector3 d = L.toe.position - last[k]; d.y = 0; float s = d.magnitude;
+            if (t > 2f && L.planted && was[k] && changing) { if (!wantTrot) { inMax = Mathf.Max(inMax, s); inSum += s; inN++; } else { outMax = Mathf.Max(outMax, s); outSum += s; outN++; cur += s; } }
+            last[k] = L.toe.position; was[k] = L.planted; } }
+        drops.Sort(); Say("GALLOP CHANGES out time " + drv.gallopTimeOut.ToString("0.00") + " drag per drop cm: median " + (drops.Count > 0 ? drops[drops.Count / 2] * 100 : 0).ToString("0.0") + " max " + (drops.Count > 0 ? drops[drops.Count - 1] * 100 : 0).ToString("0.0") + " | " + drv.gallopGateOut.x.ToString("0.00") + "-" + drv.gallopGateOut.y.ToString("0.00") + " | into gallop " + ins + "x: worst " + (inMax * 100).ToString("0.0") + " cm/frame, mean " + (inN > 0 ? inSum / inN * 100 : 0).ToString("0.00") + " | out of gallop " + outs + "x: worst " + (outMax * 100).ToString("0.0") + ", mean " + (outN > 0 ? outSum / outN * 100 : 0).ToString("0.00") + " | pelvis accel worst during drops " + accDrop.ToString("0") + " m/s2, in full gallop " + accRun.ToString("0") + (float.IsNaN(fox.transform.position.x) ? " NaN!" : ""));
+        
+        EditorSceneManager.OpenScene(DIR + "/FoxChase.unity");
+        Finish(0, "gallop_test.txt");
+    }
+
     // The hills: the ball is led round over them; how well do paws and body keep to the ground?
     public static void BuildHillsAndTest()
     {

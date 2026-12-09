@@ -622,6 +622,21 @@ does not care, it reads the facing from hips to head); and an FBX with one take 
 default, not in the rest pose, so a paw's standing height must be learnt from the clips (the lowest its ball gets),
 not read at start-up. Not tested: uneven ground (the raycast path), and nothing was looked at in the editor's view.
 
+### In Unity: changing between gaits at the right moment
+
+`scripts/paw_contacts.py` reads, from a baked clip, where in its cycle each paw comes down and lifts. The fox's walk and
+trot have the same order (LF .08/.10, RH .28/.27, RF .58/.60, LH .78/.77): blended at the same phase they agree and
+change without a slide. The gallop has another (LH .00, LF .36, RF .51, RH .92) and only 26-31 % of the cycle on the
+ground; at every phase offset two paws on average are down in one gait and up in the other, so no cut of the clip
+fixes it. What does: the change begins only at a phase where they agree. `QuadrupedChaseDriver.gallopGateOut`
+(0.70-0.85) holds the drop from the gallop to the trot until the cycle is there; the tempo already slows at the
+decision, so nothing waits that matters. `gallopGateIn` is open (breaking into the gallop dragged nothing anywhere).
+
+Measured with `QuadrupedDemoBuilder.GallopChangesAndTest` (straight run, 16 changes each way): dragged per drop 4.2 cm
+median and up to 15 cm without the gate, 1.4 and 2.1 with it; the same within 2.2 cm for any window from 0.66-0.81 to
+0.72-0.87. A shorter drop (0.1 s) dragged nothing in one window and 50 cm in the next: too fragile for a game where
+the tempo changes. The chase test's worst slide went 2.0 -> 1.0 cm, the hills' 9.7 -> 7.7 cm.
+
 ### In Unity: soft motion (tail, ears, throat, cheeks, belly)
 
 `assets/unity/SecondaryMotion`, made by Naci on the fox. The chase and hills scene builders put it on when the rig has ear bones;

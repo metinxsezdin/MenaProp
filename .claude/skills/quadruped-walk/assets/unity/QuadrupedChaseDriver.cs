@@ -49,6 +49,12 @@ public class QuadrupedChaseDriver : MonoBehaviour
     public bool canGallop = false; public float gallopBeyond = 10f, gallopWithin = 5.5f, gallopAngle = 30f;
     [Tooltip("Seconds the change to and from the gallop takes. Short: a trot and a gallop put their paws down in a different order, and half of each is neither.")]
     public float gallopTime = 0.2f;
+    [Tooltip("Seconds the drop from the gallop back to the trot takes. 0.1 was over before the gaits disagree in one window and dragged 50 cm in the next: keep it about 0.2.")]
+    public float gallopTimeOut = 0.2f;
+    [Tooltip("Where in the cycle (0..1) the drop from the gallop back to the trot may begin. The two gaits put their paws down in a different order; begun anywhere else, the half-way blend lands where they disagree most and a planted front paw is dragged (fox, straight run, 15 drops: dragged up to 15 cm per drop without it, at most 2.2 with any window from 0.66-0.81 to 0.72-0.87). The decision itself is not delayed: the tempo already changes.")]
+    public Vector2 gallopGateOut = new Vector2(0.7f, 0.85f);
+    [Tooltip("The same for breaking into the gallop. The fox's showed no slide anywhere, so (0, 1): at once.")]
+    public Vector2 gallopGateIn = new Vector2(0f, 1f);
     [Tooltip("Tempo of the gallop when it starts and just before it ends (1 = full). It winds up from here and slows back to it as the target comes near, so that it never drops from a full gallop straight into a trot.")]
     public float gallopSlow = 0.55f;
     [Tooltip("Seconds to wind up to the full gallop, and the distance before gallopWithin (hip heights) over which it slows.")]
@@ -78,7 +84,7 @@ public class QuadrupedChaseDriver : MonoBehaviour
     public float lookAngleResting = 30f;
 
     [System.NonSerialized] public int pounces; [System.NonSerialized] public float lastMiss = -1f, landedAhead; [System.NonSerialized] public string state = "walk";
-    [System.NonSerialized] public float gallop, gait, stride = 1f, dir = 1f; float dirVel, waitT, gallopVel, wind, pace, sitT, stillT = 1f; Vector3 lastTarget; bool seenTarget; bool backing, galloping;
+    [System.NonSerialized] public float gallop, gait, stride = 1f, dir = 1f; float dirVel, waitT, gallopVel, wind, pace, sitT, stillT = 1f; Vector3 lastTarget; bool seenTarget; bool backing, galloping, gallopOn;
     Vector3 extra, pouncedAt, setOff, setOffFacing; float flown, gaitVel, strideVel, sharp, sharpVel, frontRate, frontVel, hold = 1f, leanVel; Vector3 lastPos; bool airSeen, landed;
 
     void Update() { Step(Time.deltaTime); }
@@ -88,7 +94,7 @@ public class QuadrupedChaseDriver : MonoBehaviour
     void SetOff(float ang)
     {
         sharp = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(sharpFrom, sharpTo, Mathf.Abs(ang))); sharpVel = 0f;
-        galloping = false; gallop = 0f; gallopVel = 0f; gait = sharp; gaitVel = 0f; animator.SetFloat("Gait", gait); stride = 0.3f; strideVel = 0f; animator.SetFloat("Stride", stride);
+        galloping = false; gallopOn = false; gallop = 0f; gallopVel = 0f; gait = sharp; gaitVel = 0f; animator.SetFloat("Gait", gait); stride = 0.3f; strideVel = 0f; animator.SetFloat("Stride", stride);
         dir = 1f; dirVel = 0f; backing = false; animator.SetFloat("Dir", 1f); frontRate = 0f; frontVel = 0f; hold = 1f;
     }
 
@@ -151,7 +157,12 @@ public class QuadrupedChaseDriver : MonoBehaviour
             gait = Mathf.SmoothDamp(gait, wantGait, ref gaitVel, gaitTime, 10f, dt);
             if (!galloping) galloping = canGallop && gait > 0.85f && sharp < 0.1f && dist > gallopBeyond * hip && (Mathf.Abs(ang) < gallopAngle || room);
             else if (!onTheMove && dist < gallopWithin * hip || (Mathf.Abs(ang) > gallopAngle * 1.6f && !room)) galloping = false;
-            gallop = Mathf.SmoothDamp(gallop, galloping ? 1f : 0f, ref gallopVel, gallopTime, 20f, dt); if (gallop < 0.002f && !galloping) gallop = 0f;
+            // The blend itself starts only inside the gate (or at once if a change is already half done, or out of the Move state).
+            float ph = st.normalizedTime - Mathf.Floor(st.normalizedTime);
+            Vector2 g = galloping ? gallopGateIn : gallopGateOut;
+            bool gate = g.x <= g.y ? ph >= g.x && ph <= g.y : ph >= g.x || ph <= g.y;
+            if (galloping != gallopOn && (gate || !st.IsName("Move") || (gallop > 0.02f && gallop < 0.98f))) gallopOn = galloping;
+            gallop = Mathf.SmoothDamp(gallop, gallopOn ? 1f : 0f, ref gallopVel, gallopOn ? gallopTime : gallopTimeOut, 20f, dt); if (gallop < 0.002f && !gallopOn) gallop = 0f;
             animator.SetFloat("Gait", gallop > 0f ? Mathf.Max(gait, Mathf.Clamp01(gallop * 4f)) + gallop : gait);
             stride = Mathf.SmoothDamp(stride, Mathf.Lerp(1f, sharpStride, sharp), ref strideVel, 0.25f, 10f, dt); animator.SetFloat("Stride", stride);
             rig.stepLift = Mathf.Lerp(sharpLift, 1f, Mathf.InverseLerp(sharpStride, 1f, stride));

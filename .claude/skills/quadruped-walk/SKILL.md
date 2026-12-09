@@ -56,6 +56,8 @@ when the user only wants the Unity side.
 
 1. **Reference clip.** A side-view walk cycle, animal facing left, plain backdrop, walking in place. If there is
    none, write prompts for one (`references/model.md` has the image and video prompts). Split it into frames.
+   Once a rig exists, further clips come from MiniMax H3 running locally in ComfyUI with the 4-step Turbo Fusion
+   LoRA (`scripts/sheet4.py`, then `scripts/h3_local.py`; no credits).
 2. **Model.** Generate from the clip's first (standing) frame with Tripo image-to-model: Smart Mesh P2
    (`Nexus-v2.0-20260801`), quad, `face_limit` 25000, `symmetry` true. Paid: only with the user's go-ahead, and
    never retry a paid step on your own.
@@ -77,7 +79,7 @@ when the user only wants the Unity side.
 10. **Deliver.** `walk.py` already wrote the FBX. Say plainly: in place (no root motion), how many cycles, whether
     front and hind speeds are equal, and that it has not been tried in Unity unless it has.
 11. **Unity, if wanted.** Copy `assets/unity` and the FBX into a project (`build_fox_clips.py --unity` does it for the
-    fox), build the chase scene from the menu, and run `QuadrupedDemoBuilder.BuildChaseAndTest` in batch mode on a COPY
+    fox), build the chase scene from the menu, and run `QuadrupedDemoBuilder.BuildChaseAndTest` (and `GallopChangesAndTest` after touching the gaits) in batch mode on a COPY
     of the project: it prints paw slide, landing distance, turning and sitting. Film a change as well, the numbers do
     not show stiffness. A changed default in a script reaches a scene only when the scene is built again.
 
