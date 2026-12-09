@@ -434,7 +434,7 @@ function renderAsset() {
       + (a.preview ? `<img class="hero" src="/prism/preview?p=${encodeURIComponent(a.path)}&t=${TOKEN}&v=${PLIB.rev}" data-zoom alt="">` : '')
       + (a.description ? `<p>${esc(a.description)}</p>` : '')
       + (a.products.length ? a.products.map(pr => productHtml(a.path, pr)).join('') : '<div class="note" style="text-align:left;padding:0">Nothing has been exported for this asset yet.</div>')
-      + `<div class="btns" style="margin-top:16px">${a.products.filter(pr => pr.latest && /\.(fbx|glb|gltf|obj)$/i.test(pr.file || '')).map(pr =>
+      + `<div class="btns" style="margin-top:16px">${charRigOf(a) ? `<button class="btn pri" data-charimp="${esc(a.path)}" title="A character rigged and animated elsewhere: its rig (${esc(charRigOf(a).name)}) and clips${charAnimOf(a) ? ' (' + esc(charAnimOf(a).name) + ')' : ''} come in as they are, with the 3D view. No credits, nothing made again.">Bring in as a character…</button>` : ''}${a.products.filter(pr => pr.latest && /\.(fbx|glb|gltf|obj)$/i.test(pr.file || '') && !looksRigged(a.path, pr.name)).map(pr =>
           `<button class="btn pri" data-import="${esc(a.path)}" data-prod="${esc(pr.name)}" title="Its model (${esc(pr.file)}, ${esc(pr.latest)}) becomes a MenaProp object: low-poly, bake, material, chat. Several things side by side can be split into pieces first. No credits.">Bring into MenaProp${a.products.length > 1 ? ': ' + esc(pr.name) : ''}…</button>`).join('')}<button class="btn" data-newfor="${esc(a.path)}">New object for this asset</button>`
       + (ARCH.has(a.path) ? `<button class="btn" data-arch="${esc(a.path)}" data-on="0">Take out of the archive</button>` : `<button class="btn" data-arch="${esc(a.path)}" data-on="1" title="Hidden here and in Prism (Prism's Omit); nothing is deleted">Archive</button>`)
       + `<button class="btn danger" data-delasset="${esc(a.path)}" title="Prism and Unity; asks for its name first">Delete everywhere…</button></div>` + unityLine();
@@ -469,6 +469,24 @@ function renderCompare() {
     : '<div class="empty">One of these objects is no longer in the list.</div>';
   $('assetBox').classList.add('wide');
   if (keys.asset !== h) { $('assetBox').innerHTML = h; keys.asset = h; }
+}
+// a rigged character in Prism (Characters/..., *_rig / *_anim products): brought in as a character, never as a prop
+const looksRigged = (path, product) => /^characters\//i.test(path) || /_(rig|anim)$/i.test(product);
+const charRigOf = a => a.products.find(pr => pr.latest && /_rig$/i.test(pr.name) && /\.fbx$/i.test(pr.file || ''));
+const charAnimOf = a => a.products.find(pr => pr.latest && /_anim$/i.test(pr.name));
+async function charImport(path) {
+  const a = prismAsset(path), rig = a && charRigOf(a), anim = a && charAnimOf(a);
+  if (!rig) return;
+  const name = await uiPrompt(`Bring ${path.split('/').pop()} in as a character: ${rig.name} ${rig.latest}${anim ? ' and ' + anim.name + ' ' + anim.latest : ''}, as they are (no credits). Its name here:`,
+    path.split('/').pop().replace(/[^A-Za-z0-9_]+/g, '_').slice(0, 60), '', 'Next');
+  if (name === null) return;
+  const animal = await uiPrompt('What animal is it (for the Character tab)?', 'monkey', '', 'Bring in');
+  if (animal === null) return;
+  try {
+    const r = await api('/api/import', {action: 'character', asset_path: path, rig_product: rig.name, anim_product: anim ? anim.name : '', name: name.trim(), animal});
+    await refresh(); if (r.made.length) select(r.made[0].id);
+    toast(`<span><b>${esc(r.made[0].name)}</b>: its rig and clips are coming in from Prism (no credits)</span>`, 7000);
+  } catch (err) { alert(err.message); }
 }
 // "Bring into MenaProp…": a Prism asset's model becomes an object (server import_act); whole, or picked pieces
 function importDialog(path, product) {
@@ -522,6 +540,7 @@ function importDialog(path, product) {
 $('assetBox').addEventListener('click', e => {
   if (e.target.closest('[data-unity]')) { askUnity(); return; }
   const ib = e.target.closest('[data-import]'); if (ib) { importDialog(ib.dataset.import, ib.dataset.prod); return; }
+  const cb = e.target.closest('[data-charimp]'); if (cb) { charImport(cb.dataset.charimp); return; }
   const b = e.target.closest('[data-newfor]'); if (!b) return;
   const path = b.dataset.newfor;
   select('new'); $('fAsset').value = path; assetTouched = true;
@@ -2736,6 +2755,7 @@ function charStepState(j, c, k) {
   const order = CHAR_STEPS.map(s => s[0]), at = c.step === 'done' ? order.length : order.indexOf(c.step);
   const i = order.indexOf(k);
   if (k === 'model') return j.status === 'failed' && c.step === 'model' ? 'bad' : ['queued', 'tripo', 'waiting'].includes(j.status) ? (j.status === 'waiting' ? 'wait' : 'run') : 'ok';
+  if (k === 'check' && c.source === 'prism') return 'off';
   if (k === 'check') return c.check ? (c.check.ok ? 'ok' : 'bad') : (j.status === 'pipeline' ? 'run' : 'todo');
   if (k === 'rig') return c.rig ? (c.rig.ok ? 'ok' : (c.busy && c.step === 'rig' ? 'run' : 'bad')) : (c.busy && c.step === 'rig' ? 'run' : 'todo');
   if (k === 'fur') { const f = c.fur || {}; return !f.on ? 'off' : f.done ? 'ok' : c.busy && /^Fur|groom/i.test(c.busy) ? 'run' : (f.groom || f.images) ? 'wait' : 'todo'; }
@@ -2747,12 +2767,13 @@ function charStepState(j, c, k) {
 const CHAR_MARK = {ok: '✓', bad: '!', run: '…', todo: '·', off: '–', wait: '?'};
 function renderChar(j) {
   if (!isChar(j)) { if (keys.char !== '') { $('charpanel').innerHTML = ''; keys.char = ''; } return; }
-  const c = j.character || {}, f = rel => fileUrl(j, rel);
+  const c = j.character || {}, f = rel => fileUrl(j, rel), fromPrism = c.source === 'prism', imp = j.imported || {};
   const pics = (list, n) => `<div class="gal">${(list || []).slice(0, n || 12).map(p => `<figure><img loading="lazy" data-zoom src="${f(p)}" alt=""><figcaption>${esc(p.split('/').pop().replace(/\.jpg$/, '').replace(/_/g, ' '))}</figcaption></figure>`).join('')}</div>`;
   let h = `<div class="charsteps">${CHAR_STEPS.map(([k, l]) => { const s = charStepState(j, c, k); return `<span class="cs ${s}" title="${s}"><i>${CHAR_MARK[s]}</i>${l}</span>`; }).join('')}</div>`;
   if (c.busy) h += `<div class="charbusy"><span class="dot"></span>${esc(c.busy)} <button class="link" data-char="stop">Stop</button></div>`;
   if (c.error) h += `<div class="warnbox">${esc(c.error)}</div>`;
-  h += `<div class="charopts"><label class="f">Animal (for the video prompts)<input id="chAnimal" value="${esc(c.animal || '')}" placeholder="red fox"></label>
+  if (fromPrism) h += `<p class="meta">Brought in from Prism as it is: ${esc(imp.asset_path || '')} · ${esc(imp.rig_product || '')} ${esc(imp.rig_version || '')}${imp.anim_product ? ' · ' + esc(imp.anim_product) + ' ' + esc(imp.anim_version || '') : ''}. Rig, fur and clips are made there; nothing is made again here.</p>`;
+  else h += `<div class="charopts"><label class="f">Animal (for the video prompts)<input id="chAnimal" value="${esc(c.animal || '')}" placeholder="red fox"></label>
     <label class="f">Reference videos<select id="chVideo">${[['local', 'On this computer (ComfyUI, free)'], ['higgsfield', 'Higgsfield (paid)'], ['none', 'None']].map(([v, l]) => `<option value="${v}"${c.video === v ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
     <label class="f">Unity<select id="chUnity"><option value="1"${c.unity ? ' selected' : ''}>Put it into Unity</option><option value="0"${c.unity ? '' : ' selected'}>Not now</option></select></label></div>`;
   // check
@@ -2768,10 +2789,12 @@ function renderChar(j) {
     h += `<h4 class="chh">Rig <small>${r.ok ? `${r.bones} bones${r.ears ? ', ' + r.ears + ' in the ears' : ''}, every vertex weighted` : r.problems ? 'not finished' : c.busy ? 'Claude is working on it' : 'not made yet'}</small></h4>`;
     if (r.problems && r.problems.length) h += `<div class="warnbox">${r.problems.map(esc).join('<br>')}</div>`;
     if (r.pictures && r.pictures.length) h += pics(r.pictures, 8);
-    if (!c.busy && !j.chat_busy) h += `<div class="btns"><button class="btn" data-char="rig">${r.t ? 'Rig again (Claude)' : 'Rig (Claude)'}</button>${r.t ? '<button class="btn" data-char="verify" title="Read the rig file again, e.g. after a fix in the chat">Check the rig</button>' : ''}${r.ok && !(c.clips || []).length ? '<button class="btn pri" data-char="next" data-step="clips">Make the clips…</button>' : ''}</div>`;
+    if ((r.warnings || []).length) h += `<p class="meta">${r.warnings.map(esc).join('<br>')}</p>`;
+    if (!c.busy && !j.chat_busy && !fromPrism) h += `<div class="btns"><button class="btn" data-char="rig">${r.t ? 'Rig again (Claude)' : 'Rig (Claude)'}</button>${r.t ? '<button class="btn" data-char="verify" title="Read the rig file again, e.g. after a fix in the chat">Check the rig</button>' : ''}${r.ok && !(c.clips || []).length ? '<button class="btn pri" data-char="next" data-step="clips">Make the clips…</button>' : ''}</div>`;
   }
   // fur
-  if ((c.rig || {}).ok) {
+  if ((c.rig || {}).ok && fromPrism) h += `<h4 class="chh">Fur <small>${(c.fur || {}).on ? 'in the rig FBX, skinned to the rig' : 'none'}</small></h4>`;
+  if ((c.rig || {}).ok && !fromPrism) {
     const fu = c.fur || {}, im = fu.images || {}, sh = fu.shrink, g = fu.groom, l = fu.lods, idle = !c.busy && !j.chat_busy;
     h += `<h4 class="chh">Fur <small>${!fu.on ? 'off' : fu.done ? 'on the rig, with phone LODs' : g ? 'groomed, ' + (fu.groom_ok ? 'LODs next' : 'waiting for your look') : im.bare ? 'pictures ready' : 'not made yet'}</small></h4>
       <label class="chfur"><input type="checkbox" id="chFur"${fu.on ? ' checked' : ''}> Hair cards on this character</label>`;
@@ -2785,20 +2808,23 @@ function renderChar(j) {
   }
   // clips
   if ((c.clips || []).length) {
-    h += `<h4 class="chh">Clips <small>${c.clips.filter(x => x.ok).length} of ${c.clips.length} · the fox's measured animation on this rig</small></h4>
+    if (fromPrism) h += `<h4 class="chh">Clips <small>${c.clips.filter(x => x.ok).length} of ${c.clips.length} · from Prism, as they are</small></h4>
+      <table class="chtab"><tr><th>Clip</th><th>Frames</th><th>What</th></tr>${c.clips.map(x => `<tr><td>${esc(x.label)}</td><td>${x.frames || ''}</td><td class="${x.ok ? '' : 'warn'}">${x.ok ? esc(x.note || '') : 'not read'}</td></tr>`).join('')}</table>
+      <div class="btns">${j.rig && j.rig.glb ? '<button class="btn" data-act="rigview">Play in 3D</button>' : ''}<button class="btn" data-act="open">Open folder</button></div>`;
+    else h += `<h4 class="chh">Clips <small>${c.clips.filter(x => x.ok).length} of ${c.clips.length} · the fox's measured animation on this rig</small></h4>
       <table class="chtab"><tr><th>Clip</th><th>Frames</th><th title="Largest distance between where a planted paw / wrist / hock should be and where the leg reached">Miss</th><th title="How far a paw goes under the ground at worst (the skin's lowest point)">Paw under ground</th><th title="Biggest change of a leg bone's turning speed between two frames; the fox's walk reads about 10 at the toes, a click much more">Jerk</th></tr>
       ${c.clips.map(x => x.ok ? `<tr><td>${esc(x.label)}</td><td>${x.frames || ''}</td><td>${x.miss_cm != null ? x.miss_cm.toFixed(2) + ' cm' : ''}</td><td class="${x.sink_cm > 1 ? 'warn' : ''}">${x.sink_cm != null ? x.sink_cm.toFixed(1) + ' cm' : ''}</td><td class="${x.click_deg > (x.fox_click_deg || 15) * 1.25 + 3 ? 'warn' : ''}" title="${x.fox_click_deg ? 'The fox it came from: ' + x.fox_click_deg + '°' : ''}">${x.click_deg != null ? x.click_deg.toFixed(1) + '°' : ''}${x.fox_click_deg ? ` <small>fox ${x.fox_click_deg}</small>` : ''}</td></tr>` : `<tr><td>${esc(x.label)}</td><td colspan="4" class="warn">failed: ${esc(x.note || '')}</td></tr>`).join('')}</table>
       <div class="btns">${j.rig && j.rig.glb ? '<button class="btn" data-act="rigview">Play in 3D</button>' : ''}<button class="btn" data-act="open">Open folder</button>${!c.busy ? '<button class="btn" data-char="next" data-step="clips" title="Make them again">Again…</button>' : ''}</div>`;
   }
   // videos
-  if ((c.videos || []).length || (c.clips || []).length) {
+  if (!fromPrism && ((c.videos || []).length || (c.clips || []).length)) {
     const v = c.videos || [];
     h += `<h4 class="chh">Reference videos <small>${v.length ? v.filter(x => x.file).length + ' of ' + v.length + ' · ' + (v[0].source === 'higgsfield' ? 'Higgsfield' : 'ComfyUI on this computer') : 'not made yet'}</small></h4>`;
     if (v.length) h += `<div class="chvids">${v.map(x => x.file ? `<figure><video src="${f(x.file)}" controls loop muted preload="metadata"></video><figcaption>${esc(x.label)}${x.seconds ? ' · ' + Math.round(x.seconds / 60) + ' min' : ''}</figcaption></figure>` : `<figure class="bad"><div class="warnbox">${esc(x.label)}: ${esc(x.error || '')}</div></figure>`).join('')}</div>`;
     if (!c.busy && (c.clips || []).length) h += `<div class="btns"><button class="btn" data-char="next" data-step="videos">${v.length ? 'Make them again…' : 'Make the videos…'}</button></div>`;
   }
   // unity
-  if (c.unity_result || (c.clips || []).length) {
+  if (!fromPrism && (c.unity_result || (c.clips || []).length)) {
     const u = c.unity_result;
     h += `<h4 class="chh">Unity <small>${u ? esc(u.project) : 'project: ' + esc(UNITY.project || 'not set')}</small></h4>`;
     if (u) {

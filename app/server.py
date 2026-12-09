@@ -299,6 +299,9 @@ def new_job(d):
             j['character'] = {'step': 'model', 'animal': re.sub(r'[^A-Za-z0-9 \-]', '', str(d.get('animal') or ''))[:40].strip() or 'animal',
                               'video': d.get('video') if d.get('video') in CHAR_VIDEO else 'local', 'unity': d.get('unity') is not False,
                               'fur': {'on': bool(d.get('fur'))}}
+            if d.get('source') == 'prism':      # a finished character from Prism (import_character): nothing is made again
+                j['character'].update(source='prism', fur={'on': True, 'done': True})
+                j['imported'] = d.get('imported') or {}
         if mode == 'tripo':
             if d.get('higgsfield_id'):
                 src = HF['urls'].get(str(d['higgsfield_id']))
@@ -1818,14 +1821,67 @@ def split_pieces(src, out, most=24):
     return pieces
 
 
+PIECES_MAX_MB = 60          # a model bigger than this is not split (a furred character took 3.3 GB of Blender, 2026-12-10)
+
+
+def looks_rigged(asset_path, product):
+    """A rigged character in Prism: under Characters/, or a *_rig / *_anim product. The prop import would split or remesh it."""
+    return asset_path.split('/')[0].lower() == 'characters' or bool(re.search(r'_(rig|anim)$', product, re.I))
+
+
+def prism_product_version(asset_path, product):
+    tree = PRISM_LIB.get('tree') or {}
+    a = next((x for x in tree.get('assets') or [] if x.get('path') == asset_path), None)
+    pr = next((x for x in (a or {}).get('products') or [] if x.get('name') == product), None)
+    return (pr or {}).get('latest') or ''
+
+
+def import_character(d):
+    """POST /api/import {action: character, asset_path, rig_product, anim_product, name, animal}: a character rigged and
+    animated elsewhere becomes a MenaProp character, free. The rig product holds the FBX (body + fur skinned to LionRig)
+    and the .blend the clips were made on; the anim product one FBX per clip and a README with the state names."""
+    asset_path = str(d.get('asset_path') or '').strip('/')
+    rig_product, anim_product = str(d.get('rig_product') or ''), str(d.get('anim_product') or '')
+    name = str(d.get('name') or '').strip()
+    rig_fbx = prism_product_file(asset_path, rig_product)
+    if os.path.splitext(rig_fbx)[1].lower() != '.fbx':
+        raise ValueError('The rig product must be an FBX (%s).' % os.path.basename(rig_fbx))
+    rig_dir = os.path.dirname(rig_fbx)
+    blends = sorted(glob.glob(os.path.join(rig_dir, '*.blend')), key=lambda f: ('rig' not in os.path.basename(f).lower(), f))
+    if not blends:
+        raise ValueError('%s has no .blend next to its FBX (the rig the clips were made on).' % rig_product)
+    clips = []
+    if anim_product:
+        anim_dir = os.path.dirname(prism_product_file(asset_path, anim_product))
+        clips = character.import_clip_list(anim_dir)
+        if not clips:
+            raise ValueError('%s has no clip FBX.' % anim_product)
+    imported = {'asset_path': asset_path, 'rig_product': rig_product, 'rig_version': prism_product_version(asset_path, rig_product),
+                'anim_product': anim_product or None, 'anim_version': prism_product_version(asset_path, anim_product) if anim_product else None,
+                'rig_fbx': rig_fbx, 'rig_blend': blends[0], 'clips': clips}
+    j = new_job({'mode': 'files', 'name': name, 'highFile': rig_fbx, 'kind': 'character', 'animal': d.get('animal'),
+                 'video': 'none', 'unity': False, 'prism_asset': asset_path, 'source': 'prism', 'imported': imported})
+    log(j, 'Brought in from Prism as a character: %s · %s %s%s' % (asset_path, rig_product, imported['rig_version'],
+        ' + %s %s (%d clips)' % (anim_product, imported['anim_version'], len(clips)) if anim_product else ''))
+    return {'made': [{'id': j['id'], 'name': j['name']}]}
+
+
 def import_act(d):
     """POST /api/import {action: pieces (asset_path, product) | make (asset_path, product, id?, items: [{piece, name,
     as_low}])}. pieces: the model split into its pieces, with pictures. make: one MenaProp object per item (piece 0 = the
     whole model). No credits: the low, the bake and the material are made here."""
     a = d.get('action')
     asset_path, product = str(d.get('asset_path') or ''), str(d.get('product') or '')
+    if a == 'character':
+        return import_character(d)
+    if a in ('pieces', 'make') and looks_rigged(asset_path, product):
+        raise ValueError('%s / %s looks like a rigged character: bring it in as a character (Characters / a *_rig product), '
+                         'not as a prop.' % (asset_path, product))
     if a == 'pieces':
         src = prism_product_file(asset_path, product)
+        if os.path.getsize(src) > PIECES_MAX_MB * 1e6:
+            raise ValueError('%s is %d MB: too heavy to split into pieces (at most %d MB).' % (
+                os.path.basename(src), os.path.getsize(src) // 1000000, PIECES_MAX_MB))
         iid = uuid.uuid4().hex[:10]
         out = os.path.join(IMPORTS, iid)
         os.makedirs(out)
@@ -3371,6 +3427,9 @@ def worker():
                 try:
                     if want not in (None, 'char'):
                         raise RuntimeError('This step does not exist for a character.')
+                    if char_get(j).get('source') == 'prism':
+                        char_import(j)
+                        continue
                     ck = char_model(j)
                     update(j, status='done', step='Character: rig' if ck['ok'] else 'Character: check failed', error='', finished=now_ms())
                     if ck['ok']:
@@ -3665,6 +3724,9 @@ def schedule(j, kind, from_chat=True):
     """Queue a free/paid run of this job; if it is running now, run it right after (one follow-up, the bigger wins)."""
     if is_char(j) and kind != 'prism':
         raise ValueError('This is a character: its steps are in the Character tab (no low, no bake, no material).')
+    if kind == 'prism' and char_get(j).get('source') == 'prism':
+        imp = j.get('imported') or {}
+        raise ValueError('This character is already in Prism (%s %s) and nothing was changed here.' % (imp.get('rig_product'), imp.get('rig_version') or ''))
     rank = {'prism': 0, 'edit_prep': 0, 'material': 1, 'edit_paint': 1, 'pipeline': 2, 'edit_mesh': 2, 'edit_zbrush': 2, 'edit_nomad': 2, 'edit_nomad_keep': 2, 'paid': 3}
     if kind != 'prism':
         partial_guard(j)
@@ -4167,6 +4229,53 @@ def char_model(j):
     return ck
 
 
+def char_import(j):
+    """Worker: a finished character from Prism (import_character). The rig .blend is read back (rig_verify, helper bones
+    only warn), the clips are copied into char/clips, one GLB with the fur and every clip is made for the 3D view.
+    Nothing is rigged, groomed or animated again; the Prism versions stay as they are."""
+    imp = j.get('imported') or {}
+    blender = config()['blender']
+    update(j, status='pipeline', step='Character: bringing in the rig and the clips from Prism')
+    md = character.cdir(j['out_dir'], 'model')
+    rig_dir = os.path.dirname(imp['rig_fbx'])
+    for f in os.listdir(rig_dir):                  # the FBX and its textures, so the object's folder holds the model
+        if os.path.splitext(f)[1].lower() in ('.fbx', '.png', '.jpg', '.jpeg', '.tga'):
+            shutil.copyfile(os.path.join(rig_dir, f), os.path.join(md, f))
+    rp = character.rig_paths(j['out_dir'], j['name'])
+    shutil.copyfile(imp['rig_blend'], rp['rig'])
+    char_set(j, step='rig', model=os.path.relpath(os.path.join(md, os.path.basename(imp['rig_fbx'])), j['out_dir']).replace('\\', '/'))
+    v = character.rig_verify(blender, j['out_dir'], j['name'], char_scratch(j), helpers_ok=True)
+    char_set(j, rig=v)
+    if not v['ok']:
+        raise RuntimeError('The rig from Prism does not pass: %s' % ' '.join(v.get('problems') or []))
+    log(j, 'Character rig from Prism: %d bones, every vertex weighted%s' % (v['bones'], ('; ' + ' '.join(v['warnings'])) if v.get('warnings') else ''))
+    cd = character.cdir(j['out_dir'], 'clips')
+    clips = []
+    for c in imp.get('clips') or []:
+        dst = os.path.join(cd, c['key'] + '.fbx')
+        shutil.copyfile(c['file'], dst)
+        clips.append(dict(c, path=dst))
+    update(j, step='Character: the 3D view (Blender)')
+    g = character.import_glb(blender, j['out_dir'], j['name'], imp['rig_fbx'], clips, char_scratch(j))
+    res = [{'key': c['key'], 'label': c['label'], 'ok': c['key'] not in g['failed'], 'fbx': os.path.relpath(c['path'], j['out_dir']).replace('\\', '/'),
+            'frames': g['frames'].get(c['key']), 'note': c.get('what') or '', 'source': 'prism'} for c in clips]
+    ok = [c for c in res if c['ok']]
+    update(j, rig={'t': now_ms(), 'fbx': None, 'glb': g['glb'], 'bones': ['%d bones' % v['bones']],
+                   'clips': [c['key'] for c in ok], 'warnings': v.get('warnings') or [], 'pictures': [], 'character': True},
+           prism={'asset_path': imp['asset_path'], 'product': imp['rig_product'], 'version': imp.get('rig_version'), 'history': []})
+    pic = os.path.join(j['out_dir'], g['picture']) if g.get('picture') else None
+    update(j, summary={'steps': {'results': {'preview_persp': pic, 'preview_front': pic, 'glb': os.path.join(j['out_dir'], g['glb'])}}})
+    char_set(j, clips=res, fur={'on': g['meshes'] > 1, 'done': g['meshes'] > 1}, step='done', busy=None)
+    update(j, status='done', step='Character: done', error='', finished=now_ms())
+    bad = [c['label'] for c in res if not c['ok']]
+    log(j, 'Character from Prism: %d of %d clips%s' % (len(ok), len(res), (', failed: ' + ', '.join(bad)) if bad else ''))
+    chat_add(j, 'result', 'Brought in from Prism (%s %s%s): the rig (%d bones)%s and %d clips: %s.%s The 3D view plays them '
+             '(Rig button). Nothing was made again; the Prism versions stay as they are.' % (
+                 imp['rig_product'], imp.get('rig_version') or '', (', %s %s' % (imp['anim_product'], imp.get('anim_version') or '')) if imp.get('anim_product') else '',
+                 v['bones'], ', with its fur' if g['meshes'] > 1 else '', len(ok), ', '.join(c['label'] for c in ok),
+                 (' Failed: %s.' % ', '.join(bad)) if bad else ''), finished=j['finished'])
+
+
 def char_rig_start(j, again=False):
     """The object's Claude plans the joints and builds the rig (free; rigging/CHARACTER.md)."""
     if not is_char(j):
@@ -4424,6 +4533,8 @@ def char_act(j, d):
     if not is_char(j):
         raise ValueError('This is not a character.')
     a = d.get('action')
+    if a == 'fur' and char_get(j).get('source') == 'prism':
+        raise ValueError('This character came finished from Prism, with its fur.')
     if a == 'fur':
         if j['status'] in ('queued', 'tripo', 'pipeline', 'waiting'):
             raise ValueError('The model step is still running.')
@@ -4440,6 +4551,8 @@ def char_act(j, d):
         return {'ok': True, 'character': char_get(j)}
     if j['status'] in ('queued', 'tripo', 'pipeline', 'waiting'):
         raise ValueError('The model step is still running.')
+    if char_get(j).get('source') == 'prism' and a != 'stop':
+        raise ValueError('This character came finished from Prism: its rig and clips are made there, not here.')
     if a == 'rig':
         char_rig_start(j, again=bool((char_get(j).get('rig') or {}).get('t')))
     elif a == 'verify':

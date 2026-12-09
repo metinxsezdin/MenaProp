@@ -177,3 +177,113 @@ class ComfyCancel(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class PrismCharacter(AppTest):
+    """A character finished elsewhere (rig + fur + clips in Prism) comes in as it is: nothing rigged or animated again
+    (Blender is faked here), the prop import refuses it."""
+    def setUp(self):
+        super().setUp()
+        import shutil
+        self.dir = os.path.join(_TMP, 'prismchar')
+        shutil.rmtree(self.dir, ignore_errors=True)
+        exp = os.path.join(self.dir, 'Assets', 'Characters', 'Blue_Monkey', 'Export')
+        rig = os.path.join(exp, 'Blue_Monkey_rig', 'v0001')
+        anim = os.path.join(exp, 'Blue_Monkey_anim', 'v0001')
+        os.makedirs(rig); os.makedirs(anim)
+        self.fbx = os.path.join(rig, 'Blue_Monkey_rig_v0001.fbx')
+        for f in (self.fbx, os.path.join(rig, 'rig_p2w.blend'), os.path.join(rig, 'skin.png')):
+            open(f, 'wb').close()
+        self.states = [('walk_p2w.fbx', 'QuadWalk'), ('walk_p2_back.fbx', 'BackWalk'), ('walk_p2_left.fbx', 'LeftWalk'),
+                       ('walk_p2_right.fbx', 'RightWalk'), ('run_p2.fbx', 'QuadRun'), ('run_p2_r.fbx', 'QuadRunR'),
+                       ('monkey_p2_biped.fbx', 'BipedWalk'), ('monkey_p2_Rise.fbx', 'Rise'), ('monkey_p2_Drop.fbx', 'Drop')]
+        for f, _ in self.states:
+            open(os.path.join(anim, f), 'wb').close()
+        with open(os.path.join(anim, 'README.md'), 'w', encoding='utf-8') as fh:
+            fh.write('# anim\n\n| file | state | loop frames | ground speed m/s | what |\n|---|---|---|---|---|\n')
+            for f, s in self.states:
+                fh.write('| %s | %s | 35 |  | %s clip |\n' % (f, s, s))
+        self.old = dict(server.PRISM_LIB)
+        server.PRISM_LIB['tree'] = {'root': self.dir, 'assets': [{'path': 'Characters/Blue_Monkey', 'name': 'Blue_Monkey', 'products': [
+            {'name': 'Blue_Monkey_rig', 'latest': 'v0001', 'file': 'Blue_Monkey_rig_v0001.fbx', 'file_path': self.fbx.replace('\\', '/')},
+            {'name': 'Blue_Monkey_anim', 'latest': 'v0001', 'file': 'walk_p2w.fbx', 'file_path': os.path.join(anim, 'walk_p2w.fbx').replace('\\', '/')}]}]}
+
+    def tearDown(self):
+        server.PRISM_LIB.clear(); server.PRISM_LIB.update(self.old)
+        super().tearDown()
+
+    def bring_in(self):
+        r = server.import_act({'action': 'character', 'asset_path': 'Characters/Blue_Monkey', 'rig_product': 'Blue_Monkey_rig',
+                               'anim_product': 'Blue_Monkey_anim', 'name': 'Blue_Monkey', 'animal': 'monkey'})
+        return server.job(r['made'][0]['id'])
+
+    def test_the_clip_names_come_from_the_readme_in_its_order(self):
+        clips = character.import_clip_list(os.path.dirname(server.PRISM_LIB['tree']['assets'][0]['products'][1]['file_path']))
+        self.assertEqual([c['label'] for c in clips], [s for _, s in self.states])
+        self.assertEqual(clips[0]['what'], 'QuadWalk clip')
+
+    def test_it_comes_in_done_with_its_rig_and_nine_clips(self):
+        j = self.bring_in()
+        self.assertEqual((j['kind'], j['mode'], j['prism_asset'], j['status']), ('character', 'files', 'Characters/Blue_Monkey', 'queued'))
+        c = j['character']
+        self.assertEqual((c['source'], c['video'], c['unity'], c['animal']), ('prism', 'none', False, 'monkey'))
+        self.assertTrue(j['imported']['rig_blend'].endswith('rig_p2w.blend'))
+        seen = {}
+
+        def verify(blender, out_dir, name, scratch, helpers_ok=False):
+            seen['helpers_ok'] = helpers_ok
+            self.assertTrue(os.path.isfile(character.rig_paths(out_dir, name)['rig']))
+            return {'ok': True, 'bones': 39, 'warnings': ['Helper bones that move no vertex: arm_left_twist.'], 'problems': []}
+
+        def glb(blender, out_dir, name, rig_fbx, clips, scratch):
+            self.assertEqual(len(clips), 9)
+            self.assertTrue(all(os.path.isfile(c['path']) for c in clips))
+            return {'glb': 'char/clips/Blue_Monkey_clips.glb', 'picture': None, 'frames': {c['key']: 35 for c in clips}, 'failed': [], 'meshes': 3}
+        with mock.patch.object(character, 'rig_verify', verify), mock.patch.object(character, 'import_glb', glb):
+            server.char_import(j)
+        c = j['character']
+        self.assertTrue(seen['helpers_ok'])
+        self.assertEqual((j['status'], c['step'], c['rig']['ok']), ('done', 'done', True))
+        self.assertEqual([x['label'] for x in c['clips']], [s for _, s in self.states])
+        self.assertTrue(all(x['ok'] for x in c['clips']))
+        self.assertEqual(c['fur'], {'on': True, 'done': True})
+        self.assertEqual(j['rig']['clips'][0], 'QuadWalk')
+        self.assertEqual(j['prism']['version'], 'v0001')
+        self.assertTrue(os.path.isfile(os.path.join(j['out_dir'], 'char', 'model', 'Blue_Monkey_rig_v0001.fbx')))
+        # nothing is made again here, and no new Prism version is opened for it
+        for a in ('rig', 'next', 'fur'):
+            with self.assertRaises(ValueError, msg=a):
+                server.char_act(j, {'action': a, 'step': 'clips'})
+        with self.assertRaises(ValueError):
+            server.schedule(j, 'prism')
+
+    def test_a_rig_that_does_not_pass_fails_the_object(self):
+        j = self.bring_in()
+        with mock.patch.object(character, 'rig_verify', return_value={'ok': False, 'problems': ['Bones missing: head.']}):
+            with self.assertRaises(RuntimeError):
+                server.char_import(j)
+
+    def test_the_prop_import_refuses_a_rigged_character(self):
+        for a in ('pieces', 'make'):
+            with self.assertRaises(ValueError, msg=a) as e:
+                server.import_act({'action': a, 'asset_path': 'Characters/Blue_Monkey', 'product': 'Blue_Monkey_rig',
+                                   'items': [{'piece': 0, 'name': 'x'}]})
+            self.assertIn('as a character', str(e.exception))
+        self.assertTrue(server.looks_rigged('Props/statue', 'statue_rig'))
+        self.assertFalse(server.looks_rigged('Props/statue', 'statue_model'))
+
+
+class HelperBones(unittest.TestCase):
+    def test_helper_bones_that_move_nothing_only_warn_for_a_rig_from_prism(self):
+        need = ['hips', 'spine_a', 'spine_b', 'spine_c', 'neck', 'head', 'tail_a', 'tail_e'] + [
+            '%s_%s_%s' % (k, s, x) for s in ('left', 'right') for k, xs in (('arm', 'abc'), ('leg', 'abcd')) for x in xs]
+        info = {'bones': need + ['arm_left_twist'], 'mesh': True, 'unweighted': 0, 'empty_bones': ['arm_left_twist']}
+        d = os.path.join(_TMP, 'hb'); p = character.rig_paths(d, 'm')
+        open(p['rig'], 'wb').close()
+        import json
+        out = 'RIGINFO ' + json.dumps(info)
+        with mock.patch.object(character, 'blender_run', return_value=(0, out)):
+            self.assertFalse(character.rig_verify('b', d, 'm', _TMP)['ok'])
+            v = character.rig_verify('b', d, 'm', _TMP, helpers_ok=True)
+        self.assertTrue(v['ok'])
+        self.assertIn('arm_left_twist', v['warnings'][0])
