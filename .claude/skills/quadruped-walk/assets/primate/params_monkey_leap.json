@@ -1,0 +1,22 @@
+{
+ "gen_run": "gen_run.py",
+ "flight": 14.44,
+ "action": "Leap",
+ "arm": {
+  "lift": 0.42,
+  "paw": -10,
+  "toes": 10
+ },
+ "leg": {
+  "lift": 0.42,
+  "paw": 40,
+  "toes": 60,
+  "trail": -0.35
+ },
+ "height": 0.4,
+ "pitch": 12,
+ "stretch": 6,
+ "tail": 15,
+ "rise_early": 3,
+ "tangent": 0.0
+}

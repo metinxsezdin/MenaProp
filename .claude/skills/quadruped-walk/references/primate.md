@@ -138,6 +138,46 @@ Unity: set `QuadrupedRig.keepSpeedInAir` while running. Without it the body stoo
 dragged 21 cm: the rig learns each paw's standing height from the last 2.5 s, and just after the walk no running paw
 counted as down.
 
+## Leaps: over a low log, and onto a big one (copied from the reference)
+
+Two clips, both starting and ending exactly on the run's frame 1, so Unity goes run -> leap -> run at a run cycle's start
+with nothing to blend away.
+
+- **Running leap over a low log** (`scripts/leap_gen.py`, `assets/primate/params_monkey_leap.json`): one run cycle in which
+  the hands do not land. The far hind foot pushes to its normal lift-off, then a flight of `flight` frames (0.5 s at 6.4 m/s,
+  rise 0.4 m), arms reaching (bridge curves from the run's state at lift-off to its state after landing, tangents 0 or the
+  paths overshoot by 60 cm), hind legs trailing back (`trail`), the near hand lands, the run goes on. Leap height from
+  physics, not from the reference: the H3 reference stepped onto the log first and flew 1.2 s.
+- **Log leap, as in the reference** (`scripts/leap_track.py`, `scripts/leaplog_layout.py`): run, onto a 0.53 m log lying
+  along the way, crouch, long leap, land on its 0.28 m end, run on. Keys straight from the Track-On points (hips, chest, head,
+  near wrist and ankle; the far limbs copy the near ones 2 reference frames later), turned into pose_clip tip targets.
+  - The tracker hops between limbs (an ankle that follows the hand): drop every frame where a paw joint is further from the
+    joint above it than the limb allows, and fill those in from the good frames.
+  - In the stretched flight the generic "paw folds with height" rule made the hands droop and the feet hang: hands straight on,
+    feet along the leg line, tail straight back for that stretch (`FLIGHT`).
+  - The H3 leap plays slowed (1.2 s in the air for a 0.7 m rise). `LEAP_WARP` 2 over `LEAP_WINDOW` (from where the monkey has
+    already slowed to after the landing; a window that starts inside the run speeds the run up to 11 m/s) -> 0.6 s.
+  - After the landing the tracks are poor and the far side mirrors the near one, so the hind feet came down on the hands'
+    spot ("the legs mix up"): `LEAP_END` hands over to the clean run cycle from the landing.
+  - `leaplog_layout.py` writes the body speed per clip frame (m/s, from the planted paws on the log, warped, back to run speed
+    with the hand-over, a landing floor) and where the log's parts lie -> `leaplog_layout_monkey.json`.
+
+Unity (`assets/primate/MonkeyChaseDriver.cs`; layers: Obstacle 8 trunks gone round, Low 9 logs leapt, BigLog 10 the log leap's log):
+- Leap: at a run cycle's start, a ground-following probe (a flat cast at hip height passes over a log lying downhill) finds a
+  log 0.9-4.3 m ahead (the window must cover the 3.4 m a cycle travels, or a log falls between two chances).
+- Log leap: the clip can only start at a cycle start, so the log must then lie exactly `leapLogFront` ahead. Scaling the
+  approach's speed does NOT fix that (animation and body scale together, the distance per frame stays) and only reads as
+  slow motion. What works: up to 25 m before the log, gain or lose up to 0.5 m/s on the run-up while the foot lock holds the
+  planted paws (the steps stretch a little). Started 3.8 m from the log against 3.76 wanted.
+- During the log leap the rig is OFF and the body moves by the speed table: the rig's own leg IK put the toes in place but
+  re-bent elbows, knees and wrists, and the stretched leap read as a crouch. Ground-following is not needed: the log's ground
+  is flat.
+- Coming back the rig has no memory of where the paws stand: a 12 m/s jump, then 1.8-3.7 m/s for four frames, and locks on
+  swinging paws. Hand-over: 0.6 s with the body at run speed moved by the driver and the foot lock off, then the rig again.
+- **Test films lie unless the skin is recomputed.** Many `Camera.Render()` calls inside one editor command keep the skinned
+  mesh at the pose of the first one (bones right, picture wrong). `SkinnedMeshRenderer.forceMatrixRecalculationPerRender = true`
+  on every skinned mesh of the scene before filming. Measure from bones, look at films only with this on.
+
 ## Look at the shoulder up close
 
 The overlap number and the tracked points both said the shoulder was fine while the user saw a web under the armpit,
