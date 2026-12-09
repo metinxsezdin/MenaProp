@@ -1878,3 +1878,5 @@ body.msheet .vbar > .vinfo{order:1!important}
 .chtab td{padding:4px 6px;border-bottom:1px solid var(--line)} .chtab td.warn{color:#c0392b}
 .chvids{display:grid;grid-template-columns:1fr 1fr;gap:10px} .chvids figure{margin:0}
 .chvids video{width:100%;border-radius:8px;background:#222;display:block} .chvids figcaption{font-size:12px;color:var(--muted);padding:4px 2px}
+.chfur{display:flex;align-items:center;gap:8px;font-size:13px;margin:0 0 8px}
+.chfur input{width:auto}

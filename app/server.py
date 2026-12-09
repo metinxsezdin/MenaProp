@@ -297,7 +297,8 @@ def new_job(d):
             j['kind'] = 'character'
             j['settings'].update(multiview=False, approveModel=False)
             j['character'] = {'step': 'model', 'animal': re.sub(r'[^A-Za-z0-9 \-]', '', str(d.get('animal') or ''))[:40].strip() or 'animal',
-                              'video': d.get('video') if d.get('video') in CHAR_VIDEO else 'local', 'unity': d.get('unity') is not False}
+                              'video': d.get('video') if d.get('video') in CHAR_VIDEO else 'local', 'unity': d.get('unity') is not False,
+                              'fur': {'on': bool(d.get('fur'))}}
         if mode == 'tripo':
             if d.get('higgsfield_id'):
                 src = HF['urls'].get(str(d['higgsfield_id']))
@@ -4106,6 +4107,7 @@ def rig_register(j, since):
 # char_videos / char_unity; the model itself is the usual 'start' card (paid, Tripo Smart Mesh P2).
 CHAR_BUSY = set()
 CHAR_VIDEO = ('local', 'higgsfield', 'none')
+CHAR_RIG_MODEL, CHAR_RIG_EFFORT = 'opus', 'low'   # the character's joints (the user's choice, 2026-12-09); props keep RIG_MODEL
 COMFY = 'http://127.0.0.1:8189'
 
 
@@ -4184,7 +4186,7 @@ def char_rig_start(j, again=False):
 
     def go():
         try:
-            chat_turn(j, shown, full, RIG_MODEL)
+            chat_turn(j, shown, full, CHAR_RIG_MODEL, effort=CHAR_RIG_EFFORT)
         finally:
             char_after_rig(j)
     threading.Thread(target=go, daemon=True).start()
@@ -4200,8 +4202,13 @@ def char_after_rig(j):
     update(j, step='Character: rig ready' if v['ok'] else 'Character: rig not finished')
     if v['ok']:
         log(j, 'Character rig: %d bones (%d ear bones), every vertex weighted' % (v['bones'], v.get('ears') or 0))
-        char_card(j, 'char_clips', 'The rig is ready (%d bones). Look at the bone pictures in the Character tab; make the clips '
-                  '(walk, trot, gallop, two pounces, sit, lie)? Free, a few minutes.' % v['bones'])
+        if char_fur(j).get('on') and not char_fur(j).get('done'):
+            try:
+                char_fur_next(j)                  # the fur comes between the rig and the clips
+            except ValueError as e:
+                chat_note(j, 'The fur step did not start: %s' % e)
+        else:
+            char_clips_card(j)
     else:
         log(j, 'Character rig not finished: %s' % ' '.join(v.get('problems') or []))
         chat_note(j, 'The rig is not finished: %s Ask in the chat to fix it, or use "Rig again" in the Character tab.'
@@ -4213,7 +4220,7 @@ def char_thread(j, label, fn):
         raise ValueError('Something is running on this character; wait for it.')
     CHAR_STOP.discard(j['id'])                    # an old Stop does not stop the next step
     CHAR_BUSY.add(j['id'])
-    char_set(j, busy=label)
+    char_set(j, busy=label, error=None)            # the last step's error is not this one's
 
     def go():
         try:
@@ -4375,6 +4382,19 @@ def char_unity(j, project):
 def char_confirm(j, msg, accept):
     kind = msg['action']['type']
     p = msg['action'].get('params') or {}
+    if kind.startswith('char_fur_'):
+        if not accept:
+            msg['state'] = 'declined'
+            update(j)
+            if kind == 'char_fur_images':          # no fur this time: the clips without it
+                char_fur_set(j, on=False)
+                char_clips_card(j)
+            return
+        if j['id'] in CHAR_BUSY or j['id'] in CHAT_BUSY:
+            raise ValueError('Something is running on this character; wait for it.')
+        msg['state'] = 'approved'
+        update(j)
+        return char_fur_confirm(j, msg, kind, p)
     if not accept:
         msg['state'] = 'declined'                  # the card itself now reads "Skipped: ..."
         update(j)
@@ -4404,6 +4424,10 @@ def char_act(j, d):
     if not is_char(j):
         raise ValueError('This is not a character.')
     a = d.get('action')
+    if a == 'fur':
+        if j['status'] in ('queued', 'tripo', 'pipeline', 'waiting'):
+            raise ValueError('The model step is still running.')
+        return char_fur_act(j, d)
     if a == 'set':
         kw = {}
         if 'animal' in d:
@@ -4450,7 +4474,278 @@ def char_act(j, d):
     return {'ok': True, 'character': char_get(j)}
 
 
-def chat_turn(j, text, full=None, model=None, th='main'):
+# ---- Fur on a character (2026-12-09): hair cards on the rig (fur-card-groom skill, app/character.py fur_*).
+# character.fur = {on, body: shrink | new, images: {furry, bare, guide}, shrink: {...}, groom: {...}, groom_ok, lods: {...},
+# done}. After the rig: card char_fur_images (Higgsfield, paid) -> furless + guide pictures -> shrink (free, measured) ->
+# the object's Claude grooms (opus, low effort) -> card char_fur_groom -> LODs (free) -> card char_fur_lods -> the clips.
+# "New body" (card char_fur_newbody, Tripo, paid): a new character object from the four furless views, its fur step
+# starts at the groom (pictures copied, no shrink).
+FUR_IMG_MODEL = 'nano_banana_pro'
+FUR_IMG_PARAMS = {'resolution': '2k', 'aspect_ratio': '1:1'}
+FUR_MODEL, FUR_EFFORT = 'opus', 'low'          # the user's choice for the groom (2026-12-09)
+
+
+def char_fur(j):
+    return dict(char_get(j).get('fur') or {})
+
+
+def char_fur_set(j, **kw):
+    f = char_fur(j)
+    f.update(kw)
+    char_set(j, fur=f)
+    return f
+
+
+def char_clips_card(j):
+    v = char_get(j).get('rig') or {}
+    char_card(j, 'char_clips', 'The rig is ready (%s bones)%s. Look at the bone pictures in the Character tab; make the clips '
+              '(walk, trot, gallop, two pounces, sit, lie)? Free, a few minutes.' % (
+                  v.get('bones') or '?', ', with fur' if char_fur(j).get('done') else ''))
+    char_set(j, step='clips')
+
+
+def char_fur_next(j):
+    """What comes after the rig when the character has fur (not in a character thread)."""
+    f = char_fur(j)
+    p = character.fur_paths(j['out_dir'])
+    if not f.get('on') or f.get('done'):
+        return char_clips_card(j)
+    char_set(j, step='fur')
+    if not (os.path.isfile(p['bare']) and os.path.isfile(p['guide'])):
+        price = None
+        try:
+            price = higgsfield_mcp.estimate(FUR_IMG_MODEL, FUR_IMG_PARAMS) if higgsfield_mcp.connected() else None
+        except Exception:  # noqa: BLE001  no price on the card then; the OK still asks
+            pass
+        char_card(j, 'char_fur_images', 'The rig is ready. Fur: make the furless body and the fur guide pictures from the four views of '
+                  'the model, on Higgsfield (Nano Banana Pro, two images%s). Paid.' % (
+                      ', about %s credits each' % price if isinstance(price, (int, float)) else ''), price=price)
+        return
+    char_thread(j, 'Fur', lambda: char_fur_auto(j))
+
+
+def char_fur_auto(j):
+    """In a character thread: the free fur steps up to the groom (shrink, then Claude)."""
+    f = char_fur(j)
+    if f.get('body', 'shrink') == 'shrink' and not f.get('shrink'):
+        char_set(j, busy='Fur: shrinking the body to the furless picture')
+        update(j, step='Character: fur, shrinking the body')
+        r = character.fur_shrink(config()['blender'], ROOT, j['out_dir'], j['name'], on_proc=lambda p: PROCS.__setitem__(j['id'], p))
+        char_fur_set(j, shrink=r)
+        ov = r.get('views') or {}
+        log(j, 'Fur: body shrunk, %d vertices moved over 1 cm, at most %.1f cm; outline overlap with the furless picture %s' % (
+            r['shrink']['moved_over_1cm'], 100 * r['shrink']['max'],
+            ', '.join('%s %.2f -> %.2f' % (k, x['overlap_before'], x['overlap_after']) for k, x in ov.items())))
+    if not f.get('groom'):
+        threading.Thread(target=char_fur_groom_start, args=(j,), daemon=True).start()   # after this thread ends
+
+
+def char_fur_images(j, price=None):
+    """Higgsfield: the furless body from the furry four views, then the guides on it (two paid images)."""
+    if not higgsfield_mcp.connected():
+        raise RuntimeError('Connect Higgsfield first.')
+    p = character.fur_paths(j['out_dir'])
+    animal = char_get(j).get('animal') or 'animal'
+    char_set(j, busy='Fur: the four views of the model')
+    furry = character.fur_sheet(config()['blender'], ROOT, j['out_dir'], j['name'], on_proc=lambda q: PROCS.__setitem__(j['id'], q))
+    with open(furry, 'rb') as f:
+        mid = higgsfield_mcp.upload_image(f.read(), 'png')
+    char_set(j, busy='Fur: the furless body picture (Higgsfield)')
+    jid = higgsfield_mcp.generate(FUR_IMG_MODEL, FUR_IMG_PARAMS, mid, character.fur_prompt_bare(animal))
+    cost_add(j, 'higgsfield_image', dedupe=False, price=price)
+    url = higgsfield_mcp.wait(jid, timeout_s=600)
+    with open(p['bare'], 'wb') as f:
+        f.write(hf_fetch(url))
+    char_set(j, busy='Fur: the guide picture (Higgsfield)')
+    gid = higgsfield_mcp.generate(FUR_IMG_MODEL, FUR_IMG_PARAMS, [jid, mid], character.fur_prompt_guide(animal))
+    cost_add(j, 'higgsfield_image', dedupe=False, price=price)
+    url = higgsfield_mcp.wait(gid, timeout_s=600)
+    with open(p['guide'], 'wb') as f:
+        f.write(hf_fetch(url))
+    char_fur_set(j, images={k: os.path.relpath(p[k], j['out_dir']).replace('\\', '/') for k in ('furry', 'bare', 'guide')})
+    log(j, 'Fur: furless and guide pictures made on Higgsfield (two images)')
+    chat_add(j, 'result', 'Fur pictures ready: the furless body and the guides (Character tab).', finished=now_ms())
+
+
+def char_fur_groom_start(j, again=False):
+    """The object's Claude sets the look and runs groom.py (rigging/FUR.md)."""
+    for _ in range(50):                           # the thread that started this one is still finishing
+        if j['id'] not in CHAR_BUSY:
+            break
+        time.sleep(.2)
+    if j['id'] in CHAT_BUSY or j['id'] in CHAR_BUSY:
+        chat_note(j, 'The fur did not start: something else is running on this character.')
+        return
+    shown = 'Groom the fur%s.' % (' again' if again else '')
+    full = shown + '\n\n' + character.fur_brief(ROOT, j['out_dir'], j['name'], config()['blender'], char_get(j).get('animal'))
+    CHAT_BUSY.add(j['id'])
+    chat_add(j, 'user', shown)
+    char_set(j, busy='Claude is grooming the fur', step='fur')
+    update(j, step='Character: fur (Claude)')
+    try:
+        chat_turn(j, shown, full, FUR_MODEL, effort=FUR_EFFORT)
+    finally:
+        char_after_groom(j)
+
+
+def char_after_groom(j):
+    """Read the rig back: a skinned Fur object means the groom is in; then the card with its picture."""
+    try:
+        st = character.fur_state(config()['blender'], j['out_dir'], j['name'], char_scratch(j))
+    except Exception as e:  # noqa: BLE001
+        st = {'fur': False, 'error': str(e)[:200]}
+    last = character.fur_last_groom(j['out_dir'])
+    char_set(j, busy=None)
+    if st.get('fur') and st.get('skinned'):
+        char_fur_set(j, groom=dict(last or {}, cards=st['cards']), groom_ok=False, lods=None)
+        update(j, step='Character: fur ready')
+        log(j, 'Fur: %d cards on the rig (%s)' % (st['cards'], (last or {}).get('version', '?')))
+        char_card(j, 'char_fur_groom', 'The fur is on: %d cards. Look at it next to the furry picture in the Character tab; make the phone '
+                  'LODs? Free, a minute or two.' % st['cards'])
+    else:
+        update(j, step='Character: fur not finished')
+        chat_note(j, 'The fur is not in the rig yet (no skinned "Fur" object). Ask in the chat to finish it with --save, or use '
+                     '"Groom again" in the Character tab.')
+
+
+def char_fur_lods(j):
+    char_set(j, busy='Fur: phone LODs')
+    update(j, step='Character: fur LODs')
+    r = character.fur_lods(config()['blender'], ROOT, j['out_dir'], j['name'], on_proc=lambda p: PROCS.__setitem__(j['id'], p))
+    char_fur_set(j, lods=r)
+    l0 = (r.get('lods') or [{}])[0]
+    log(j, 'Fur LODs: %s' % ', '.join('%s %d tris' % (x['name'], x['tris']) for x in r.get('lods') or []))
+    char_card(j, 'char_fur_lods', 'Phone LODs ready: %s triangles (the full coat %s); LOD0 keeps %.0f%% of the outline. Make the clips '
+              'with the fur?' % (' / '.join(str(x['tris']) for x in r.get('lods') or []), r.get('full_tris'),
+                                 100 * min([v['overlap'] for v in (l0.get('views') or {}).values()] or [0])))
+
+
+def char_fur_newbody(j, price=None):
+    """Tripo: a furless body from the four furless views -> a new character object that starts with these pictures."""
+    p = character.fur_paths(j['out_dir'])
+    if not os.path.isfile(p['bare']):
+        raise RuntimeError('Make the furless picture first.')
+    char_set(j, busy='Fur: a new furless body on Tripo')
+    views = character.fur_split(p['bare'], p['views'])
+    paid = {'n': 0}
+
+    def step(label, tool):
+        if tool == 'tripo_multiview_to_model' and not paid['n']:
+            paid['n'] = 1
+            cost_add(j, 'tripo_barebody', dedupe=False, price=price)
+        update(j, step='Character: ' + label)
+    res = tripo_agent.run_views_model(views, 'mp-%s-%s' % (j['name'], j['id']), os.path.join(APP_DIR, 'agent'), step,
+                                      on_proc=lambda q: PROCS.__setitem__(j['id'], q))
+    if not res.get('ok') or not res.get('high_url'):
+        raise RuntimeError('Tripo: %s' % (res.get('error') or 'no model link came back'))
+    model = fetch_model(res['high_url'], os.path.join(p['dir'], 'newbody'), j['name'] + '_bare')
+    c = char_get(j)
+    name = j['name'] + '_bare'
+    k = 2
+    while any(x['name'].lower() == name.lower() for x in JOBS):
+        name = '%s_bare%d' % (j['name'], k)
+        k += 1
+    new = new_job({'mode': 'files', 'name': name, 'highFile': model, 'kind': 'character', 'animal': c.get('animal'),
+                   'video': c.get('video'), 'unity': c.get('unity'), 'fur': True,
+                   'prism_asset': '/'.join((j.get('prism_asset') or j['name']).split('/')[:-1] + [name])})
+    np_ = character.fur_paths(new['out_dir'])
+    os.makedirs(np_['sheet'], exist_ok=True)
+    for f in os.listdir(p['sheet']):
+        shutil.copy2(os.path.join(p['sheet'], f), np_['sheet'])
+    shutil.copy2(p['bare'], np_['bare']); shutil.copy2(p['guide'], np_['guide'])
+    char_fur_set(new, on=True, body='new', from_object=j['id'], images={k_: os.path.relpath(np_[k_], new['out_dir']).replace('\\', '/') for k_ in ('furry', 'bare', 'guide')})
+    update(new, variant_of={'id': j['id'], 'name': j['name'], 'label': 'furless body for the fur'})
+    char_fur_set(j, newbody={'id': new['id'], 'name': name, 'tripo': res.get('hd_model_id')})
+    log(j, 'Fur: new furless body made on Tripo; it is the new character %s' % name)
+    chat_add(j, 'result', 'The furless body is a new character, %s: it runs the check, the rig and the fur with these pictures.' % name, finished=now_ms())
+
+
+def char_fur_paint(j, price=None):
+    """Tripo colours the body (unlit texture from the animal's name); its colours go onto the rig's body and Claude
+    grooms again with them (the cards take the body's colour)."""
+    blender = config()['blender']
+    char_set(j, busy='Fur: the body to Tripo for its colours')
+    glb = character.fur_body_export(blender, ROOT, j['out_dir'], j['name'])
+    paid = {'n': 0}
+
+    def step(label, tool):
+        if tool == 'tripo_texture_model' and not paid['n']:
+            paid['n'] = 1
+            cost_add(j, 'tripo_texture', dedupe=False, price=price)
+        update(j, step='Character: ' + label)
+    res = tripo_agent.run_texture_body(glb, 'mp-%s-%s' % (j['name'], j['id']), char_get(j).get('animal'), os.path.join(APP_DIR, 'agent'),
+                                       step, on_proc=lambda q: PROCS.__setitem__(j['id'], q))
+    if not res.get('ok') or not res.get('high_url'):
+        raise RuntimeError('Tripo: %s' % (res.get('error') or 'no model link came back'))
+    tex = fetch_model(res['high_url'], os.path.join(j['out_dir'], 'char', 'fur', 'paint'), j['name'] + '_textured')
+    char_set(j, busy='Fur: the colours onto the body')
+    r = character.fur_body_colour(blender, ROOT, j['out_dir'], j['name'], tex)
+    r['tripo'] = res.get('hd_model_id')
+    char_fur_set(j, paint=r, done=False, groom_ok=False, lods=None)
+    log(j, 'Fur: body coloured by Tripo (unlit), mean colour %s; the fur takes its colours from it' % r.get('mean_colour'))
+    chat_add(j, 'result', 'The body has its colours from Tripo (Character tab). Claude grooms the fur again with them.', finished=now_ms())
+    threading.Thread(target=char_fur_groom_start, args=(j, True), daemon=True).start()    # after this thread ends
+
+
+def char_fur_confirm(j, msg, kind, p):
+    if kind == 'char_fur_images':
+        if not higgsfield_mcp.connected():
+            raise ValueError('Connect Higgsfield first (setup screen).')
+        char_thread(j, 'Fur pictures', lambda: (char_fur_images(j, p.get('price')), char_fur_auto(j)))
+    elif kind == 'char_fur_groom':
+        char_fur_set(j, groom_ok=True)
+        char_thread(j, 'Fur LODs', lambda: char_fur_lods(j))
+    elif kind == 'char_fur_lods':
+        char_fur_set(j, done=True)
+        char_thread(j, 'Clips', lambda: char_clips(j))
+    elif kind == 'char_fur_newbody':
+        char_thread(j, 'Furless body', lambda: char_fur_newbody(j, p.get('price')))
+    elif kind == 'char_fur_paint':
+        char_thread(j, 'Body colours', lambda: char_fur_paint(j, p.get('price')))
+
+
+def char_fur_act(j, d):
+    a = d.get('fur')
+    f = char_fur(j)
+    if a == 'on':
+        char_fur_set(j, on=bool(d.get('on')))
+    elif a == 'continue':                          # the next fur step again (pictures card, shrink, groom ...)
+        if not (char_get(j).get('rig') or {}).get('ok'):
+            raise ValueError('The rig is not finished.')
+        char_fur_set(j, on=True, done=False)
+        char_fur_next(j)
+    elif a == 'groom':
+        if j['id'] in CHAT_BUSY or j['id'] in CHAR_BUSY:
+            raise ValueError('Something is running on this character; wait for it.')
+        threading.Thread(target=char_fur_groom_start, args=(j, True), daemon=True).start()
+    elif a == 'check':
+        char_after_groom(j)
+    elif a == 'reshrink':                          # measure again from the furry mesh (the *_furry.blend kept before)
+        rig = character.rig_paths(j['out_dir'], j['name'])['rig']
+        keep = os.path.splitext(rig)[0] + '_furry.blend'
+        if os.path.isfile(keep):
+            shutil.copy2(keep, rig)
+        char_fur_set(j, shrink=None, groom=None, groom_ok=False, lods=None, done=False, body='shrink')
+        char_fur_next(j)
+    elif a == 'paint':
+        if not (char_get(j).get('rig') or {}).get('ok'):
+            raise ValueError('The rig is not finished.')
+        price = credits.price('tripo_texture')
+        char_card(j, 'char_fur_paint', 'Colour the body on Tripo: the body as it is goes to Tripo and gets an unlit %s texture (standard, '
+                  'about %d credits, the import as Tripo charges it); the fur then takes its colours from it.' % (
+                      char_get(j).get('animal') or 'animal', price), price=price)
+    elif a == 'newbody':
+        if not os.path.isfile(character.fur_paths(j['out_dir'])['bare']):
+            raise ValueError('Make the furless picture first.')
+        char_card(j, 'char_fur_newbody', 'Make a new furless body on Tripo from the four furless views (Smart Mesh P2, 25000 faces, no '
+                  'texture, about %d credits)? It becomes a new character with these pictures.' % credits.price('tripo_barebody'),
+                  price=credits.price('tripo_barebody'))
+    else:
+        raise ValueError('Unknown fur action.')
+    return {'ok': True, 'character': char_get(j)}
+
+
+def chat_turn(j, text, full=None, model=None, th='main', effort=None):
     """full: what Claude is told when it is more than the text shown in the chat; model: for this turn only;
     th: the conversation (tab) of the object."""
     trace = []
@@ -4483,6 +4778,8 @@ def chat_turn(j, text, full=None, model=None, th='main'):
         opts = chat_options(j, j['id'], on_tool, raw=text.startswith('/'))
         if model:
             opts['model'] = model
+        if effort:
+            opts['effort'] = effort
         sdir = share_dir(j)
         if sdir:                                              # another computer may have continued this conversation
             shared.set_busy(sdir, 'chat')

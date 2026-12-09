@@ -18,6 +18,31 @@ nc: "bunu 100 kere yapacağız". Every run adds what was learned here. Short, da
 
 ## Rules learned
 
+- 2026-12-09 (Metin) FUR ON CHARACTERS (0.39.0): hair cards on a rigged quadruped, from the blue monkey's groom notes
+  (M:/Menaworks/Transfer/Groom_Notes; skills fur-card-groom + fur-guide-sheet now in the repo, scripts/quadruped new).
+  Flow (character.fur, server.py char_fur_*): after the rig, card char_fur_images (Higgsfield Nano Banana Pro, 2 images, 2
+  credits each) -> fur_sheet.py renders front/left/back/right of the rig -> furless sheet -> guide sheet (furless + furry as
+  references) -> shrink.py (measured; the furry mesh kept as *_rig_furry.blend) -> the object's Claude (opus, effort low;
+  rigging/FUR.md) writes params.json and runs groom.py, last run --save -> card char_fur_groom -> lods.py -> card
+  char_fur_lods -> clips (walk.py / pose_clip.py now export Fur_LOD0..2 with the mesh) -> Unity (FurSetup: FurCards material,
+  LOD Group, cards cast no shadow). "Colour the body on Tripo" (card char_fur_paint): body_color.py exports the body,
+  Tripo imports it (skip_normalization) and textures it from a text prompt, unlit (delight); every body vertex takes the
+  nearest texel -> "albedo" (kept as a vector attribute, so only "Col", the root colour, reaches FBX / Unity: a bright
+  albedo there speckled the coat) -> Claude grooms again, the cards take the body's colour. The character rig turn uses
+  opus / low too (user, 2026-12-09; props keep fable).
+  MEASURED on fox1 (sandbox app): furless picture -> outline overlap front .89 -> .95, left .79 -> .90, back .89 -> .95, right
+  .80 -> .91, at most 12.7 cm moved; Opus groom 17,976 cards / 89,880 tris; LODs 26,964 / 13,482 / 3,596 tris keeping
+  99 / 98 / 97 % of the outline; Tripo texture 2048, fitted 0 (the body came back where it was), mean distance 0.001 %;
+  Unity 6000.6.4 URP Linear: chase test with fur 4 pounces, planted paws 0.00 cm a frame on average, 0.95 worst;
+  QuadrupedFurLookdev pictures (front / side / back light, low sun, shade, LOD0-2) clean after: the subsurface colour taken
+  from the fur's tips (was the monkey's light blue), rim power 4, strength 1.8, 0.25 thinness at the roots, colour-space
+  aware vertex colours (a Gamma project doubled the saturation), no card shadows (speckles).
+  sandbox_test is URP 17.6 now (MenaPropUrpSetup, Linear colour space; the Built-in settings backed up beside it).
+  Fixed on the way: SoftMaskPostprocessor overwrote the cards' vertex colours (skips Fur_* now); the viewer GLB carried the
+  guides, the full coat and all LODs (now body + LOD0 with vertex-colour materials, 5 MB); a new groom left the LOD step's
+  full coat behind; a stale chase_test.txt was read as this run's result.
+  NOT TESTED: the new-furless-body path (Tripo multiview, card char_fur_newbody; the user dropped it), the fur on a
+  non-fox animal, the Built-in subshader in pictures, a phone, color_over.
 - 2026-12-09 (Metin) CHARACTERS (0.38.0): a four-legged animal through the app with the quadruped-walk skill's scripts
   (app/character.py; server.py char_*; nothing of the skill rewritten). New object: Prop | Character · four legs, the
   animal's name (video prompts), reference videos local / Higgsfield / none, Into Unity. job.kind = 'character',

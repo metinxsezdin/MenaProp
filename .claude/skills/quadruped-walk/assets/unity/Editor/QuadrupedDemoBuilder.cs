@@ -57,6 +57,36 @@ public static class QuadrupedDemoBuilder
         AssetDatabase.CreateAsset(m, DIR + "/" + name + ".mat"); return m;
     }
 
+    // Fur cards (fur-card-groom, MenaProp's fur step): meshes Fur_LOD0..2 skinned to the same bones. They get the FurCards
+    // shader (vertex colour = fur colour, alpha = tip thinness; normals as imported, never recalculated) and an LOD Group
+    // in which the body is in every level and the coat thins out with distance.
+    static void FurSetup(GameObject fox)
+    {
+        var fur = fox.GetComponentsInChildren<SkinnedMeshRenderer>(true).Where(r => r.name.StartsWith("Fur_LOD")).OrderBy(r => r.name).ToArray();
+        if (fur.Length == 0) return;
+        var sh = Shader.Find("Realm/FurCards"); if (!sh) { Say("fur: the FurCards shader is missing, the coat keeps its imported material"); return; }
+        string mp = DIR + "/FurCards.mat"; var m = AssetDatabase.LoadAssetAtPath<Material>(mp);
+        if (!m) { m = new Material(sh); AssetDatabase.CreateAsset(m, mp); }
+        m.SetColor("_SubsurfaceColor", FurSubsurface(fur[0])); EditorUtility.SetDirty(m);
+        foreach (var r in fur) { r.sharedMaterials = r.sharedMaterials.Select(_ => m).ToArray(); r.updateWhenOffscreen = true; r.shadowCastingMode = ShadowCastingMode.Off; }   // the body casts the shadow; cards shadowing each other look speckled
+        var body = fox.GetComponentsInChildren<Renderer>(true).Where(r => !r.name.StartsWith("Fur_")).ToArray();
+        var lg = fox.GetComponent<LODGroup>(); if (!lg) lg = fox.AddComponent<LODGroup>(); float[] h = { .35f, .12f, .01f };
+        lg.SetLODs(fur.Select((r, i) => new LOD(i < h.Length ? h[i] : .01f, body.Concat(new Renderer[] { r }).ToArray())).ToArray()); lg.RecalculateBounds();
+        Say("fur: " + string.Join(", ", fur.Select(r => r.name + " " + (r.sharedMesh.triangles.Length / 3) + " tris")) + " (LOD Group, shader " + sh.name + ")");
+    }
+
+    // The light that comes through the fur's thin tips: the tips' own colour, lighter and a little more saturated (the groom
+    // notes: never white; a blue coat glows light blue, a red fox warm orange).
+    public static Color FurSubsurface(SkinnedMeshRenderer r)
+    {
+        var c = r.sharedMesh.colors32; if (c == null || c.Length == 0) return new Color(.9f, .8f, .7f);
+        float R = 0, G = 0, B = 0; int n = 0;
+        for (int i = 0; i < c.Length; i++) if (c[i].a > 150) { R += c[i].r; G += c[i].g; B += c[i].b; n++; }
+        if (n == 0) return new Color(.9f, .8f, .7f);
+        var avg = new Color(R / n / 255f, G / n / 255f, B / n / 255f); Color.RGBToHSV(avg, out float h, out float s, out float v);
+        return Color.HSVToRGB(h, Mathf.Clamp01(s * 1.1f), 1f) * .55f + Color.white * .45f * Mathf.Lerp(1f, .6f, s);
+    }
+
     [MenuItem("MenaProp/Quadruped/Build demo scene")]
     public static void Build()
     {
@@ -82,7 +112,7 @@ public static class QuadrupedDemoBuilder
         var ground = GameObject.CreatePrimitive(PrimitiveType.Plane); ground.name = "Ground"; ground.transform.localScale = new Vector3(60, 1, 60);
         var gm = Mat("Ground", Color.white, tex); gm.mainTextureScale = new Vector2(300, 300); ground.GetComponent<Renderer>().sharedMaterial = gm;   // 2 m squares
 
-        var fox = (GameObject)PrefabUtility.InstantiatePrefab(AssetDatabase.LoadAssetAtPath<GameObject>(trotPath)); fox.name = "Fox";
+        var fox = (GameObject)PrefabUtility.InstantiatePrefab(AssetDatabase.LoadAssetAtPath<GameObject>(trotPath)); fox.name = "Fox"; FurSetup(fox);
         var anim = fox.GetComponent<Animator>(); if (!anim) anim = fox.AddComponent<Animator>();
         anim.runtimeAnimatorController = ctrl; anim.applyRootMotion = false; anim.cullingMode = AnimatorCullingMode.AlwaysAnimate;
         var rig = fox.AddComponent<QuadrupedRig>(); rig.rootFromPaws = true; rig.footLock = true; rig.lookSpeed = 70f; rig.lookMaxAngle = 80f; rig.Bind();
@@ -184,7 +214,7 @@ public static class QuadrupedDemoBuilder
         var up = sSit.AddTransition(sWalk); up.hasExitTime = false; up.hasFixedDuration = true; up.duration = 0.35f; up.AddCondition(AnimatorConditionMode.If, 0, "Walk");
 
         var scene = EditorSceneManager.NewScene(NewSceneSetup.DefaultGameObjects, NewSceneMode.Single); if (hills) Hills(); else Ground();
-        var fox = (GameObject)PrefabUtility.InstantiatePrefab(AssetDatabase.LoadAssetAtPath<GameObject>(walkPath)); fox.name = "Fox";
+        var fox = (GameObject)PrefabUtility.InstantiatePrefab(AssetDatabase.LoadAssetAtPath<GameObject>(walkPath)); fox.name = "Fox"; FurSetup(fox);
         var anim = fox.GetComponent<Animator>(); if (!anim) anim = fox.AddComponent<Animator>();
         anim.runtimeAnimatorController = ctrl; anim.applyRootMotion = false; anim.cullingMode = AnimatorCullingMode.AlwaysAnimate;
         var rig = fox.AddComponent<QuadrupedRig>(); rig.rootFromPaws = true; rig.footLock = true; rig.lookSpeed = 120f; rig.lookMaxAngle = 70f; rig.maxPull = 0.4f; if (hills) rig.groundMask = 1; rig.Bind();

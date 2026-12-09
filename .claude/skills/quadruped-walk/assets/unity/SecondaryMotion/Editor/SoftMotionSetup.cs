@@ -22,7 +22,7 @@ public static class SoftMotionSetup
     /// False (and nothing changed) if the rig has no ear bones or the shader is missing.
     public static bool Add(GameObject fox, LayerMask ground)
     {
-        var smr = fox.GetComponentInChildren<SkinnedMeshRenderer>(); var shader = Shader.Find("SecondaryMotion/SquishLit");
+        var smr = fox.GetComponentsInChildren<SkinnedMeshRenderer>().FirstOrDefault(r => !r.name.StartsWith("Fur_")); var shader = Shader.Find("SecondaryMotion/SquishLit");   // the body, not a fur LOD
         if (!smr || !shader || fox.GetComponent<SpringChain>() || !smr.bones.Any(b => b.name == "ear_left_a") || SoftMaskPostprocessor.TailLine(smr) == null) return false;
         if (smr.sharedMesh.colors32.Length == 0) { Debug.LogWarning("SoftMotionSetup: the mesh has no masks. The fox FBX must be in Assets/Fox or Assets/FoxChase."); return false; }
         if (!AssetDatabase.IsValidFolder("Assets/QuadrupedDemo")) AssetDatabase.CreateFolder("Assets", "QuadrupedDemo");

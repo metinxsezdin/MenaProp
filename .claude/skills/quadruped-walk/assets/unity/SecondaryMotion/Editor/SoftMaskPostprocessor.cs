@@ -37,6 +37,7 @@ public class SoftMaskPostprocessor : AssetPostprocessor
         if (!Mine) return;
         foreach (var r in root.GetComponentsInChildren<SkinnedMeshRenderer>(true))
         {
+            if (r.name.StartsWith("Fur_")) continue;   // fur cards carry their own colour and tip thinness in the vertex colours
             var mesh = r.sharedMesh; var w = mesh.boneWeights; var v = mesh.vertices; var c = new Color32[mesh.vertexCount]; var names = r.bones.Select(b => b.name).ToArray(); var line = TailLine(r);
             for (int i = 0; i < c.Length && i < w.Length; i++)
             {

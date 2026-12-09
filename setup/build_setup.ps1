@@ -51,6 +51,12 @@ Get-ChildItem (Join-Path $sk 'scripts') -File -Filter *.py | Copy-Item -Destinat
 Get-ChildItem (Join-Path $sk 'assets') -File -Filter *.json | Copy-Item -Destination (Join-Path $skd 'assets')
 Copy-Item (Join-Path $sk 'assets\unity') (Join-Path $skd 'assets') -Recurse -Force
 Get-ChildItem (Join-Path $sk 'references') -File -Filter *.md | Copy-Item -Destination (Join-Path $skd 'references')
+# the fur step (fur-card-groom, scripts\quadruped): fur_sheet, shrink, groom, lods, body_color, and the FurCards shader
+$fk = Join-Path $root '.claude\skills\fur-card-groom'; $fkd = Join-Path $stage '.claude\skills\fur-card-groom'
+New-Item -ItemType Directory -Force (Join-Path $fkd 'scripts\quadruped'), (Join-Path $fkd 'unity') | Out-Null
+Copy-Item (Join-Path $fk 'SKILL.md') $fkd
+Get-ChildItem (Join-Path $fk 'scripts\quadruped') -File -Filter *.py | Copy-Item -Destination (Join-Path $fkd 'scripts\quadruped')
+Copy-Item (Join-Path $fk 'unity\FurCards.shader') (Join-Path $fkd 'unity')
 # the Android companion app (android/build_apk.py), served to phones at /MenaProp-Companion.apk
 $apk = Join-Path $root 'dist\MenaProp-Companion.apk'
 if (Test-Path $apk) {
@@ -70,7 +76,7 @@ if (Get-ChildItem $spsm -Filter *.spsm -ErrorAction SilentlyContinue) {
     Copy-Item (Join-Path $spsm '*.spsm') (Join-Path $stage 'substance\smart_materials')
 }
 foreach ($need in 'MenaProp.exe', 'MenaProp-MCP.exe', '_internal', 'run_prop.py', 'designer\prop_material.sbsar', 
-                  'substance\prop_job_hook.py', 'substance\run_hidden.py', 'prism\publish_prism.py', 'tripo\prepare_pair.py', 'rigging\SKILL.md', 'rigging\rig_build.py', 'rigging\CHARACTER.md',
+                  'substance\prop_job_hook.py', 'substance\run_hidden.py', 'prism\publish_prism.py', 'tripo\prepare_pair.py', 'rigging\SKILL.md', 'rigging\rig_build.py', 'rigging\CHARACTER.md', 'rigging\FUR.md', '.claude\skills\fur-card-groom\scripts\quadruped\groom.py',
                   '.claude\skills\quadruped-walk\scripts\build_rig.py', '.claude\skills\quadruped-walk\assets\unity\QuadrupedRig.cs',
                   'zbrush\zb_remesh.py', 'zbrush\zb_edit.py', 'zbrush\hd_to_obj.py') {
     if (-not (Test-Path (Join-Path $stage $need))) { throw "The staged program is missing $need" }

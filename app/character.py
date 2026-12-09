@@ -282,8 +282,26 @@ for c in clips:
         if hasattr(st, "action_slot") and act.slots: st.action_slot = act.slots[0]
         n += 1; break
 rig.animation_data.action = None
-bpy.ops.object.select_all(action="SELECT")
-bpy.ops.export_scene.gltf(filepath=out, export_format="GLB", export_animation_mode="NLA_TRACKS", export_anim_single_armature=True)
+# what the 3D view shows: the body, the rig and the nearest fur LOD only (not the full coat, the other LODs or the guides)
+body = bpy.data.objects["Lion"]; fur = [o for o in bpy.data.objects if o.get("lod") == 0]
+if not fur: fur = [o for o in bpy.data.objects if o.get("fur") and o.type == "MESH"][:1]
+keep = [body, rig] + fur
+for o in list(bpy.data.objects):
+    if o not in keep and o.type in ("MESH", "CURVE"): bpy.data.objects.remove(o)
+def vc_material(o):          # a plain material that takes the vertex colour, so glTF carries it (the preview nodes do not export)
+    me = o.data
+    if not me.color_attributes: return
+    m = bpy.data.materials.new(o.name + "_view"); m.use_nodes = True; nt = m.node_tree; bs = nt.nodes["Principled BSDF"]
+    ca = nt.nodes.new("ShaderNodeVertexColor"); ca.layer_name = me.color_attributes.active_color.name if me.color_attributes.active_color else me.color_attributes[0].name
+    nt.links.new(ca.outputs["Color"], bs.inputs["Base Color"]); bs.inputs["Roughness"].default_value = .9
+    me.materials.clear(); me.materials.append(m)
+for o in fur: vc_material(o)
+if not any(n.type == "TEX_IMAGE" for m in body.data.materials if m and m.use_nodes for n in m.node_tree.nodes): vc_material(body)
+for o in keep: o.hide_set(False); o.hide_viewport = False
+bpy.ops.object.select_all(action="DESELECT")
+for o in keep: o.select_set(True)
+bpy.ops.export_scene.gltf(filepath=out, export_format="GLB", use_selection=True, export_animation_mode="NLA_TRACKS",
+                          export_anim_single_armature=True, export_vertex_color="ACTIVE")
 print("CHARGLB", n, "clips", out)
 '''
 
@@ -493,9 +511,11 @@ def unity_test(exe, project, out_dir=None, on_proc=None):
         p.kill()
         raise RuntimeError('Unity did not finish the test in 30 minutes.')
     txt = ''
+    rp = os.path.join(project, 'chase_test.txt')
     try:
-        with open(os.path.join(project, 'chase_test.txt'), encoding='utf-8') as f:
-            txt = f.read()
+        if os.path.getmtime(rp) >= t0:            # an old report from an earlier run is not this run's result
+            with open(rp, encoding='utf-8') as f:
+                txt = f.read()
     except OSError:
         pass
     r = {'ok': p.returncode == 0 and bool(txt), 'text': txt[-4000:]}
@@ -520,4 +540,163 @@ def unity_test(exe, project, out_dir=None, on_proc=None):
             r['text'] = ' | '.join(errs)[-600:] or 'Unity ended with code %s.' % p.returncode
         except OSError:
             r['text'] = 'Unity ended with code %s.' % p.returncode
+    return r
+
+
+# ---------------------------------------------------------------- fur (2026-12-09): hair cards on the rig
+# fur-card-groom skill, scripts/quadruped: fur_sheet.py (the four views), shrink.py (the furless body measured from a
+# furless picture), groom.py (the cards; the object's Claude writes its params), lods.py (phone LODs). The cards are
+# skinned to the rig, so the clips and Unity take them along.
+def fur_scripts(root):
+    return os.path.join(root, '.claude', 'skills', 'fur-card-groom', 'scripts', 'quadruped')
+
+
+def fur_paths(out_dir):
+    d = cdir(out_dir, 'fur')
+    return {'dir': d, 'sheet': os.path.join(d, 'sheet'), 'furry': os.path.join(d, 'sheet', 'furry_sheet.png'),
+            'bare': os.path.join(d, 'bare_sheet.png'), 'guide': os.path.join(d, 'guide_sheet.png'),
+            'views': os.path.join(d, 'bare_views'), 'shrink': os.path.join(d, 'shrink'), 'params': os.path.join(d, 'params.json'),
+            'groom': os.path.join(d, 'groom'), 'lods': os.path.join(d, 'lods')}
+
+
+VIEWS_TEXT = ('a clean 2 by 2 grid of four equal square panels separated by thin white lines: top-left the front view (the animal '
+              'looks at the camera), top-right the left side view (nose to the left), bottom-left the back view, bottom-right the '
+              'right side view (nose to the right)')
+
+
+def fur_prompt_bare(animal):
+    a = (animal or 'animal').strip()[:40] or 'animal'
+    return ('Use the attached image as the exact base. It shows ONE %s as an untextured grey clay sculpt in %s. Keep exactly the same '
+            'layout, the same four views, the same scale, the same camera angles, the same ground line, the same lighting, background '
+            'and white lines. Remove all the fur completely and reveal only the body underneath: a clean, smooth, furless %s body '
+            'sculpt with natural, correct anatomy for this animal. The body is slimmer than the furry silhouette, because the fur volume '
+            'is gone: thinner neck, chest, body, legs and tail, clear cheeks and jaw, soft readable muscle and bone forms at the '
+            'shoulders, elbows, ribcage, hips and knees. Eyes, nose, ears and paws stay exactly the same and in the same place; joints '
+            'and paws stay in the same position. Surface is smooth matte medium-gray clay, no fur, no hair, no stubble, no fur texture, '
+            'no wrinkled skin. Identical body in all four views. No text, no labels, nothing cropped.') % (a, VIEWS_TEXT, a)
+
+
+def fur_prompt_guide(animal):
+    a = (animal or 'animal').strip()[:40] or 'animal'
+    return ('Image 1 is the furless %s body, image 2 is the same %s with fur. Keep image 1 exactly the same: same body, pose, the same '
+            'four views in %s, same layout, scale, lighting and background. On top of the gray body, draw XGen-style fur grooming '
+            'guides that describe the fur of image 2: sparse, evenly spaced, thin, clean, single guide curves, each rooted on the skin '
+            'and rising slightly off the surface, then bending along the fur direction. Match the fur flow and length of image 2: from '
+            'the nose back over the head, outward and down on the cheeks, down and back on the neck and chest, backward along the back, '
+            'down and backward on the sides and belly, down the legs toward the paws, and along the tail toward its tip. Longer guides '
+            'where image 2 has long fur (usually the neck ruff, chest, back and tail); short guides on the face, lower legs and paws. '
+            'No guides on the nose, eyes and paw pads. Guides never cross each other, neighbouring guides flow smoothly in similar '
+            'directions, left and right sides are symmetrical. Colour the guides by region in flat bright colours: head and cheeks '
+            'orange, neck and chest yellow, back and sides cyan, belly green, legs magenta, tail red. The same region has the same colour '
+            'in every view. The gray body stays clearly visible between the guides. Not dense fur, no fur clumps, no arrows, no text, '
+            'no labels, nothing cropped.') % (a, a, VIEWS_TEXT)
+
+
+def _fur_run(blender, root, script, args, blend=None, timeout=1800, on_proc=None, tag=''):
+    rc, out = blender_run(blender, os.path.join(fur_scripts(root), script), args, blend=blend, timeout=timeout, on_proc=on_proc)
+    line = next((l for l in reversed(out.splitlines()) if l.startswith(tag + ' DONE') or l.startswith('FURSHEET')), None)
+    if rc != 0 or not line:
+        raise RuntimeError('%s failed in Blender: %s' % (script, tail(out)))
+    return line, out
+
+
+def fur_sheet(blender, root, out_dir, name, on_proc=None):
+    """The four views of the rigged model (front, left, back, right) for the furless and guide pictures."""
+    p = fur_paths(out_dir)
+    _fur_run(blender, root, 'fur_sheet.py', [rig_paths(out_dir, name)['rig'], p['sheet']], on_proc=on_proc, tag='FURSHEET')
+    return p['furry']
+
+
+def fur_split(sheet_png, views_dir):
+    """A 2 by 2 sheet -> front / left / back / right PNG files (Tripo's multiview takes them)."""
+    from PIL import Image
+    os.makedirs(views_dir, exist_ok=True)
+    im = Image.open(sheet_png).convert('RGB'); w, h = im.size; hw, hh = w // 2, h // 2
+    for n, (c, r) in {'front': (0, 0), 'left': (1, 0), 'back': (0, 1), 'right': (1, 1)}.items():
+        box = (c * hw + 4, r * hh + 4, (c + 1) * hw - 4, (r + 1) * hh - 4)       # leave the white lines out
+        im.crop(box).save(os.path.join(views_dir, n + '.png'))
+    return views_dir
+
+
+def fur_shrink(blender, root, out_dir, name, on_proc=None):
+    """Measured shrink of the rigged mesh to the furless picture (shrink.py --save); the old mesh stays as *_furry.blend."""
+    p = fur_paths(out_dir)
+    line, _ = _fur_run(blender, root, 'shrink.py', [rig_paths(out_dir, name)['rig'], p['sheet'], p['bare'], p['shrink'], '--save'],
+                       on_proc=on_proc, tag='SHRINK')
+    r = json.loads(line.split(' ', 2)[2])
+    r['picture'] = rel(out_dir, os.path.join(p['shrink'], 'shrink_check.png'))
+    return r
+
+
+def fur_brief(root, out_dir, name, blender, animal):
+    p = fur_paths(out_dir)
+    j = lambda x: x.replace('\\', '/')
+    pc = os.path.join(p['dir'], 'paint', 'body_colour.png')
+    note = (' The body HAS its own colours (Tripo, unlit; picture %s): the cards take them, so leave "color" out and use "color_over" '
+            'only for a region that must differ.' % j(pc)) if os.path.isfile(pc) else ''
+    return ('(From the app: this is the FUR step of a character, a %s. Read %s and follow it. Values for this object: groom script %s; '
+            'Blender %s; the rig %s; the furry four-view picture %s; the furless one %s; the guide picture %s; write the params to %s '
+            'and the groom output to %s.%s Look at every check picture before you answer and end with one short paragraph in plain '
+            'words.)' % (animal or 'animal', j(os.path.join(root, 'rigging', 'FUR.md')), j(os.path.join(fur_scripts(root), 'groom.py')),
+                         j(blender), j(rig_paths(out_dir, name)['rig']), j(p['furry']), j(p['bare']), j(p['guide']), j(p['params']), j(p['groom']), note))
+
+
+FUR_INFO = r'''
+import bpy, json
+f = bpy.data.objects.get("Fur"); lods = sorted(o.name for o in bpy.data.objects if o.get("lod") is not None)
+print("FURINFO " + json.dumps({"fur": bool(f), "cards": (len(f.data.vertices) // 7) if f else 0,
+      "skinned": bool(f and any(m.type == "ARMATURE" for m in f.modifiers)), "lods": lods}))
+'''
+
+
+def fur_state(blender, out_dir, name, scratch):
+    """What the rig file holds: {fur, cards, skinned, lods}."""
+    s = os.path.join(scratch, 'fur_info.py')
+    with open(s, 'w', encoding='utf-8') as f:
+        f.write(FUR_INFO)
+    rc, out = blender_run(blender, s, [], blend=rig_paths(out_dir, name)['rig'], timeout=300)
+    line = next((l for l in out.splitlines() if l.startswith('FURINFO ')), None)
+    return json.loads(line[8:]) if line else {'fur': False, 'cards': 0, 'skinned': False, 'lods': []}
+
+
+def fur_last_groom(out_dir):
+    """The newest groom version's report and sheet picture."""
+    d = fur_paths(out_dir)['groom']
+    vers = sorted((f[:-5] for f in os.listdir(d) if re.fullmatch(r'v\d+\.json', f)), key=lambda x: int(x[1:])) if os.path.isdir(d) else []
+    if not vers:
+        return None
+    v = vers[-1]
+    try:
+        with open(os.path.join(d, v + '.json'), encoding='utf-8') as f:
+            r = json.load(f)
+    except (OSError, ValueError):
+        return None
+    pic = os.path.join(d, 'renders', v + '_sheet.png')
+    return {'version': v, 'cards': r.get('cards'), 'tris': r.get('tris'), 'regions': r.get('regions'),
+            'picture': rel(out_dir, pic) if os.path.isfile(pic) else None, 'versions': len(vers)}
+
+
+def fur_lods(blender, root, out_dir, name, on_proc=None):
+    """Phone LODs (lods.py) on the groomed rig, written into it. Returns the report + picture."""
+    p = fur_paths(out_dir); rig = rig_paths(out_dir, name)['rig']
+    line, _ = _fur_run(blender, root, 'lods.py', [rig, p['lods'], 'lod', '--save', rig], timeout=3600, on_proc=on_proc, tag='LOD')
+    r = json.loads(line.split(' ', 2)[2])
+    pic = os.path.join(p['lods'], 'renders', 'lod_lods.png')
+    r['picture'] = rel(out_dir, pic) if os.path.isfile(pic) else None
+    return r
+
+
+def fur_body_export(blender, root, out_dir, name):
+    """The rig's body alone, rest pose, as a GLB for Tripo's texture (body_color.py export)."""
+    d = cdir(out_dir, 'fur', 'paint'); glb = os.path.join(d, name + '_body.glb')
+    _fur_run(blender, root, 'body_color.py', ['export', rig_paths(out_dir, name)['rig'], glb], tag='BODYCOLOR')
+    return glb
+
+
+def fur_body_colour(blender, root, out_dir, name, textured):
+    """The textured copy's colours onto the rig's body ("albedo"), saved into the rig."""
+    d = cdir(out_dir, 'fur', 'paint')
+    line, _ = _fur_run(blender, root, 'body_color.py', ['apply', rig_paths(out_dir, name)['rig'], textured, d, '--save'], tag='BODYCOLOR')
+    r = json.loads(line.split(' ', 2)[2])
+    r['picture'] = rel(out_dir, os.path.join(d, 'body_colour.png'))
     return r

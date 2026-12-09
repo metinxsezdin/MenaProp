@@ -44,6 +44,8 @@ LABELS = {  # tool name -> what the app shows
     'tripo_get_image_task': 'Tripo: waiting for the views',
     'tripo_get_image_asset': 'Tripo: reading the views',
     'tripo_multiview_to_model': 'Tripo: model from the four views started',
+    'tripo_create_model_upload_grant': 'Tripo: uploading the model',
+    'tripo_import_model': 'Tripo: importing the model',
     'tripo_remesh_model': 'Tripo: retopology started',
     'tripo_smart_low_poly_model': 'Tripo: low-poly started',
 }
@@ -419,3 +421,64 @@ def _agent(text, allowed, schema, work_dir, on_step, on_proc, model, timeout_s, 
         label = 'Tripo: a step that is not allowed was blocked (%s)' % ', '.join(w.strip() for w in what)[:120]
         on_step(label, 'denied', {}) if tool_input else on_step(label, 'denied')
     return out
+
+
+def character_views_prompt(views_dir, key_prefix, attempt=1):
+    """A character's furless body from its four furless views (fur step, 2026-12-09): Smart Mesh P2, no texture (a grey
+    body under the fur cards). One paid step: tripo_multiview_to_model."""
+    out = views_dir.replace(os.sep, '/')
+    have = {v: os.path.getsize(os.path.join(views_dir, v + '.png')) for v in ('front', 'left', 'back', 'right')}
+    n = '%02d' % attempt
+    return f"""{RULES}
+The only paid step here is tripo_multiview_to_model: never repeat it with a new key.
+
+The four views already exist as files; do not generate any image.
+1. For each of these files: {', '.join('"%s/%s.png" (%d bytes)' % (out, v, s) for v, s in have.items())}
+   call tripo_create_image_upload_grant(content_type="image/png", size_bytes=<its size>) and upload it with ONE Bash
+   call: curl -s --fail -X PUT <each required header as -H "Name: value"> --data-binary @"<the file>" "<upload_url>"
+   Keep each view's object_key.
+2. tripo_multiview_to_model(family="smart_mesh", model_version="Nexus-v2.0-20260801", quad=true, face_limit=25000,
+   symmetry=true, texture=false, front=<front object_key>, left=<left object_key>, back=<back object_key>,
+   right=<right object_key>, idempotency_key="{key_prefix}-barebody-{n}"). Wait for it.
+3. tripo_get_model_asset(model_id=<the model id from step 2>): take model_url.
+Final structured output: ok=true, hd_model_id=<that model id>, high_url=<its model_url>.
+If anything failed: ok=false, error = one short English sentence saying which step failed and why, plus the
+hd_model_id if you already have it."""
+
+
+def run_views_model(views_dir, key_prefix, work_dir, on_step, on_proc=None, model='sonnet', timeout_s=40 * 60):
+    """The furless body of a character from its four views (one paid Tripo task). Returns the structured result."""
+    return _agent(character_views_prompt(os.path.abspath(views_dir), key_prefix), ALLOWED + MULTIVIEW_TOOLS, SCHEMA, work_dir,
+                  on_step, on_proc, model, timeout_s)
+
+
+TEXTURE_BODY_TOOLS = ['mcp__tripo__tripo_create_model_upload_grant', 'mcp__tripo__tripo_import_model',
+                      'mcp__tripo__tripo_texture_model', 'mcp__tripo__tripo_get_model_task', 'mcp__tripo__tripo_get_model_task_progress',
+                      'mcp__tripo__tripo_get_model_asset', 'mcp__tripo__tripo_get_model_task_by_idempotency_key', 'Bash(curl:*)', 'Bash(sleep:*)']
+
+
+def texture_body_prompt(model_file, key_prefix, animal, attempt=1):
+    """A character's body coloured by Tripo (fur step, 2026-12-09): import our GLB as it is, texture it from a text prompt,
+    unlit (delight, flat albedo). The fur takes its colours from it. Paid: the texture; the import as Tripo charges it."""
+    f = model_file.replace(os.sep, '/'); size = os.path.getsize(model_file); n = '%02d' % attempt
+    text = ('Realistic %s coat colours as a flat unlit albedo texture: the natural colour pattern of this animal on every part of the '
+            'body, head, ears, legs, paws, belly, chest and tail; no lighting, no shading, no shadows, no highlights, no ambient '
+            'occlusion; even, matte, painted colour only.') % (animal or 'animal')
+    return f"""{RULES}
+The paid steps here are tripo_import_model and tripo_texture_model: never repeat either with a new key.
+
+1. tripo_create_model_upload_grant(format="glb", size_bytes={size}). Upload "{f}" with ONE Bash call:
+   curl -s --fail -X PUT -H "Content-Type: application/octet-stream" <each other required header as -H "Name: value">
+   --data-binary @"{f}" "<upload_url>"
+2. tripo_import_model(resource_key=<object_key>, skip_normalization=true, idempotency_key="{key_prefix}-bodyimport-{n}"). Wait for it;
+   its model id is task.model_ids[0].
+3. tripo_texture_model(source_model_id=<that model id>, prompt_text={json.dumps(text)}, texture_quality="standard", delight=true,
+   texture_alignment="geometry", idempotency_key="{key_prefix}-bodytex-{n}"). Wait for it.
+4. tripo_get_model_asset(model_id=<the textured model id from step 3>): take model_url.
+Final structured output: ok=true, hd_model_id=<the textured model id>, high_url=<its model_url>.
+If anything failed: ok=false, error = one short English sentence saying which step failed and why."""
+
+
+def run_texture_body(model_file, key_prefix, animal, work_dir, on_step, on_proc=None, model='sonnet', timeout_s=40 * 60):
+    return _agent(texture_body_prompt(os.path.abspath(model_file), key_prefix, animal), TEXTURE_BODY_TOOLS, SCHEMA, work_dir,
+                  on_step, on_proc, model, timeout_s)

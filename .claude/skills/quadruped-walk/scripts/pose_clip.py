@@ -196,6 +196,8 @@ print("POSE frames %d | wrist / hock missed its target by (m, at frame): %s" % (
 print("POSE a miss above ~0.01 means the leg could not reach in that frame: bring the paw closer to the body or move the body")
 bpy.ops.wm.save_as_mainfile(filepath=out + "/" + NAME + ".blend")
 bpy.ops.object.select_all(action="DESELECT"); mesh.select_set(True); rig.select_set(True)
+for _o in bpy.data.objects:                 # fur cards (fur-card-groom lods.py): Fur_LOD0..2 go with the clip
+    if _o.get("fur") and _o.get("lod") is not None: _o.hide_set(False); _o.select_set(True)
 bpy.ops.export_scene.fbx(filepath=out + "/" + NAME + ".fbx", use_selection=True, add_leaf_bones=False, object_types={"ARMATURE", "MESH"},
                          bake_anim=True, bake_anim_use_nla_strips=False, bake_anim_use_all_actions=False)
 print("POSE DONE")

@@ -2,6 +2,26 @@
  "about": "What's new, newest first. Shown once after an update (the versions newer than settings.json whatsnew_seen); the version number in the top bar and the settings menu open it again. A tip's target is a CSS selector the Show me button points at; how says where to find it when it is not on the screen.",
  "versions": [
   {
+   "version": "0.39.0",
+   "tips": [
+    {
+     "title": "Fur on characters",
+     "text": "A character can get hair cards: Fur cards on New object, or the Fur section of the Character tab. After the rig, Higgsfield makes a furless and a guide picture of the model (a card first), the body is shrunk to the furless outline, the object's Claude grooms the coat, phone LODs follow, and the clips and Unity take the fur along. Cards ask before the pictures, after the groom and after the LODs.",
+     "how": "Select a character, Character tab, Fur."
+    },
+    {
+     "title": "Fur colours from the body",
+     "text": "Colour the body on Tripo sends the body to Tripo for an unlit texture (paid, a card first); the fur then takes its colours from it: white chest, dark ear tips and so on, without writing colours by hand.",
+     "how": "Character tab, Fur, Colour the body on Tripo."
+    },
+    {
+     "title": "A character opens with its clips",
+     "text": "The 3D view shows a character with its rig, fur and clips at once; the Rig button goes back to the plain model.",
+     "target": "#vRig"
+    }
+   ]
+  },
+  {
    "version": "0.38.0",
    "tips": [
     {

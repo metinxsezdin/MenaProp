@@ -241,6 +241,8 @@ for f in range(1, N + 1):
 print("WALK frames %d cycle %d | planted paw miss %.4f m, wrist/hock target miss %.4f m (both should be 0.0000: if not, the leg cannot reach - shorten the stride, raise 'drop', or check the joints)" % (N, int(T), miss_b, miss_j))
 bpy.ops.wm.save_as_mainfile(filepath=out + "/" + NAME + ".blend")
 bpy.ops.object.select_all(action="DESELECT"); mesh.select_set(True); rig.select_set(True)
+for _o in bpy.data.objects:                 # fur cards (fur-card-groom lods.py): Fur_LOD0..2 go with the clip
+    if _o.get("fur") and _o.get("lod") is not None: _o.hide_set(False); _o.select_set(True)
 bpy.ops.export_scene.fbx(filepath=out + "/" + NAME + ".fbx", use_selection=True, add_leaf_bones=False, object_types={"ARMATURE", "MESH"},
                          bake_anim=True, bake_anim_use_nla_strips=False, bake_anim_use_all_actions=False)
 print("WALK DONE")

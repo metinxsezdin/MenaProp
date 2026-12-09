@@ -45,6 +45,7 @@ PRICES = {
     'tripo_texture': 10,        # texture, standard (detailed: 20)
     'p1': 35, 'p2': 100, 'remesh': 5,
     'tripo_character': 110,     # a character: Smart Mesh P2 (100) + texture (10)
+    'tripo_barebody': 100,      # a character's furless body: Smart Mesh P2 from four views, no texture
     'smart': 10,                # ? Smart Low Poly
 }
 

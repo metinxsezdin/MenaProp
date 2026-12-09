@@ -584,7 +584,8 @@ function stats(j) {
 const COST_NAMES = {tripo_model: ['Tripo model', 'Tripo models'], tripo_views: ['views job', 'views jobs', 'Tripo four views'],
                     tripo_texture: ['Tripo texture', 'Tripo textures'], hunyuan_model: ['Hunyuan model', 'Hunyuan models'],
                     tripo_candidate: ['Tripo candidate', 'Tripo candidates'], higgsfield_image: ['Higgsfield image', 'Higgsfield images'],
-                    higgsfield_video: ['Higgsfield video', 'Higgsfield videos'], tripo_character: ['Tripo character model', 'Tripo character models']};
+                    higgsfield_video: ['Higgsfield video', 'Higgsfield videos'], tripo_character: ['Tripo character model', 'Tripo character models'],
+                    tripo_barebody: ['Tripo furless body', 'Tripo furless bodies']};
 const costName = (k, n) => (COST_NAMES[k] || [k, k])[n === 1 ? 0 : 1];
 // Tripo reference prices (app/credits.py PRICES): what a step costs, shown next to every paid action. Estimates.
 let PRICES = {tripo_character: 110, tripo_model: 40, tripo_model_geo: 30, tripo_views: 10, tripo_texture: 10, p1: 35, p2: 100, remesh: 5, smart: 10};
@@ -928,12 +929,14 @@ function renderMsgs(j) {
         <div class="btns"><button class="btn" data-hfuse="revise" data-f="${esc(m.image)}" title="This object's model is made again from this image (a paid Tripo job; a card asks first)">Remake this object</button><button class="btn" data-hfuse="new" data-f="${esc(m.image)}" title="A new object of its own from this image (a paid Tripo job; a card asks first)">New object…</button></div></div>`);
     }
     else if (m.role === 'confirm' && /^char_/.test((m.action || {}).type || '')) {     // a character's next step
-      const a = m.action, p = a.params || {}, hf = a.type === 'char_videos' && p.source === 'higgsfield';
+      const a = m.action, p = a.params || {}, hf = (a.type === 'char_videos' && p.source === 'higgsfield') || a.type === 'char_fur_images', tp = a.type === 'char_fur_newbody' || a.type === 'char_fur_paint';
       if (m.state !== 'pending') { out.push(`<div class="note">${m.state === 'approved' ? 'Approved' : 'Skipped'}: ${esc(m.text)}</div>`); continue; }
-      const head = hf ? `Spends Higgsfield credits${p.price != null ? `<small>≈ ${esc(p.price)} a video</small>` : ''}`
-        : {char_clips: 'Next: the clips<small>free</small>', char_videos: 'Next: reference videos<small>free · ComfyUI</small>', char_unity: 'Next: Unity<small>free</small>'}[a.type] || 'Next step';
+      const head = hf ? `Spends Higgsfield credits${p.price != null ? `<small>≈ ${esc(p.price)} ${a.type === 'char_fur_images' ? 'an image' : 'a video'}</small>` : ''}`
+        : tp ? `Spends Tripo credits${p.price ? `<small>${crd(p.price)}</small>` : ''}`
+        : {char_clips: 'Next: the clips<small>free</small>', char_videos: 'Next: reference videos<small>free · ComfyUI</small>', char_unity: 'Next: Unity<small>free</small>',
+           char_fur_groom: 'Next: phone LODs<small>free</small>', char_fur_lods: 'Next: the clips with fur<small>free</small>'}[a.type] || 'Next step';
       out.push(`<div class="card confirm"><div class="h">${head}</div><div>${esc(m.text)}</div>
-        <div class="btns"><button class="btn pri" data-confirm="${m.id}" data-accept="1" data-kind="${hf ? 'charhf' : 'char'}">Go on</button><button class="btn" data-confirm="${m.id}">Skip</button>${a.type !== 'char_clips' ? '<button class="btn" data-act="chartab">Character tab</button>' : '<button class="btn" data-act="chartab">See the rig</button>'}</div></div>`);
+        <div class="btns"><button class="btn pri" data-confirm="${m.id}" data-accept="1" data-kind="${hf ? 'charhf' : tp ? 'paid' : 'char'}">Go on</button><button class="btn" data-confirm="${m.id}">Skip</button>${a.type !== 'char_clips' ? '<button class="btn" data-act="chartab">Character tab</button>' : '<button class="btn" data-act="chartab">See the rig</button>'}</div></div>`);
       continue;
     }
     else if (m.role === 'confirm') {
@@ -1299,11 +1302,11 @@ const onAct = async e => {
   if (c) {
     const accept = !!c.dataset.accept;
     const cm = (j.chat || []).find(m => m.id === c.dataset.confirm) || {}, ca = cm.action || {};
-    const est = j.provider === 'hunyuan' ? 0 : tripoCost(ca.type, ca.params, j);
+    const est = j.provider === 'hunyuan' ? 0 : (ca.type === 'char_fur_newbody' || ca.type === 'char_fur_paint') ? (ca.params || {}).price || 0 : tripoCost(ca.type, ca.params, j);
     if (accept && c.dataset.kind === 'charhf') {
-      if (!await uiConfirm(`Make the reference videos on Higgsfield?
-
-It spends Higgsfield credits${ca.params && ca.params.price != null ? ' (about ' + ca.params.price + ' a video)' : ''}; a video that fails is not made again by itself.`, 'Spend credits')) return;
+      if (!await uiConfirm(ca.type === 'char_fur_images'
+        ? `Make the furless and the guide pictures on Higgsfield?\n\nTwo images; they spend Higgsfield credits${ca.params && ca.params.price != null ? ' (about ' + ca.params.price + ' each)' : ''}.`
+        : `Make the reference videos on Higgsfield?\n\nIt spends Higgsfield credits${ca.params && ca.params.price != null ? ' (about ' + ca.params.price + ' a video)' : ''}; a video that fails is not made again by itself.`, 'Spend credits')) return;
     } else if (accept && c.dataset.kind === 'hf') {
       if (!await uiConfirm(`Make the image on Higgsfield?\n\nIt spends Higgsfield credits${ca.params && ca.params.price != null ? ' (about ' + ca.params.price + ')' : ''} and takes a minute or two.`, 'Spend credits')) return;
     } else if (accept && !['prism', 'material', 'char'].includes(c.dataset.kind) && !await uiConfirm('This job spends ' + (j.provider === 'hunyuan' ? 'Hunyuan' : 'Tripo') + ' credits' + (est ? ' (' + crd(est) + ', a reference price)' : '') + '. Approve?')) return;
@@ -1865,7 +1868,7 @@ drop.addEventListener('drop', e => takeFiles(e.dataTransfer.files, batch.length 
 $('start').onclick = async () => {
   $('start').disabled = true; $('err').textContent = '';
   const body = {mode, prism_asset: $('fAsset').value.trim() || null, name: $('fName').value.trim(), faceLimit: +$('fFaces').value, highFaces: +$('fHigh').value, sizeLog2: +$('fSize').value};
-  if (OBJKIND === 'character') Object.assign(body, {kind: 'character', animal: $('fAnimal').value.trim(), video: $('fCharVideo').value, unity: $('fCharUnity').checked});
+  if (OBJKIND === 'character') Object.assign(body, {kind: 'character', animal: $('fAnimal').value.trim(), video: $('fCharVideo').value, unity: $('fCharUnity').checked, fur: $('fCharFur').checked});
   if (mode === 'tripo') { body.multiview = !$('mvRow').hidden && $('fMv').checked; if (hfId) body.higgsfield_id = hfId; else body.image = image; if (CLEAN.meta) { body.clean = CLEAN.meta; if (CLEAN.concept) body.concept = CLEAN.concept; } if (CLEAN.crop) { body.clean = CLEAN.meta || {model: 'crop', label: 'Cropped'}; if (CLEAN.crop.full && CLEAN.crop.full.startsWith('data:')) body.concept = CLEAN.crop.full; } body.provider = HUNYUAN ? $('fProv').value : 'tripo'; } else { body.highFile = $('fHighFile').value.trim(); body.lowFile = $('fLowFile').value.trim(); }
   try {
     let j = null;
@@ -2134,15 +2137,18 @@ async function rigClipsDialog(j) {
 // the rigged model (Rig…) in the 3D view instead of the plain one, with its clips; per object, on this computer
 const RIGVIEW = new Set(store('mp.rigview', []));
 const rigGlb = j => j && j.rig && j.rig.glb ? j.rig.glb : null;
+const RIGOFF = new Set();                                          // characters shown without the rig, this session
 $('vRig').onclick = () => {
   const j = current(); if (!rigGlb(j)) return;
+  if (isChar(j)) { RIGOFF.has(j.id) ? RIGOFF.delete(j.id) : RIGOFF.add(j.id); keys.view = null; renderView(); return; }
   RIGVIEW.has(j.id) ? RIGVIEW.delete(j.id) : RIGVIEW.add(j.id);
   try { localStorage.setItem('mp.rigview', JSON.stringify([...RIGVIEW])); } catch (e) { /* no storage */ }
   keys.view = null; renderView();
 };
 function renderView() {
   const j = current();
-  const rig = rigGlb(j) && RIGVIEW.has(j.id) && !VIEWV;          // the rig carries its own maps; parts are not in it
+  // a character opens on its rig (the clips and the fur) unless it was switched off here
+  const rig = rigGlb(j) && (RIGVIEW.has(j.id) || (isChar(j) && !RIGOFF.has(j.id))) && !VIEWV;          // the rig carries its own maps; parts are not in it
   $('vRig').hidden = !rigGlb(j); $('vRig').classList.toggle('on', !!rig);
   $('vRig').title = rig ? 'Back to the plain model' : 'The rigged model and its animation clips (made with Rig…)';
   const glb = rig ? fileUrl(j, rigGlb(j)) : j && j.files && j.files.glb ? fileUrl(j, j.files.glb) : null;
@@ -2721,13 +2727,14 @@ function renderGallery(j) {
 // ---------------- a character (four-legged animal, 2026-12-09): the Character tab. Steps model -> check -> rig ->
 // clips -> reference videos -> Unity; each next step comes as a card in the conversation (app/character.py).
 const isChar = j => !!(j && j.kind === 'character');
-const CHAR_STEPS = [['model', 'Model'], ['check', 'Check'], ['rig', 'Rig'], ['clips', 'Clips'], ['videos', 'Reference videos'], ['unity', 'Unity']];
+const CHAR_STEPS = [['model', 'Model'], ['check', 'Check'], ['rig', 'Rig'], ['fur', 'Fur'], ['clips', 'Clips'], ['videos', 'Reference videos'], ['unity', 'Unity']];
 function charStepState(j, c, k) {
   const order = CHAR_STEPS.map(s => s[0]), at = c.step === 'done' ? order.length : order.indexOf(c.step);
   const i = order.indexOf(k);
   if (k === 'model') return j.status === 'failed' && c.step === 'model' ? 'bad' : ['queued', 'tripo', 'waiting'].includes(j.status) ? (j.status === 'waiting' ? 'wait' : 'run') : 'ok';
   if (k === 'check') return c.check ? (c.check.ok ? 'ok' : 'bad') : (j.status === 'pipeline' ? 'run' : 'todo');
   if (k === 'rig') return c.rig ? (c.rig.ok ? 'ok' : (c.busy && c.step === 'rig' ? 'run' : 'bad')) : (c.busy && c.step === 'rig' ? 'run' : 'todo');
+  if (k === 'fur') { const f = c.fur || {}; return !f.on ? 'off' : f.done ? 'ok' : c.busy && /^Fur|groom/i.test(c.busy) ? 'run' : (f.groom || f.images) ? 'wait' : 'todo'; }
   if (k === 'clips') return (c.clips || []).length ? ((c.clips || []).every(x => x.ok) ? 'ok' : 'bad') : (c.busy && c.step === 'clips' ? 'run' : 'todo');
   if (k === 'videos') return c.video === 'none' && !(c.videos || []).length ? 'off' : (c.videos || []).length ? ((c.videos || []).every(x => x.file) ? 'ok' : 'bad') : (c.busy && c.step === 'videos' ? 'run' : 'todo');
   if (k === 'unity') return !c.unity && !c.unity_result ? 'off' : c.unity_result ? (c.unity_result.tested === false ? 'ok' : c.unity_result.ok ? 'ok' : 'bad') : (c.busy && c.step === 'unity' ? 'run' : 'todo');
@@ -2758,6 +2765,19 @@ function renderChar(j) {
     if (r.problems && r.problems.length) h += `<div class="warnbox">${r.problems.map(esc).join('<br>')}</div>`;
     if (r.pictures && r.pictures.length) h += pics(r.pictures, 8);
     if (!c.busy && !j.chat_busy) h += `<div class="btns"><button class="btn" data-char="rig">${r.t ? 'Rig again (Claude)' : 'Rig (Claude)'}</button>${r.t ? '<button class="btn" data-char="verify" title="Read the rig file again, e.g. after a fix in the chat">Check the rig</button>' : ''}${r.ok && !(c.clips || []).length ? '<button class="btn pri" data-char="next" data-step="clips">Make the clips…</button>' : ''}</div>`;
+  }
+  // fur
+  if ((c.rig || {}).ok) {
+    const fu = c.fur || {}, im = fu.images || {}, sh = fu.shrink, g = fu.groom, l = fu.lods, idle = !c.busy && !j.chat_busy;
+    h += `<h4 class="chh">Fur <small>${!fu.on ? 'off' : fu.done ? 'on the rig, with phone LODs' : g ? 'groomed, ' + (fu.groom_ok ? 'LODs next' : 'waiting for your look') : im.bare ? 'pictures ready' : 'not made yet'}</small></h4>
+      <label class="chfur"><input type="checkbox" id="chFur"${fu.on ? ' checked' : ''}> Hair cards on this character</label>`;
+    if (im.furry || im.bare || im.guide) h += `<div class="gal">${[['furry', 'The model'], ['bare', 'Furless'], ['guide', 'Guides']].filter(([k]) => im[k]).map(([k, t]) => `<figure><img loading="lazy" data-zoom src="${f(im[k])}" alt=""><figcaption>${t}</figcaption></figure>`).join('')}</div>`;
+    if (sh) h += `<p class="meta">Body shrunk to the furless picture: at most ${(100 * sh.shrink.max).toFixed(1)} cm, ${sh.shrink.moved_over_1cm} vertices over 1 cm. Outline overlap ${Object.entries(sh.views || {}).map(([k, x]) => `${k} ${x.overlap_before.toFixed(2)} → ${x.overlap_after.toFixed(2)}`).join(', ')}.</p>${sh.picture ? pics([sh.picture], 1) : ''}`;
+    if (g) h += `<p class="meta">${g.cards ? g.cards.toLocaleString('en-US') + ' cards' : ''}${g.tris ? ', ' + g.tris.toLocaleString('en-US') + ' triangles' : ''}${g.version ? ' · ' + esc(g.version) + (g.versions > 1 ? ' (' + g.versions + ' tries)' : '') : ''}</p>${g.picture ? pics([g.picture], 1) : ''}`;
+    if (l) h += `<table class="chtab"><tr><th>LOD</th><th>Cards</th><th>Triangles</th><th>Outline kept</th><th>Colour diff</th></tr>${(l.lods || []).map(x => { const vs = Object.values(x.views || {}); return `<tr><td>${esc(x.name.replace('Fur_', ''))}</td><td>${x.cards}</td><td>${x.tris}</td><td>${vs.length ? (100 * Math.min(...vs.map(v => v.overlap))).toFixed(1) + '%' : ''}</td><td>${vs.length ? Math.max(...vs.map(v => v.colour_diff_255)).toFixed(1) : ''}</td></tr>`; }).join('')}</table>${l.picture ? pics([l.picture], 1) : ''}`;
+    if (fu.paint) h += `<p class="meta">Body colours from Tripo (unlit)${fu.paint.fitted ? ', fitted onto the body' : ''}; the fur takes its colours from them.</p>${fu.paint.picture ? pics([fu.paint.picture], 1) : ''}`;
+    if (fu.newbody) h += `<p class="meta">New furless body: <button class="link" data-open="${esc(fu.newbody.id)}">${esc(fu.newbody.name)}</button></p>`;
+    if (fu.on && idle) h += `<div class="btns"><button class="btn pri" data-char="fur" data-fur="continue">${g ? 'Next fur step…' : im.bare ? 'Groom it…' : 'Make the fur…'}</button><button class="btn" data-char="fur" data-fur="paint" title="Tripo, paid: an unlit texture on this body; the fur takes its colours">${fu.paint ? 'Colour the body again…' : 'Colour the body on Tripo…'}</button>${im.bare && fu.body !== 'new' ? '<button class="btn" data-char="fur" data-fur="newbody" title="Tripo, paid: a new character from the four furless views">New furless body…</button>' : ''}${g ? '<button class="btn" data-char="fur" data-fur="groom">Groom again (Claude)</button><button class="btn" data-char="fur" data-fur="check" title="Read the rig again, e.g. after a fix in the chat">Check the fur</button>' : ''}${sh ? '<button class="btn" data-char="fur" data-fur="reshrink" title="Back to the furry body, measure and shrink again">Shrink again</button>' : ''}</div>`;
   }
   // clips
   if ((c.clips || []).length) {
@@ -2790,6 +2810,7 @@ function renderChar(j) {
 $('charpanel').addEventListener('change', async e => {
   const j = current(); if (!isChar(j)) return;
   const body = {action: 'set'};
+  if (e.target.id === 'chFur') { try { await api(`/api/jobs/${j.id}/character`, {action: 'fur', fur: 'on', on: e.target.checked}); refresh(); } catch (err) { alert(err.message); } return; }
   if (e.target.id === 'chAnimal') body.animal = e.target.value;
   else if (e.target.id === 'chVideo') body.video = e.target.value;
   else if (e.target.id === 'chUnity') body.unity = e.target.value === '1';
@@ -2801,7 +2822,7 @@ $('charpanel').addEventListener('click', async e => {
   const b = e.target.closest('button[data-char]'); const j = current(); if (!b || !isChar(j)) return;
   if (b.dataset.char === 'stop' && !await uiConfirm('Stop what is running on this character?', 'Stop')) return;
   b.disabled = true;
-  try { await api(`/api/jobs/${j.id}/character`, {action: b.dataset.char, step: b.dataset.step}); refresh(); } catch (err) { alert(err.message); b.disabled = false; }
+  try { await api(`/api/jobs/${j.id}/character`, {action: b.dataset.char, step: b.dataset.step, fur: b.dataset.fur}); refresh(); } catch (err) { alert(err.message); b.disabled = false; }
 });
 function renderLog(j) {
   let h = '';
