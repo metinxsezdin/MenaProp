@@ -73,6 +73,22 @@ and Track-On-R points:
   itself forward with the reach. The monkey: `elbow_out` 30 degrees around lift-off and 25 late in the swing,
   `scap_slide` 0.10, `duty_arm` 0.49, `off_arm` -0.10, `reach` 0.5 (0.8 overshot the wrist target by 3-5 cm).
 
+### Terrestrial quadrupedalism: what the research says and what the monkey uses now
+
+- Primates on the ground walk a diagonal-sequence, diagonal-couplet gait (DSDC): the hand on the same side lands about
+  0.55-0.61 of a cycle after the hind foot (baboons, Druelle et al. 2021, J Exp Biol 224 jeb242587; lateral sequence only
+  briefly). The generated reference walked a lateral sequence; the monkey now uses DSDC with limb phase 0.58 (touch-downs
+  LH 0, RF 0.08, RH 0.5, LF 0.58) and follows the biology, not that clip.
+- Large elbow yield: the elbow bends 40-50 degrees in the stance, 90 at the start of the swing. `drop_c` 0.04 with hand duty
+  0.55 gives 37-46 in the stance and up to 99 in the swing (it was 14-26: a straight, "stretched" arm).
+- Trunk on average a few degrees nose-down (about 3, swinging about 7); hind limbs carry more of the weight (Demes et al.
+  1994). Long stance, low stride frequency (about 1.3 Hz), large limb excursions (Larson et al. 2001).
+- Backwards and sideways walks (`dir`) on the same base: backwards reverses the touch-down phases (-td), sidesteps keep
+  them. Unity, 4 s each with cross-fades: forward 4.85, back 2.71, left 1.85, right 1.78 units straight along the intended
+  direction, planted slide 0.00 cm, no frame with nothing planted.
+- Wild macaques walk on two legs only in short bouts (carrying, looking over something); long bipedal walking is trained
+  (the Japanese performing monkeys of the bipedal studies). Rise, a few steps, drop is the natural use.
+
 Still open on the walk: the shoulder joint travels 27 cm per cycle (blade slide plus swing); with less slide the hand
 cannot reach where the reference lands it. At lift-off the wrist is still 16 cm behind the shoulder, so the elbow sits
 further back than in the reference for a few frames.

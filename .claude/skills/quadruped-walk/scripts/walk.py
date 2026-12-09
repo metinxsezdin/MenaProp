@@ -131,12 +131,16 @@ def set_rot(name, f, *rots):
     pb.rotation_quaternion = q; pb.keyframe_insert("rotation_quaternion", frame=f)
     if name == "tail_a": share_root(q, f)
 
+# "dir" (degrees, optional): the direction the animal travels in, on the ground; 0 = forward (as before), 180 = backwards,
+# 90 = to its left, -90 = to its right. The planted paws slide the opposite way and the swing carries the paw along it.
+# The paw still rolls about its sideways axis, so for a sidestep or a back-up keep toe_up and the stance / swing angles small.
+DIRV = Vector((math.cos(math.radians(P.get("dir", 0.0))), math.sin(math.radians(P.get("dir", 0.0))), 0.0))
 def foot_targets(limb, t):
     """-> (paw ball position, wrist / hock position, toe angle relative to the paw bone)"""
     kind = limb[:3]; H = SET[kind]; stride = SPEED[kind] * DUTY[kind]
     b0 = ball[limb][1] + Vector((OFF[kind], 0, -FLOOR[limb])); v = ball[limb][1] - joint[limb][1]; tv = TVEC[limb]
     def planted(p):
-        tip = b0 + tv + Vector((stride / 2 - stride * p, 0, 0))
+        tip = b0 + tv + DIRV * (stride / 2 - stride * p)
         tt = H["toe_up"] * max(0.0, (p - H["toe_start"]) / (1 - H["toe_start"])) ** 1.5
         return tip - rot_y(tv, tt), tt
     s, p = phase(limb, t)
@@ -149,7 +153,7 @@ def foot_targets(limb, t):
     # forward travel: leaves the ground and comes back to it AT THE GROUND'S SPEED (Hermite with matched end slopes).
     # Starting or ending the swing at zero speed while the planted paw slides at full speed is a jolt at every
     # lift-off and touch-down - on a short cycle it reads as the legs clicking. "lead" < 1 moves the reach earlier.
-    span = max(1e-6, (jb.x - ja.x)); k = H.get("reach")
+    span = max(1e-6, (jb - ja).dot(DIRV)); k = H.get("reach")
     if k is None:
         u = s ** H.get("lead", 1.0)
         m0 = m1 = -stride * (1 - DUTY[kind]) / DUTY[kind] / span                   # stance speed in units of this swing
@@ -157,14 +161,15 @@ def foot_targets(limb, t):
         # "reach" (0..0.8): the wrist does most of its forward travel in the first part of the swing, then the paw
         # unfolds under it. The end slopes are the wrist's OWN speed at the end and start of the stance (the paw is
         # rolling onto its toes then, so the wrist is not moving with the ground).
-        def wrist_x(p): return planted(p)[0].x - rot_y(v, curve(H["stance"], p)).x
+        def wrist_x(p): return (planted(p)[0] - rot_y(v, curve(H["stance"], p))).dot(DIRV)
         g = (1 - DUTY[kind]) / DUTY[kind] / span; d = 0.02
         m0 = (wrist_x(1.0) - wrist_x(1.0 - d)) / d * g / (1 + k); m1 = (wrist_x(d) - wrist_x(0.0)) / d * g / (1 - k)
         u = s + k * s * (1 - s)
     e = (u ** 3 - 2 * u ** 2 + u) * m0 + (-2 * u ** 3 + 3 * u ** 2) + (u ** 3 - u ** 2) * m1
     zmix = s * s * (3 - 2 * s)
     sl = s ** (math.log(0.5) / math.log(H.get("lift_peak", 0.5)))                   # "lift_peak": where in the swing the wrist is highest
-    jpos = Vector((ja.x + (jb.x - ja.x) * e, ja.y + (jb.y - ja.y) * zmix, ja.z + (jb.z - ja.z) * zmix + H["lift"] * math.sin(math.pi * sl) ** 2))
+    dj = jb - ja; along = dj.dot(DIRV); across = Vector((dj.x, dj.y, 0.0)) - DIRV * along
+    jpos = ja + DIRV * (along * e) + across * zmix + Vector((0, 0, dj.z * zmix + H["lift"] * math.sin(math.pi * sl) ** 2))
     bpos = jpos + rot_y(v, th)
     lack = -min(bpos.z - 0.03, bpos.z + rot_y(tv, tt).z - 0.025) - FLOOR[limb]   # ball and toe tip must clear the ground
     up = 0.5 * (lack + math.sqrt(lack * lack + 0.0004)) * math.sin(math.pi * s) ** 0.5 if lack > -0.08 else 0.0   # soft, no kink
@@ -183,7 +188,10 @@ for f in range(1, N + 1):
     # A walk bobs about 1 cm, timed by the legs; a trot bobs 2-3 cm at its own moment: measure it on the reference.
     z_h = -P["drop"] + P.get("bob_h", 0.011) * C(t, P.get("bob_phase", stance_mid("leg_left")), 2); y_h = 0.018 * C(t, stance_mid("leg_left"))
     yaw_s = -P["chest_yaw"] * C(t, touchdown("arm_left")); roll_s = P["chest_roll"] * C(t, stance_mid("arm_left"))
-    z_c = -P["drop"] + P.get("bob_c", 0.013) * C(t, P.get("bob_phase", stance_mid("arm_left")), 2)
+    # "drop_c" (optional): the chest sits this much lower than the hips. A primate walks on yielding forelimbs (the elbow
+    # bends 30-40 degrees in the stance, Druelle et al. 2021 baboons); with the shoulder at full arm length the arm is straight
+    # all through the stance and reads as stretched. The trunk then leans a few degrees nose-down, as measured on baboons.
+    z_c = -P["drop"] - P.get("drop_c", 0.0) + P.get("bob_c", 0.013) * C(t, P.get("bob_phase", stance_mid("arm_left")), 2)
     span = (rig.pose.bones["spine_c"].bone.tail_local - rig.pose.bones["hips"].bone.head_local).length
     pitch = -math.degrees((z_c - z_h) / span)
     hp = rig.pose.bones["hips"]; inv = hp.bone.matrix_local.to_3x3().inverted()

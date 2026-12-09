@@ -374,6 +374,18 @@ How each leg is driven, and why it is built this way:
   frame on a trot's stance. Lower `toe_up` (95 -> 70) and start earlier (`toe_start` 0.8 -> 0.72) until `pops.py`
   shows a ramp, not a spike.
 
+- **Yielding forelimbs** (`drop_c`, optional): the chest sits this much lower than the hips. Primates walk on bent
+  elbows (baboons: 130-140 degrees at the elbow in the stance, Druelle et al. 2021); with the shoulder at full arm
+  length the arm is straight through the stance and the user sees a stretched arm. Measure the elbow bend per frame
+  (angle between upper arm and forearm): the monkey went from 14-26 degrees in the stance to 37-46 with `drop_c` 0.04.
+- **Backwards and sideways** (`dir`, degrees, optional): the direction of travel on the ground, 0 = forward (unchanged),
+  180 = backwards, 90 = to the animal's left, -90 = to its right. Planted paws slide the opposite way and the swing carries
+  the paw along it. The paw still rolls about its sideways axis: for a back-up or a sidestep keep `toe_up` and the
+  stance / swing angles small; for backwards reverse the footfall order (`swing_mid` -> 1 - `swing_mid`), turn off
+  `elbow_out` and give `scap_slide` the other sign. Monkey (Unity, `QuadrupedRig` with foot lock and root from paws, 4 s each
+  with 0.3 s cross-fades): forward 4.8, back 2.6, left 1.8, right 1.7 units travelled straight along the intended
+  direction; planted slide 0.00 cm median, worst 0.54 cm at a cross-fade. A back-up with hand duty 0.49 had 11 frames with
+  no paw down (the body stops there); 0.62 / 0.68 brought it to 3.
 - **The elbow's direction** (`fore.elbow_out`, optional): `[[u, degrees], ...]`, u = share of the cycle after the
   hand's touch-down. The two-bone IK has no pole, so it bends the arm in the side plane and the elbow goes straight back
   whenever the wrist comes close to the shoulder (a hand that hangs at lift-off). With the key a pole turns the bend plane
