@@ -79,7 +79,13 @@ public static class QuadrupedDemoBuilder
         m.SetColor("_SubsurfaceColor", FurSubsurface(fur[0])); m.SetFloat("_TipFade", 1); m.EnableKeyword("_TIPFADE"); EditorUtility.SetDirty(m);   // tips thin out (dithered)
         foreach (var r in fur) { r.sharedMaterials = r.sharedMaterials.Select(_ => m).ToArray(); r.updateWhenOffscreen = true; r.shadowCastingMode = ShadowCastingMode.Off; }   // the body casts the shadow; cards shadowing each other look speckled
         var body = fox.GetComponentsInChildren<Renderer>(true).Where(r => !r.name.StartsWith("Fur_")).ToArray();
-        var lg = fox.GetComponent<LODGroup>(); if (!lg) lg = fox.AddComponent<LODGroup>(); float[] h = { .35f, .12f, .01f };
+        // the body's colour is its vertex colour too (Tripo's paint, or the colour the fur takes): the imported material
+        // shows none of it, so the body gets the same shader without the tip fade
+        string bp = DIR + "/FurBody.mat"; var bm = AssetDatabase.LoadAssetAtPath<Material>(bp);
+        if (!bm) { bm = new Material(sh); AssetDatabase.CreateAsset(bm, bp); }
+        bm.SetColor("_SubsurfaceColor", m.GetColor("_SubsurfaceColor")); bm.SetFloat("_TipFade", 0); bm.DisableKeyword("_TIPFADE"); EditorUtility.SetDirty(bm);
+        foreach (var r in body.OfType<SkinnedMeshRenderer>().Where(r => r.sharedMesh && r.sharedMesh.colors32.Length > 0)) r.sharedMaterials = r.sharedMaterials.Select(_ => bm).ToArray();
+        var lg =fox.GetComponent<LODGroup>(); if (!lg) lg = fox.AddComponent<LODGroup>(); float[] h = { .35f, .12f, .01f };
         lg.SetLODs(fur.Select((r, i) => new LOD(i < h.Length ? h[i] : .01f, body.Concat(new Renderer[] { r }).ToArray())).ToArray()); lg.RecalculateBounds();
         Say("fur: " + string.Join(", ", fur.Select(r => r.name + " " + (r.sharedMesh.triangles.Length / 3) + " tris")) + " (LOD Group, shader " + sh.name + ")");
     }
@@ -236,6 +242,14 @@ public static class QuadrupedDemoBuilder
         var idle = fox.AddComponent<QuadrupedIdle>(); idle.rig = rig; idle.weight = 0f; idle.Bind();
         var drv = fox.AddComponent<QuadrupedChaseDriver>(); drv.animator = anim; drv.rig = rig; drv.idle = idle; drv.target = ball.transform; drv.canGallop = gallop != null; drv.canLope = gallop != null && lope != null; drv.legsInSwing = true; if (drv.canLope) { drv.gallopWindUp = 2f; drv.gallopBrake = 10f; drv.gallopTime = 0.1f; drv.gallopTimeOut = 0.1f; }   // 0.1 s changes: half the paws that land and lift again within 0.12 s of a change (49 -> 25 in 30 changes)   // with the lope: open up over 2 s, start braking 10 hip heights out (hardest change of speed 6.3 -> 3.7 m/s2 up, 9.5 -> 4.8 down) drv.canLie = lie != null;
         if (SoftMotionSetup.Add(fox, hills ? 1 : 0)) Say("soft motion: tail, ears, throat, cheeks and belly are on");
+        // the squish shader reads the soft masks from the vertex colour (SoftMaskPostprocessor, Assets/Fox and Assets/FoxChase
+        // only); an animal from MenaProp carries its paint there instead, so its body keeps the paint material (the springs stay)
+        if (!walkPath.StartsWith("Assets/Fox/") && !walkPath.StartsWith("Assets/FoxChase/"))
+        {
+            var paint = AssetDatabase.LoadAssetAtPath<Material>(DIR + "/FurBody.mat");
+            var bodyR = fox.GetComponentsInChildren<SkinnedMeshRenderer>(true).FirstOrDefault(r => !r.name.StartsWith("Fur_"));
+            if (paint && bodyR) { bodyR.sharedMaterials = bodyR.sharedMaterials.Select(_ => paint).ToArray(); Say("body: its vertex colour (paint), FurBody.mat"); }
+        }
         var cam = Camera.main; var fc = cam.gameObject.AddComponent<QuadrupedFollowCam>(); fc.target = fox.transform; fc.lag = 0.6f;
         fc.offset = -f * (7.5f * hip) + Vector3.up * (5.0f * hip) + side * (2.0f * hip);
         cam.transform.position = fox.transform.position + fc.offset; cam.transform.LookAt(fox.transform.position + f * (1.5f * hip)); cam.fieldOfView = 50f;

@@ -2,6 +2,15 @@
  "about": "What's new, newest first. Shown once after an update (the versions newer than settings.json whatsnew_seen); the version number in the top bar and the settings menu open it again. A tip's target is a CSS selector the Show me button points at; how says where to find it when it is not on the screen.",
  "versions": [
   {
+   "version": "0.42.0",
+   "tips": [
+    {
+     "title": "Bring in a finished character from Prism",
+     "text": "A character rigged, furred and animated elsewhere (in Prism under Characters, with a *_rig and a *_anim product) comes in as it is: Bring in as a character… on its Prism page. Its rig is checked, its clips play in the 3D view, nothing is made again and no credits are spent. The prop import no longer splits rigged characters."
+    }
+   ]
+  },
+  {
    "version": "0.41.0",
    "tips": [
     {

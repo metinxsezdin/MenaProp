@@ -18,6 +18,13 @@ nc: "bunu 100 kere yapacağız". Every run adds what was learned here. Short, da
 
 ## Rules learned
 
+- 2026-12-10 (Metin) A FINISHED CHARACTER FROM PRISM (0.42.0): POST /api/import {action: character, asset_path,
+  rig_product, anim_product, name, animal} makes a files-mode character with character.source = 'prism'. char_import copies
+  the rig .blend next to the rig FBX to char/rig/<name>_rig.blend and checks it (rig_verify helpers_ok: helper bones that
+  move nothing only warn), copies the clip FBX (names from the anim README table) and makes one GLB with the fur and every
+  clip (fur cards coloured from the skin through their RootUV). No rig / clips / videos / Unity / new Prism version for it.
+  The prop import (pieces / make) refuses Characters/ and *_rig / *_anim, and splits nothing over 60 MB (a furred rig took
+  3.3 GB of Blender). MEASURED on Blue_Monkey (rig v0001, anim v0001): 39 bones, every vertex weighted, 9 of 9 clips, 17 s.
 - 2026-12-09 (Metin) LOPE IN THE APP (0.41.0): the quadruped-walk skill's lope (be567f9, clip_fox_lope.json) is the eighth
   clip a character gets (pose_clip.py), with its own video prompt; the scene builder finds *lope* and goes walk / trot /
   lope / gallop. MEASURED on fox1: lope target miss 0.00 cm, under the ground 0.00 cm, clicks 14.0 deg (the skill's own fox

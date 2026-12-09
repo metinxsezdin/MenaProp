@@ -170,8 +170,10 @@ print("RIGINFO " + json.dumps(out))
 '''
 
 
-def rig_verify(blender, out_dir, name, scratch):
-    """The finished rig the chat turn left: {ok, bones, unweighted, empty_bones, pictures, problems}."""
+def rig_verify(blender, out_dir, name, scratch, helpers_ok=False):
+    """The finished rig the chat turn left: {ok, bones, unweighted, empty_bones, pictures, problems, warnings}.
+    helpers_ok: a rig made elsewhere (brought in from Prism) may carry helper bones (twist, clavicle...) that move no
+    vertex: a warning then, not a problem; the bones the clips need still must move vertices."""
     p = rig_paths(out_dir, name)
     if not os.path.isfile(p['rig']):
         return {'ok': False, 'problems': ['No finished rig (%s) was written.' % os.path.basename(p['rig'])]}
@@ -193,15 +195,22 @@ def rig_verify(blender, out_dir, name, scratch):
         problems.append('Bones missing: %s.' % ', '.join(miss))
     if info.get('unweighted'):
         problems.append('%d vertices follow no bone.' % info['unweighted'])
-    if info.get('empty_bones'):
-        problems.append('Bones that move no vertex: %s.' % ', '.join(info['empty_bones'][:8]))
+    warnings = []
+    empty = info.get('empty_bones') or []
+    if helpers_ok:
+        helpers = [b for b in empty if b not in need]
+        empty = [b for b in empty if b in need]
+        if helpers:
+            warnings.append('Helper bones that move no vertex (fine for a rig made elsewhere): %s.' % ', '.join(helpers[:12]))
+    if empty:
+        problems.append('Bones that move no vertex: %s.' % ', '.join(empty[:8]))
     pics = []
     for f in sorted(os.listdir(p['dir'])):
         if f.lower().endswith('.jpg') and ('_bones_' in f or '_pose_' in f):
             pics.append(rel(out_dir, os.path.join(p['dir'], f)))
     ears = sum(1 for b in info['bones'] if b.startswith('ear_'))
     return {'ok': not problems, 'bones': len(info['bones']), 'ears': ears, 'unweighted': info.get('unweighted'),
-            'empty_bones': info.get('empty_bones') or [], 'pictures': pics[:8], 'problems': problems,
+            'empty_bones': info.get('empty_bones') or [], 'pictures': pics[:8], 'problems': problems, 'warnings': warnings,
             'blend': rel(out_dir, p['rig']), 't': int(time.time() * 1000)}
 
 
@@ -318,6 +327,124 @@ def clips_glb(blender, out_dir, name, clips, scratch):
     if rc != 0 or not os.path.isfile(glb):
         raise RuntimeError('The GLB with the clips was not written: %s' % tail(out))
     return rel(out_dir, glb)
+
+
+# ---------------------------------------------------------------- a finished character from Prism (2026-12-10)
+# A character rigged, groomed and animated elsewhere (the P2 blue monkey): its Prism rig product (FBX with body + fur
+# skinned to "LionRig", and the .blend the clips were made on) and its anim product (one FBX per clip, a README table
+# with the Unity state names). Nothing is made again: the rig is read back, the clips are copied, and one GLB with the
+# fur and every clip is made for the 3D view.
+def readme_states(readme):
+    """{file name: (state, what)} from a Prism anim README table: | file.fbx | State | ... | what |."""
+    out = {}
+    try:
+        with open(readme, encoding='utf-8') as f:
+            for line in f:
+                cells = [c.strip() for c in line.strip().strip('|').split('|')]
+                if len(cells) >= 2 and cells[0].lower().endswith('.fbx'):
+                    out[cells[0]] = (cells[1], cells[-1] if len(cells) > 2 else '')
+    except OSError:
+        pass
+    return out
+
+
+def import_clip_list(anim_dir):
+    """The clips of an anim version folder: [{key, label, file, what}] in the README's order (then any other FBX)."""
+    states = readme_states(os.path.join(anim_dir, 'README.md'))
+    files = sorted(f for f in os.listdir(anim_dir) if f.lower().endswith('.fbx'))
+    order = [f for f in states if f in files] + [f for f in files if f not in states]
+    out, seen = [], set()
+    for f in order:
+        label, what = states.get(f, (os.path.splitext(f)[0], ''))
+        key = re.sub(r'[^A-Za-z0-9_]+', '_', label).strip('_') or 'clip'
+        while key in seen:
+            key += '_2'
+        seen.add(key)
+        out.append({'key': key, 'label': label, 'file': os.path.join(anim_dir, f), 'what': what})
+    return out
+
+
+IMPORT_SCRIPT = r'''
+import bpy, sys, os
+from mathutils import Vector
+a = sys.argv[sys.argv.index("--") + 1:]; rigf, out, pic = a[0], a[1], a[2]; clips = a[3:]
+bpy.ops.wm.read_factory_settings(use_empty=True)
+sc = bpy.context.scene; sc.render.fps = 30
+def imp(p):
+    before = set(bpy.data.objects)
+    try: bpy.ops.wm.fbx_import(filepath=p)
+    except Exception: bpy.ops.import_scene.fbx(filepath=p)
+    return [o for o in bpy.data.objects if o not in before]
+objs = imp(rigf)
+rig = next(o for o in objs if o.type == "ARMATURE")
+meshes = [o for o in objs if o.type == "MESH"]
+print("MESHES", len(meshes), flush=True)
+for ac in list(bpy.data.actions): bpy.data.actions.remove(ac)
+if not rig.animation_data: rig.animation_data_create()
+rig.animation_data.action = None
+for c in clips:
+    key, p = c.split("=", 1)
+    old = set(bpy.data.actions)
+    new = imp(p)
+    act = next((x for x in bpy.data.actions if x not in old), None)
+    for o in new: bpy.data.objects.remove(o, do_unlink=True)
+    if act is None: print("CLIPFAIL", key, flush=True); continue
+    act.name = key; act.use_fake_user = True
+    tr = rig.animation_data.nla_tracks.new(); tr.name = key
+    st = tr.strips.new(key, int(act.frame_range[0]), act)
+    if hasattr(st, "action_slot") and act.slots: st.action_slot = act.slots[0]
+    print("CLIP", key, int(round(act.frame_range[1] - act.frame_range[0])) + 1, flush=True)
+rig.animation_data.action = None
+# fur cards with a "RootUV" (each card's root on the skin): coloured by the skin texture there, as the game shader does;
+# their own preview material is plain white in glTF
+body = next((o for o in meshes if o.name == "Lion"), meshes[0])
+skin = next((n.image for m in body.data.materials if m and m.use_nodes for n in m.node_tree.nodes if n.type == "TEX_IMAGE" and n.image), None)
+for o in meshes:
+    if o is body or not skin or "RootUV" not in o.data.uv_layers: continue
+    m = bpy.data.materials.new(o.name + "_view"); m.use_nodes = True; nt = m.node_tree; bs = nt.nodes["Principled BSDF"]
+    uv = nt.nodes.new("ShaderNodeUVMap"); uv.uv_map = "RootUV"
+    tx = nt.nodes.new("ShaderNodeTexImage"); tx.image = skin
+    nt.links.new(uv.outputs["UV"], tx.inputs["Vector"]); nt.links.new(tx.outputs["Color"], bs.inputs["Base Color"])
+    bs.inputs["Roughness"].default_value = .85
+    o.data.materials.clear(); o.data.materials.append(m)
+    print("FURVIEW", o.name, flush=True)
+for tr in rig.animation_data.nla_tracks: tr.mute = True      # the picture: the rest pose
+pts = [o.matrix_world @ Vector(c) for o in meshes for c in o.bound_box]
+lo = Vector([min(p[i] for p in pts) for i in range(3)]); hi = Vector([max(p[i] for p in pts) for i in range(3)])
+ctr, size = (lo + hi) / 2, max(hi - lo)
+cam = bpy.data.objects.new("cam", bpy.data.cameras.new("cam")); sc.collection.objects.link(cam); sc.camera = cam
+cam.data.type = "ORTHO"; cam.data.ortho_scale = size * 1.25
+d = Vector((1, -.8, .45)).normalized(); cam.location = ctr + d * size * 4
+cam.rotation_euler = (-d).to_track_quat("-Z", "Y").to_euler(); cam.data.clip_end = size * 20
+sc.world = bpy.data.worlds.new("bg"); sc.world.color = (.8, .8, .8)
+sc.render.engine = "BLENDER_WORKBENCH"; sc.display.shading.light = "STUDIO"; sc.display.shading.color_type = "TEXTURE"
+sc.render.resolution_x = sc.render.resolution_y = 900; sc.render.image_settings.file_format = "JPEG"
+sc.render.filepath = pic; bpy.ops.render.render(write_still=True)
+for tr in rig.animation_data.nla_tracks: tr.mute = False
+bpy.data.objects.remove(cam)
+bpy.ops.object.select_all(action="DESELECT")
+for o in [rig] + meshes: o.select_set(True)
+bpy.ops.export_scene.gltf(filepath=out, export_format="GLB", use_selection=True, export_animation_mode="NLA_TRACKS",
+                          export_anim_single_armature=True)
+print("IMPORTGLB", out, flush=True)
+'''
+
+
+def import_glb(blender, out_dir, name, rig_fbx, clips, scratch):
+    """The 3D view's GLB (rig, body, fur, every clip) and a 3/4 picture: {glb, picture, frames: {key: n}, failed, meshes}."""
+    s = os.path.join(scratch, 'char_import.py')
+    with open(s, 'w', encoding='utf-8') as f:
+        f.write(IMPORT_SCRIPT)
+    glb = os.path.join(cdir(out_dir, 'clips'), name + '_clips.glb')
+    pic = os.path.join(cdir(out_dir, 'model'), name + '_q.jpg')
+    rc, out = blender_run(blender, s, [rig_fbx, glb, pic] + ['%s=%s' % (c['key'], c['path']) for c in clips], timeout=1200)
+    if rc != 0 or not os.path.isfile(glb):
+        raise RuntimeError('The GLB with the clips was not written: %s' % tail(out))
+    frames = {m.group(1): int(m.group(2)) for m in re.finditer(r'^CLIP (\S+) (\d+)\s*$', out, re.M)}
+    failed = re.findall(r'^CLIPFAIL (\S+)', out, re.M)
+    m = re.search(r'^MESHES (\d+)', out, re.M)
+    return {'glb': rel(out_dir, glb), 'picture': rel(out_dir, pic) if os.path.isfile(pic) else None, 'frames': frames,
+            'failed': failed, 'meshes': int(m.group(1)) if m else 0}
 
 
 # ---------------------------------------------------------------- reference videos
