@@ -197,6 +197,69 @@ Params `assets/primate/params_climb.json` (N 32 @ 30 fps, 1.3 m/s, measured from
 - A straight wrist pinched the mesh: the forearm -> hand weight change was too narrow. `fix_wrist_weights.py` re-splits
   arm_X_b / arm_X_c over a +-5 cm smoothstep band at the wrist (done on rig_p2w.blend; old one kept as rig_p2w_before_wrist.blend).
 - Check it with `wall_render.py` (back, quarter and side views on a cylinder); a side view alone hides crossed feet.
+- Fingers and toes: one shared digit chain made spiral fingers. `add_digit_bones.py` adds a 3-bone chain per finger / toe
+  (`{arm|leg}_{side}_f1..f4_a/b/c`) and a thumb / hallux (`_f0_a/b`); centre lines come from the mesh (k-means on the tips,
+  PCA for the thumb) and each vertex goes to the nearest line (3.5 cm body, 6 cm fur). `straight_wrists.py` lines the hand up
+  with the forearm. `make_climb_monkey.sh` runs the whole climb (gen_run, pose_clip, wrap_from_pose, twist -45, straight wrists, FBX).
+
+### Climbing in Unity (`assets/primate/MonkeyTrunkGrip.cs`, `ClimbableTree.cs`)
+
+- `ClimbableTree` on a tree prefab measures its trunk from the mesh: height slices, centre + radius per slice, tracked from a
+  seed above the roots both ways. Sample the mesh's EDGES too: a plain cylinder or a low-poly trunk has vertices only at its
+  ends, every middle slice was empty and the trunk line collapsed to one point (the monkey "jumped" 4 m up when it got on).
+  The axis is averaged over +-4 slices and leans at most 45 deg: a root flare tipped the bottom slice almost flat.
+- `MonkeyTrunkGrip` (after the pose): paws mapped in surface coordinates onto a trunk of any radius. Thin trunk: keep the
+  paw's angle round the trunk (wraps). Thick trunk: keep about the clip's ARC (x1.2): keeping the angle on a 1.2 m trunk put
+  the paws 3x further round and the arms were stretched to 2x their length (155 frames past full reach -> 22).
+  Held paws lock in the world and slide 0.3 s away when they let go; air paws are mapped too (no blend between two far places);
+  hold weight eases (SmoothDamp). These took the paw pops on the tree from 216 to 67 a film, worst 38 -> 16 cm.
+- Read which way each palm faces from the skin's BIND POSES, never from the pose Init is called in: called on a walk frame
+  it flipped the left hand.
+- Forearm "jelly": `arm_*_twist` hangs from the upper arm and Blender aims it at the wrist with a Damped Track. Unity has no
+  constraints and the clips do not key it, so half the forearm bent with the upper arm (112 deg off). `MonkeyTwistFix` aims
+  it every frame, last (rest direction from the bind poses).
+
+### The wild monkey (`assets/primate/MonkeyWild.cs`, `MonkeyBodyDynamics.cs`)
+
+Not player-driven: rests in a tree, climbs down, wanders, stops, walks back and climbs up. Finds `ClimbableTree`s by itself.
+- Walking: a NavMesh, baked at start around the tree from colliders if the level has none (agent climb 0.45 m: the glade
+  bridge's stairs are 39 cm; 30 cm cut the bridge off). Move the body ALONG the path corners (a free-steered body was pushed
+  back onto the mesh edge every frame and stuck at the roots). Ground height: cast down from just above the NavMesh, never
+  from 3 m up (a low branch became "ground"). Water by name is not walkable. QuadrupedRig while walking (paws on rocks).
+- `MonkeyBodyDynamics`: hip spring against acceleration, spine follow-through, steady head, step weight (each landing paw
+  dips the hips and rolls hips / chest), verlet tail. Apply it before paws are placed; the TAIL last, after QuadrupedRig /
+  grip (the rig lowered the body onto slopes after the tail was solved and dragged its base into the ground).
+- Climbing down ends on the ground found at the trunk (not the trunk line's bottom, which runs on under the roots), with
+  the tree's own colliders ignored (its root flare stopped the descent 3 m up).
+
+### Getting on the trunk: a clip matched to the reference (`make_mount_keys.py` ... `extend_into_climb.py`)
+
+The user rejected every Unity-side mount (a leap, a rise + grab, IK onto tracked targets): "matchlemiyo". What worked is the
+one-off-action route of the workflow, with tracks:
+1. H3 reference (`climb/ref/p_mount_leap.txt`): the model did not leap; it walked in, sat back, rose, put its hands on the bark
+   at 1.83 m, feet up at 0.79 m, hung, climbed. Flip it to face left, BEN3 masks, `refmatch calib` (pxm by HEIGHT: 0.937 IoU).
+2. The H3 camera PANS (~110 px). Measure the pan from the trunk's edge (and check it against the planted foot / holding hand),
+   shift frames, masks and tracks by it (`ref_s`, `masks_s`, `tracks_side_s.json`). BEN3 kept the trunk in the masks: cut the
+   columns the trunk fills in the top band (`masks_st`), or the overlap reads 0.26 for a good pose.
+3. Track-On-R (60 points, 97 %). `rest_offsets.py`: tracked skin points sit < 5 cm from their joints here, so they are joints.
+4. `make_mount_keys.py`: a key every 4 reference frames from the pan-free tracks (body x / z / pitch from hips -> chest; hands
+   flat on the ground, along the forearm while reaching, up the bark while holding; feet planted, then on the bark).
+5. `fit_pose.py --legs --scap --lam 0.3 --passes 2 --tracks 4 --first-free`: trunk 4.9 -> 1.9 cm, legs 4.1 -> 2.1, head
+   9.2 -> 2.9, arm 7.5 -> 3.6, tail 7.3 -> 6.1 (track_check medians); overlap 0.68.
+6. Hands / feet on the bark: `grip_from_climb.py` (the approved climb grip, paw + digits local to the limb, eased in over 14
+   frames: 6 turned the hand 30 deg in a frame), `on_bark.py ... arm` / `... leg` (fingers / toes up the bark, palm / sole to the
+   trunk's axis; choose the palm side ONCE per side, a per-frame choice flipped the foot 111 deg), `smooth_arms.py` (Gaussian
+   on the limb rotations where the elbow flipped: the reach went through full extension, 32 deg in one frame -> 12),
+   `digits_out_of_bark.py` (turn digits out of the cylinder; feet eased 8 cm out over 20 frames, at once it clicked 45 deg).
+7. Render with the trunk (`render_clip.py` now keeps objects named `Trunk*` / `Ref*`). Put it where the masks say: the first
+   guess was 30 cm too far and too thick and the user read the monkey as "far from the tree".
+8. `extend_into_climb.py`: end the clip by blending (world space, in Blender) into the climb clip placed on the trunk as Unity
+   places it (clip +X up, +Z out, root on the bark), picking the climb frame by hands, then hips and feet. With TRIM / PACE the
+   hang is cut and the climb is already moving during the blend (the user: "beklemeden"). It writes the climb time and root
+   height Unity continues from. Every Unity-side hand-over failed: the climb clip never has the hands 1 m above the hips.
+9. Unity (`MonkeyWild`, MountStyle.Clip): walk to where the clip's first frame stands, play it with rig / grip / dynamics off,
+   the clip's bark on the real bark; ease in from the CURRENT pose over 0.8 s (0.3 s snapped "oturup yukari bakma"); walking
+   to the tree it looks up at the trunk from 4 m (QuadrupedRig gaze), so the clip's head-up is not a jump.
 
 ## Look at the shoulder up close
 

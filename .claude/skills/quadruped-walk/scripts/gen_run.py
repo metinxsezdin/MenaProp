@@ -60,7 +60,7 @@ for f in range(1, N + 2):
          "spine": [four(c, p) for c in B["spine_f"]] if "spine_f" in B else [four(B["spine"], p) * w for w in B.get("spine_w", [1, 1, 1])],
          "neck": four(B["neck"], p), "head": four(B["head"], p),
          "tail": [four(c, p) for c in P["tail_f"]] if "tail_f" in P else [tail_wave(p, i) for i in range(5)],
-         "side": [0.0, four(B.get("yaw", [0]), p), four(B.get("roll", [0]), p), four(B.get("cyaw", [0]), p), four(B.get("croll", [0]), p)]}
+         "side": [four(B.get("sway", [0]), p), four(B.get("yaw", [0]), p), four(B.get("roll", [0]), p), four(B.get("cyaw", [0]), p), four(B.get("croll", [0]), p)]}
     for L in P["limbs"]:
         x, z, paw, toes = limb(L, p); paw, toes = ANG[L["name"]][(f - 1) % N]
         k[L["name"]] = {"tip": [x, z], "paw": paw, "toes": toes, "in": L.get("in", 0.0)}

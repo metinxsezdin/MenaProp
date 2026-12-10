@@ -27,7 +27,7 @@ if FOLLOW:
         scn.frame_set(f); hx.append((rig.matrix_world @ rig.pose.bones["hips"].head).x + 0.45)
     hx = [sum(hx[max(0, i - 12):i + 13]) / len(hx[max(0, i - 12):i + 13]) for i in range(n)]      # the camera glides, the body bobs
 for o in list(bpy.data.objects):
-    if o not in (rig, lion): bpy.data.objects.remove(o)
+    if o not in (rig, lion) and not o.name.startswith(("Ref", "Trunk")): bpy.data.objects.remove(o)   # keep a reference trunk (TrunkRef) for climbing clips
 mat = bpy.data.materials.new("m"); mat.diffuse_color = (0.72, 0.55, 0.33, 1); lion.data.materials.clear(); lion.data.materials.append(mat)
 bpy.ops.mesh.primitive_plane_add(size=60); g = bpy.context.object
 gm = bpy.data.materials.new("g"); gm.diffuse_color = (0.25, 0.25, 0.27, 1); g.data.materials.append(gm)

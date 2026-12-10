@@ -27,7 +27,9 @@ if not repo or not ckpt: sys.exit("TRACK needs --repo and --ckpt")
 sys.path.insert(0, os.path.abspath(repo)); sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "mmcv_shim"))
 for m in ("wandb", "mediapy"):                             # logging / notebook helpers the tracker itself never calls
     try: __import__(m)
-    except ImportError: sys.modules[m] = types.ModuleType(m)
+    except ImportError:
+        import importlib.machinery                         # a spec: newer accelerate / transformers call find_spec() on it
+        stub = types.ModuleType(m); stub.__spec__ = importlib.machinery.ModuleSpec(m, None); sys.modules[m] = stub
 ref, qp, out, ckpt = (os.path.abspath(p) for p in (ref, qp, out, ckpt)); cfg = os.path.abspath(cfg) if cfg else None; masks = os.path.abspath(masks) if masks else None
 os.chdir(repo)
 import torch
