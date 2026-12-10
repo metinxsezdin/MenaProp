@@ -1503,8 +1503,30 @@ class ClaudeCommandLine(unittest.TestCase):
     def test_tripo_resume_with_model_is_free(self):
         text, allowed = self.tripo_run(self.image(), existing={'hd_model_id': 'm1'})
         self.assertEqual(allowed, tripo_agent.ASSETS_ONLY)
-        self.assertIn('do NOT start any task', text)
+        self.assertIn('do NOT start any\nmodel, texture or image task', text)
         self.assertNotIn('tripo_image_to_model', text)
+        # 2026-12-10: tripo_get_model_asset gives no model_url any more; the file comes from an export of that model
+        self.assertIn('tripo_export_model(source_model_id=<m1>, format="glb"', text)
+        self.assertIn('idempotency_key="mp-export-glb-<m1>"', text)
+        self.assertIn('tripo_get_model_export(export_id=<task.export_id', text)
+        uid = '01a260b0-a3bc-7336-bc43-0ad432ef98f2'
+        t2 = tripo_agent.assets_prompt(uid, 'fbx')
+        self.assertIn('source_model_id="%s", format="fbx", texture_packaging="embedded"' % uid, t2)
+        self.assertIn('idempotency_key="mp-export-fbx-%s"' % uid, t2)
+
+    def test_every_new_model_is_exported_not_read_from_the_asset(self):
+        img = self.image()
+        for kw in ({}, {'geometry_only': True}, {'character': True}):
+            text, allowed = self.tripo_run(img, **kw)
+            self.assertNotIn('model_url', text, kw)
+            self.assertIn('tripo_export_model(', text, kw)
+            self.assertIn('format="fbx"' if kw.get('character') else 'format="glb"', text, kw)
+            for t in tripo_agent.EXPORT_TOOLS:
+                self.assertIn(t, allowed, kw)
+        for kind in ('p1', 'p2', 'remesh'):
+            c = tripo_agent.candidates_prompt(kind, [(1, 3000)], 'k', 1, 'C:/x.png', 10, 'image/png', 'm9')
+            self.assertNotIn('model_url', c)
+            self.assertIn('format="fbx"' if kind == 'p2' else 'format="glb"', c)
 
     def test_tripo_new_and_paid(self):
         img = self.image()
@@ -1604,7 +1626,11 @@ class TripoPrompts(unittest.TestCase):
                   'tripo_generate_multiview_images'):
             self.assertIn('mcp__tripo__' + t, chat.PAID_TOOLS)
             self.assertIn('mcp__tripo__' + t, tripo_agent.ALLOWED + tripo_agent.MULTIVIEW_TOOLS)
-        self.assertEqual(tripo_agent.ASSETS_ONLY, ['mcp__tripo__tripo_get_model_asset'])
+        # a resume only exports the model that exists: no paid tool on its list
+        self.assertEqual(tripo_agent.ASSETS_ONLY, ['mcp__tripo__tripo_get_model_task', 'Bash(sleep:*)',
+                                                   'mcp__tripo__tripo_export_model', 'mcp__tripo__tripo_get_model_export'])
+        self.assertFalse(set(tripo_agent.ASSETS_ONLY) & {'mcp__tripo__' + t for t in (
+            'tripo_image_to_model', 'tripo_texture_model', 'tripo_multiview_to_model', 'tripo_generate_multiview_images')})
 
 
 # ====================================================================== hunyuan3d (call is always patched)
@@ -1766,7 +1792,7 @@ class Higgsfield(unittest.TestCase):
                 with self.assertRaises(higgsfield_mcp.HfError, msg=t):
                     higgsfield_mcp.call(t, {})
         self.assertEqual(set(higgsfield_mcp.READ), {'list_workspaces', 'list_projects', 'list_folders',
-                                                    'list_project_assets', 'show_generation_by_ids', 'balance'})
+                                                    'list_project_assets', 'job_display', 'balance'})
 
     def test_call_parses_results(self):
         with mock.patch.object(higgsfield_mcp, '_session'), mock.patch.object(higgsfield_mcp, '_rpc') as rpc:
@@ -1787,10 +1813,12 @@ class Higgsfield(unittest.TestCase):
         def call(tool, args):
             self.calls.append((tool, args))
             r = replies[tool]
+            if callable(r):
+                return r(args)
             return r.pop(0) if isinstance(r, list) else r
-        p = mock.patch.object(higgsfield_mcp, 'call', call)
-        p.start()
-        self.addCleanup(p.stop)
+        for p in (mock.patch.object(higgsfield_mcp, 'call', call), mock.patch.object(higgsfield_mcp, '_session')):
+            p.start()
+            self.addCleanup(p.stop)
 
     def test_projects(self):
         self.fake_call({'list_workspaces': {'workspaces': [{'id': 'w1', 'is_selected': False}, {'id': self.WS, 'is_selected': True}]},
@@ -1808,25 +1836,48 @@ class Higgsfield(unittest.TestCase):
 
     def test_images(self):
         cf = 'https://d1.cloudfront.net/'
+        g1, g2, g3, g4 = ('%08d-0000-4000-8000-000000000000' % n for n in range(1, 5))
+        jobs = {g2: {'id': g2, 'liked': True, 'results': {'rawUrl': cf + 'g2.png', 'minUrl': 'https://evil.com/t.png'}},
+                g1: {'id': g1, 'results': {'rawUrl': cf + 'g1.jpg', 'minUrl': cf + 'g1_min.webp'}},
+                g3: {'id': g3, 'results': {'rawUrl': 'http://d1.cloudfront.net/g3.png'}}}
+
+        def job(args):
+            if args['id'] == g4:
+                raise higgsfield_mcp.HfError('Higgsfield: not found')
+            return {'results': [jobs[args['id']]]}
         self.fake_call({
             'list_folders': {'items': [{'folder_id': self.FOLDER, 'name': 'Concepts'}, {'folder_id': '../x', 'name': 'bad'}]},
-            'list_project_assets': {'items': [{'item_id': 'g1'}, {'item_id': 'g2'}, {'item_id': 'g3'}, {}], 'has_more': True,
-                                    'cursor': 'next'},
-            'show_generation_by_ids': {'items': [
-                {'id': 'g2', 'liked': True, 'results': {'rawUrl': cf + 'g2.png', 'minUrl': 'https://evil.com/t.png'}},
-                {'id': 'g1', 'results': {'rawUrl': cf + 'g1.jpg', 'minUrl': cf + 'g1_min.webp'}},
-                {'id': 'g3', 'results': {'rawUrl': 'http://d1.cloudfront.net/g3.png'}}]}})
+            'list_project_assets': {'items': [{'item_id': g1, 'folder_id': self.FOLDER}, {'item_id': g2, 'folder_id': self.FOLDER},
+                                              {'item_id': g3}, {'item_id': g4}, {'item_id': '../x'}, {}],
+                                    'has_more': True, 'cursor': 'next'},
+            'job_display': job})
         r = higgsfield_mcp.images(self.WS, 'proj', folder_id=self.FOLDER)
         self.assertEqual(r['folders'], [{'id': self.FOLDER, 'name': 'Concepts'}])
         self.assertEqual(r['cursor'], 'next')
         self.assertEqual(r['images'], [
-            {'id': 'g1', 'url': cf + 'g1.jpg', 'thumb': cf + 'g1_min.webp', 'liked': False},
-            {'id': 'g2', 'url': cf + 'g2.png', 'thumb': cf + 'g2.png', 'liked': True}])   # bad thumb host -> full image
+            {'id': g1, 'url': cf + 'g1.jpg', 'thumb': cf + 'g1_min.webp', 'liked': False, 'folder': self.FOLDER},
+            {'id': g2, 'url': cf + 'g2.png', 'thumb': cf + 'g2.png', 'liked': True, 'folder': self.FOLDER}])   # bad thumb host -> full image
         self.assertEqual(self.calls[0], ('list_folders', {'workspace_id': self.WS, 'project_id': 'proj', 'size': 50,
                                                           'parent_folder_id': self.FOLDER}))
         self.assertEqual(self.calls[1][1]['folder_id'], self.FOLDER)
-        self.assertEqual(self.calls[2][1]['jobs'], [{'index': 0, 'job_id': 'g1'}, {'index': 1, 'job_id': 'g2'},
-                                                    {'index': 2, 'job_id': 'g3'}])
+        asked = sorted((a['id'], a.get('folder_id')) for t, a in self.calls if t == 'job_display')
+        self.assertEqual(asked, [(g1, self.FOLDER), (g2, self.FOLDER), (g3, None), (g4, None)])   # every image by its folder
+
+    def test_a_teammates_image_in_a_shared_folder(self):
+        """2026-12-10: the Mirror folder of Nameless Gate showed "No generated images here": its images were made on
+        another account, which show_generation_by_ids does not find. job_display with the folder finds them."""
+        cf, gid = 'https://d8j0ntlcm91z4.cloudfront.net/user_other/', '32c4bac7-eb19-4966-9ccc-07c5c4261582'
+        self.fake_call({'list_folders': {'items': []},
+                        'list_project_assets': {'items': [{'item_id': gid, 'folder_id': self.FOLDER}]},
+                        'job_display': lambda a: {'results': [{'id': gid, 'params': {'prompt': ''}, 'model': 'nano_banana_2',
+                                                               'results': {'rawUrl': cf + 'hf_x.png', 'minUrl': cf + 'hf_x_min.webp'}}]}
+                        if a.get('folder_id') == self.FOLDER else {'results': []}})
+        r = higgsfield_mcp.images(self.WS, 'proj', folder_id=self.FOLDER)
+        self.assertEqual([i['url'] for i in r['images']], [cf + 'hf_x.png'])
+        g = higgsfield_mcp.generation(gid, self.FOLDER)
+        self.assertEqual((g['prompt'], g['model'], g['refs']), ('', 'nano_banana_2', []))
+        with self.assertRaises(higgsfield_mcp.HfError):
+            higgsfield_mcp.generation(gid)                          # without its folder it is not found
 
     def test_images_next_page_and_empty(self):
         self.fake_call({'list_project_assets': {'items': [], 'has_more': False, 'cursor': 'zzz'}})

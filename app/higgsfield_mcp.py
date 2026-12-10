@@ -19,6 +19,7 @@ import re
 import secrets
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -33,7 +34,10 @@ AUTH_FILE = os.path.join(APP_DIR, 'hf_auth.bin')            # tokens, DPAPI-encr
 PORTS = range(8765, 8785)                                   # the app's own ports: every one is a registered redirect
 HOSTS = ('.cloudfront.net', '.higgsfield.ai')          # where Higgsfield serves result files
 UUID = re.compile(r'[0-9a-fA-F-]{36}')
-READ = ('list_workspaces', 'list_projects', 'list_folders', 'list_project_assets', 'show_generation_by_ids', 'balance')
+# job_display, with the image's folder: also the images a teammate made and shared into the folder (2026-12-10).
+# show_generation_by_ids only knows this account's own images: shared folders looked empty in the picker.
+READ = ('list_workspaces', 'list_projects', 'list_folders', 'list_project_assets', 'job_display', 'balance')
+LOOKUPS = 6                                                 # images asked at the same time
 LOCK = threading.RLock()
 PENDING = {}                                                # state -> {verifier, redirect, t}
 SESSION = {'id': None, 't': 0}
@@ -316,19 +320,40 @@ def images(workspace_id, project_id, cursor=None, folder_id=None, size=24):
     if cursor:
         args['cursor'] = cursor
     assets = call('list_project_assets', args)
-    order = [i.get('item_id') for i in assets.get('items') or [] if i.get('item_id')]
-    found = {}
-    if order:
-        gens = call('show_generation_by_ids', {'jobs': [{'index': n, 'job_id': j} for n, j in enumerate(order)]})
-        for g in gens.get('items') or []:
-            res = g.get('results') or {}
-            url = res.get('rawUrl')
-            if ok_url(url):
-                thumb = res.get('minUrl')
-                found[g.get('id')] = {'id': str(g.get('id'))[:64], 'url': url,
-                                      'thumb': thumb if ok_url(thumb) else url, 'liked': bool(g.get('liked'))}
-    return {'images': [found[i] for i in order if i in found],
+    items = [i for i in assets.get('items') or [] if UUID.fullmatch(str(i.get('item_id') or ''))]
+
+    def one(i):
+        g = _job(i['item_id'], i.get('folder_id'))
+        res = (g or {}).get('results') or {}
+        url = res.get('rawUrl')
+        if not ok_url(url):
+            return None
+        thumb = res.get('minUrl')
+        out = {'id': str(i['item_id']), 'url': url, 'thumb': thumb if ok_url(thumb) else url, 'liked': bool(g.get('liked'))}
+        if UUID.fullmatch(str(i.get('folder_id') or '')):
+            out['folder'] = str(i['folder_id'])
+        return out
+    if items:
+        _session()                                          # one session before the lookups run side by side
+        with ThreadPoolExecutor(min(LOOKUPS, len(items))) as pool:
+            found = list(pool.map(one, items))
+    else:
+        found = []
+    return {'images': [x for x in found if x],
             'cursor': assets.get('cursor') if assets.get('has_more') else None, 'folders': folders}
+
+
+def _job(gen_id, folder_id=None):
+    """One image's record (prompt, results, ...), asked with its folder so a shared image is found too; None when
+    Higgsfield does not give it."""
+    args = {'id': str(gen_id)}
+    if UUID.fullmatch(str(folder_id or '')):
+        args['folder_id'] = str(folder_id)
+    try:
+        r = call('job_display', args)
+    except HfError:
+        return None
+    return next((x for x in r.get('results') or r.get('items') or [] if str(x.get('id')) == str(gen_id)), None)
 
 
 def min_url(url, kind):
@@ -338,13 +363,12 @@ def min_url(url, kind):
     return url
 
 
-def generation(gen_id):
+def generation(gen_id, folder_id=None):
     """One generation's prompt and the images it was made from (its references): {prompt, model, refs: [{id, url,
-    thumb, kind}]}. A read; spends nothing."""
+    thumb, kind}]}. A read; spends nothing. A teammate's image shared into a folder comes without its prompt."""
     if not UUID.fullmatch(str(gen_id)):
         raise HfError('Not a Higgsfield generation id.')
-    r = call('show_generation_by_ids', {'jobs': [{'index': 0, 'job_id': str(gen_id)}]})
-    g = next((x for x in r.get('items') or [] if str(x.get('id')) == str(gen_id)), None)
+    g = _job(gen_id, folder_id)
     if not g:
         raise HfError('Higgsfield did not return that image.')
     p = g.get('params') or {}
