@@ -1,11 +1,11 @@
-# Periodic run (bound / gallop) clip for pose_clip.py (the P2 monkey's run, December 2026): every channel is a function of the cycle phase, keyed at every frame,
+# Periodic run (bound / gallop) clip for pose_clip.py: every channel is a function of the cycle phase, keyed at every frame,
 # so frame N+1 equals frame 1 exactly in value AND in speed (no seam).  usage: python gen_run.py params.json out_clip.json
 # Planted paws move back at one exact ground speed v; swing paths are Hermite curves whose end speed is also -v (no kink at
 # touch-down / lift-off). Body channels are short Fourier series: [mean, a1, phase1, a2, phase2] (phases in cycles).
 import json, math, sys
 import numpy as np
 P = json.load(open(sys.argv[1])); N = P["N"]; v = P["v"]          # cycle frames at 30 fps, ground speed (units / frame)
-REST = P.get("rest_tip", {"arm": 0.790, "leg": 0.110})            # rest toe tip x: the "POSE rest" line pose_clip.py prints for the rig
+REST = {"arm": 0.790, "leg": 0.110}                                # rest toe tip x (pose_clip POSE line)
 
 def four(c, p):
     m = c[0]
@@ -31,13 +31,13 @@ def limb(L, p):
     g = "arm" if L["name"].startswith("arm") else "leg"; d = L["duty"]; Ls = v * N * d   # stance length
     xc = REST[g] + L["xc"]; s = (p - L["td"]) % 1.0                                 # 0 = touch-down
     if s < d:
-        u = s / d; x = xc + Ls / 2 - Ls * u; z = 0.0
+        u = s / d; x = xc + Ls / 2 - Ls * u; z = -L.get("sink", 0.0)   # sink: the paw grips below the ground plane (round a trunk's side)
         paw = L["roll"] * max(0.0, (u - L["roll_start"]) / (1 - L["roll_start"])) ** 2 if u > L["roll_start"] else 0.0
         toes = L.get("toe_roll", 0.0) * paw / max(L["roll"], 1e-9)
     else:
         u = (s - d) / (1 - d); T = (1 - d) * N                                       # swing, T frames
         x = herm(u, xc - Ls / 2, xc + Ls / 2, -v * T, -v * T)
-        uu = u ** L.get("skew", 1.0); z = L["lift"] * math.sin(math.pi * uu) ** 2
+        uu = u ** L.get("skew", 1.0); z = -L.get("sink", 0.0) + L["lift"] * math.sin(math.pi * uu) ** 2
         paw = pkeys(L["paw_sw"], u); toes = pkeys(L["toes_sw"], u)
     return x, z, paw, toes
 

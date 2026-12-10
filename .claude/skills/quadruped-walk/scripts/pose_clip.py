@@ -29,7 +29,7 @@ Out of the side plane (optional; a clip without them stays flat and looks mechan
   tail_yaw [a..e]   degrees to the left
   tail_rot [[x, y, z] x 5]  what lay_tail.py writes: each tail bone's whole turn as a rotation vector in degrees (rest axes);
                     a clip uses either this or tail + tail_yaw; keys that have the other kind are converted
-  limb "in"         metres the paw is set towards the middle line (a running animal's paws come in under it)
+  limb "in"         metres the paw is set towards the middle line, negative = outwards (a running animal's paws come in under it)
 "smooth": true at the top of the clip: body, spine, neck, tail and the paws' travel run through their keys without stopping
 at each peak (a cycle keyed at every reference frame stutters otherwise); heights and toes keep the no-overshoot curve.
 Read the numbers off the reference with refmatch.py grid, which draws these same x and z on a frame.
@@ -151,7 +151,7 @@ def set_rot(name, f, deg, yaw=0.0, roll=0.0):
 def targets(limb, f):
     """-> (ball, wrist / hock, toe angle against the paw bone)"""
     v = ball[limb][1] - joint[limb][1]; tv = TVEC[limb]; t0 = TIP0[limb]
-    tip = Vector((val(limb + ".x", f, t0.x), t0.y - math.copysign(val(limb + ".in", f), t0.y), t0.z - FLOOR[limb] + val(limb + ".z", f, 0.0)))
+    tip = Vector((val(limb + ".x", f, t0.x), t0.y - math.copysign(1.0, t0.y) * val(limb + ".in", f), t0.z - FLOOR[limb] + val(limb + ".z", f, 0.0)))
     paw = val(limb + ".paw", f); toes = val(limb + ".toes", f)
     b = tip - rot_y(tv, toes)
     return b, b - rot_y(v, paw), toes - paw

@@ -178,6 +178,26 @@ Unity (`assets/primate/MonkeyChaseDriver.cs`; layers: Obstacle 8 trunks gone rou
   mesh at the pose of the first one (bones right, picture wrong). `SkinnedMeshRenderer.forceMatrixRecalculationPerRender = true`
   on every skinned mesh of the scene before filming. Measure from bones, look at films only with this on.
 
+## Climbing a trunk (`gen_run.py` + `wrap_from_pose.py`)
+
+The climb is a walk on the trunk's surface: forward = up the trunk, the ground plane = the bark, so `gen_run.py` / `pose_clip.py`
+make it and Unity turns the monkey so `transform.up` is the trunk's normal (the rig then treats the bark as ground).
+Params `assets/primate/params_climb.json` (N 32 @ 30 fps, 1.3 m/s, measured from the H3 reference's tracks).
+
+- Measure first: from the tracks, hips ~0.85 m off the line the hands grip, chest leans ~7 deg in, wrist reaches up to 1 m
+  above the chest, feet 0.3 m under the hips. Eyeballing the sheet gave a body hugging the bark; the user wanted the reference.
+- `sink` (per limb, gen_run): the paw grips below the ground plane, round the trunk's side (0.18-0.2 m for a 0.3 m trunk).
+- `in`: negative now spreads the paws out. pose_clip used to `copysign` the value, so a negative `in` still pulled the paws in
+  and the feet crossed (left foot on the right side). Fixed; the fox clips' negative values were flipped so they stay the same.
+- Head: in the wall frame "nose up" turns the head away from the bark; `neck`/`head` positive (~+20..28) makes it look at the trunk.
+- Hands and feet: let the user pose one gripping frame by hand (`AYARLA_climb.blend`, the rig turned onto a trunk) and copy the
+  paw orientations and finger / toe curl from it with `wrap_from_pose.py` (full while the paw is on the bark, 30 % in the air).
+  Guessing the roll / yaw by numbers (`wrap_paws.py`) turned the wrists backwards. Then `twist_hands.py -45` (palms to the
+  trunk) and line the hand up with the forearm ("bilekle paralel, düz"): the rest hand is bent 90 deg, so zero rotation is not straight.
+- A straight wrist pinched the mesh: the forearm -> hand weight change was too narrow. `fix_wrist_weights.py` re-splits
+  arm_X_b / arm_X_c over a +-5 cm smoothstep band at the wrist (done on rig_p2w.blend; old one kept as rig_p2w_before_wrist.blend).
+- Check it with `wall_render.py` (back, quarter and side views on a cylinder); a side view alone hides crossed feet.
+
 ## Look at the shoulder up close
 
 The overlap number and the tracked points both said the shoulder was fine while the user saw a web under the armpit,
