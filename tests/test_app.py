@@ -1503,8 +1503,30 @@ class ClaudeCommandLine(unittest.TestCase):
     def test_tripo_resume_with_model_is_free(self):
         text, allowed = self.tripo_run(self.image(), existing={'hd_model_id': 'm1'})
         self.assertEqual(allowed, tripo_agent.ASSETS_ONLY)
-        self.assertIn('do NOT start any task', text)
+        self.assertIn('do NOT start any\nmodel, texture or image task', text)
         self.assertNotIn('tripo_image_to_model', text)
+        # 2026-12-10: tripo_get_model_asset gives no model_url any more; the file comes from an export of that model
+        self.assertIn('tripo_export_model(source_model_id=<m1>, format="glb"', text)
+        self.assertIn('idempotency_key="mp-export-glb-<m1>"', text)
+        self.assertIn('tripo_get_model_export(export_id=<task.export_id', text)
+        uid = '01a260b0-a3bc-7336-bc43-0ad432ef98f2'
+        t2 = tripo_agent.assets_prompt(uid, 'fbx')
+        self.assertIn('source_model_id="%s", format="fbx", texture_packaging="embedded"' % uid, t2)
+        self.assertIn('idempotency_key="mp-export-fbx-%s"' % uid, t2)
+
+    def test_every_new_model_is_exported_not_read_from_the_asset(self):
+        img = self.image()
+        for kw in ({}, {'geometry_only': True}, {'character': True}):
+            text, allowed = self.tripo_run(img, **kw)
+            self.assertNotIn('model_url', text, kw)
+            self.assertIn('tripo_export_model(', text, kw)
+            self.assertIn('format="fbx"' if kw.get('character') else 'format="glb"', text, kw)
+            for t in tripo_agent.EXPORT_TOOLS:
+                self.assertIn(t, allowed, kw)
+        for kind in ('p1', 'p2', 'remesh'):
+            c = tripo_agent.candidates_prompt(kind, [(1, 3000)], 'k', 1, 'C:/x.png', 10, 'image/png', 'm9')
+            self.assertNotIn('model_url', c)
+            self.assertIn('format="fbx"' if kind == 'p2' else 'format="glb"', c)
 
     def test_tripo_new_and_paid(self):
         img = self.image()
@@ -1604,7 +1626,11 @@ class TripoPrompts(unittest.TestCase):
                   'tripo_generate_multiview_images'):
             self.assertIn('mcp__tripo__' + t, chat.PAID_TOOLS)
             self.assertIn('mcp__tripo__' + t, tripo_agent.ALLOWED + tripo_agent.MULTIVIEW_TOOLS)
-        self.assertEqual(tripo_agent.ASSETS_ONLY, ['mcp__tripo__tripo_get_model_asset'])
+        # a resume only exports the model that exists: no paid tool on its list
+        self.assertEqual(tripo_agent.ASSETS_ONLY, ['mcp__tripo__tripo_get_model_task', 'Bash(sleep:*)',
+                                                   'mcp__tripo__tripo_export_model', 'mcp__tripo__tripo_get_model_export'])
+        self.assertFalse(set(tripo_agent.ASSETS_ONLY) & {'mcp__tripo__' + t for t in (
+            'tripo_image_to_model', 'tripo_texture_model', 'tripo_multiview_to_model', 'tripo_generate_multiview_images')})
 
 
 # ====================================================================== hunyuan3d (call is always patched)

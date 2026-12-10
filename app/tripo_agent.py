@@ -10,14 +10,20 @@
 # paid for instead of starting new ones.
 import json
 import os
+import re
 import shutil
 import subprocess
 import threading
 
+# The model file (2026-12-10): tripo_get_model_asset no longer gives a model_url, only a preview picture. The file comes
+# from an export (not a paid generation): tripo_export_model, wait for its task, tripo_get_model_export -> download_url
+# (tripo-data.*.tripo3d.com, ..._meshopt.glb or .fbx). One fixed key per model and format, so asking again returns the
+# same export and a fresh link.
+EXPORT_TOOLS = ['mcp__tripo__tripo_export_model', 'mcp__tripo__tripo_get_model_export']
 ALLOWED = ['mcp__tripo__tripo_create_image_upload_grant', 'mcp__tripo__tripo_image_to_model',
            'mcp__tripo__tripo_get_model_task', 'mcp__tripo__tripo_get_model_task_progress',
            'mcp__tripo__tripo_texture_model', 'mcp__tripo__tripo_get_model_asset',
-           'mcp__tripo__tripo_get_model_task_by_idempotency_key', 'Bash(curl:*)', 'Bash(sleep:*)']
+           'mcp__tripo__tripo_get_model_task_by_idempotency_key', 'Bash(curl:*)', 'Bash(sleep:*)'] + EXPORT_TOOLS
 
 SCHEMA = {
     'type': 'object',
@@ -37,7 +43,9 @@ LABELS = {  # tool name -> what the app shows
     'tripo_get_model_task': 'Tripo: waiting for the task',
     'tripo_get_model_task_progress': 'Tripo: waiting for the task',
     'tripo_texture_model': 'Tripo: texture for the HD model started',
-    'tripo_get_model_asset': 'Tripo: reading the model links',
+    'tripo_get_model_asset': 'Tripo: reading the model',
+    'tripo_export_model': 'Tripo: preparing the model file',
+    'tripo_get_model_export': 'Tripo: reading the model file link',
     'tripo_get_model_task_by_idempotency_key': 'Tripo: looking for the earlier task',
     'Bash': 'Tripo: sending the file / waiting',
     'tripo_generate_multiview_images': 'Tripo: making the four views',
@@ -66,6 +74,16 @@ model id is task.model_ids[0]. Never echo signed URLs or upload keys in text, ex
 """ + PLAIN
 
 
+def export_step(num, model, fmt='glb'):
+    """The step that turns a finished Tripo model into a file to download. model: which model, in words."""
+    pack = ', texture_packaging="embedded"' if fmt == 'fbx' else ''
+    ref = model if re.fullmatch(r'[0-9a-f-]{36}', model) else '<%s>' % model     # a known id goes in as it is
+    return f"""{num}. The model file: tripo_export_model(source_model_id={'"%s"' % ref if ref == model else ref}, format="{fmt}"{pack},
+   idempotency_key="mp-export-{fmt}-{ref}"). This is not a paid generation; never use another key. Wait for
+   its task with tripo_get_model_task (Bash `sleep 10` between checks) until it succeeded, then
+   tripo_get_model_export(export_id=<task.export_id, not the task id>): take its download_url."""
+
+
 def upload_step(img, size_bytes, content_type):
     return f"""Input image: {img}  ({size_bytes} bytes, {content_type})
 1. tripo_create_image_upload_grant(content_type="{content_type}", size_bytes={size_bytes}). Upload the file with ONE
@@ -90,8 +108,8 @@ def prompt(image, size_bytes, content_type, key_prefix, high_faces, untextured_h
 {upload}
 2. tripo_image_to_model(family="hd", model_version="v3.5-20261108", texture=false, geometry_quality="standard",
    face_limit={high_faces}, image_key=<object_key>, idempotency_key="{key_prefix}-hdgeo-{n}"). Wait for it.
-3. tripo_get_model_asset(model_id=<the model id from step 2>): take model_url.
-Final structured output: ok=true, high_model_id=<that model id>, high_url=<its model_url>.
+{export_step(3, "the model id from step 2")}
+Final structured output: ok=true, high_model_id=<that model id>, high_url=<its download_url>.
 If anything failed: ok=false, error = one short English sentence saying which step failed and why, plus the
 high_model_id if you already have it."""
     if mode in ('texture', 'retexture') and untextured_hd:
@@ -113,8 +131,8 @@ high_model_id if you already have it."""
 
 {upload}
 {step2}
-3. tripo_get_model_asset(model_id=<the model id from step 2>): take model_url.
-Final structured output: ok=true, hd_model_id=<that model id>, high_url=<its model_url>.
+{export_step(3, "the model id from step 2")}
+Final structured output: ok=true, hd_model_id=<that model id>, high_url=<its download_url>.
 If anything failed: ok=false, error = one short English sentence saying which step failed and why, plus the
 hd_model_id if you already have it."""
 
@@ -131,8 +149,8 @@ def character_prompt(image, size_bytes, content_type, key_prefix, attempt=1):
 2. tripo_image_to_model(family="smart_mesh", model_version="Nexus-v2.0-20260801", quad=true, face_limit=25000,
    symmetry=true, texture=true, texture_quality="standard", delight=true, image_key=<object_key>,
    idempotency_key="{key_prefix}-char-{n}"). Wait for it.
-3. tripo_get_model_asset(model_id=<the model id from step 2>): take model_url.
-Final structured output: ok=true, hd_model_id=<that model id>, high_url=<its model_url>.
+{export_step(3, "the model id from step 2", 'fbx')}
+Final structured output: ok=true, hd_model_id=<that model id>, high_url=<its download_url>.
 If anything failed: ok=false, error = one short English sentence saying which step failed and why, plus the
 hd_model_id if you already have it."""
 
@@ -163,8 +181,8 @@ The four views of the object already exist as files; do not generate them again.
 2. tripo_multiview_to_model(family="hd", model_version="v3.5-20261108", texture=true, texture_quality="{q}", delight=true,
    geometry_quality="standard", face_limit={high_faces}, front=<front object_key>, left=<left object_key>,
    back=<back object_key>, right=<right object_key>, idempotency_key="{key_prefix}-mvhd-{n}"). Wait for it.
-3. tripo_get_model_asset(model_id=<the model id from step 2>): take model_url.
-Final structured output: ok=true, hd_model_id=<that model id>, high_url=<its model_url>.
+{export_step(3, "the model id from step 2")}
+Final structured output: ok=true, hd_model_id=<that model id>, high_url=<its download_url>.
 If anything failed: ok=false, error = one short English sentence saying which step failed and why, plus the
 hd_model_id if you already have it."""
     return f"""{RULES}
@@ -181,19 +199,21 @@ The paid steps here are tripo_generate_multiview_images and tripo_multiview_to_m
 4. tripo_multiview_to_model(family="hd", model_version="v3.5-20261108", texture=true, texture_quality="{q}", delight=true,
    geometry_quality="standard", face_limit={high_faces}, front=<front object_key>, left=<left object_key>,
    back=<back object_key>, right=<right object_key>, idempotency_key="{key_prefix}-mvhd-{n}"). Wait for it.
-5. tripo_get_model_asset(model_id=<the model id from step 4>): take model_url.
-Final structured output: ok=true, hd_model_id=<that model id>, high_url=<its model_url>.
+{export_step(5, "the model id from step 4")}
+Final structured output: ok=true, hd_model_id=<that model id>, high_url=<its download_url>.
 If anything failed: ok=false, error = one short English sentence saying which step failed and why, plus the
 hd_model_id if you already have it."""
 
 
-ASSETS_ONLY = ['mcp__tripo__tripo_get_model_asset']
+ASSETS_ONLY = ['mcp__tripo__tripo_get_model_task', 'Bash(sleep:*)'] + EXPORT_TOOLS
 
 
-def assets_prompt(hd_id):
-    return f"""You are one step inside the MenaProp app. The Tripo model already exists; do NOT start any task.
-Call tripo_get_model_asset(model_id="{hd_id}") and return its model_url. Final structured output: ok=true,
-hd_model_id="{hd_id}", high_url=<model_url>. If the call fails: ok=false and error = one short sentence."""
+def assets_prompt(hd_id, fmt='glb'):
+    return f"""You are one step inside the MenaProp app. The Tripo model already exists ({hd_id}); do NOT start any
+model, texture or image task. {PLAIN}
+{export_step(1, hd_id, fmt)}
+Final structured output: ok=true, hd_model_id="{hd_id}", high_url=<that download_url>. If a call fails: ok=false and
+error = one short sentence."""
 
 
 
@@ -221,7 +241,7 @@ def find_claude():
 # ---- low-poly candidates made by Tripo (2026-12-06; the flow is nc's, branch naci_development). Each candidate is its
 # own paid task with its own fixed key, so asking for the same batch again returns the tasks that already exist.
 CAND_BASE = ['mcp__tripo__tripo_get_model_task', 'mcp__tripo__tripo_get_model_task_progress',
-             'mcp__tripo__tripo_get_model_asset', 'mcp__tripo__tripo_get_model_task_by_idempotency_key', 'Bash(sleep:*)']
+             'mcp__tripo__tripo_get_model_asset', 'mcp__tripo__tripo_get_model_task_by_idempotency_key', 'Bash(sleep:*)'] + EXPORT_TOOLS
 CAND_TOOL = {'p1': 'tripo_image_to_model', 'p2': 'tripo_image_to_model', 'remesh': 'tripo_remesh_model',
              'smart': 'tripo_smart_low_poly_model'}
 CAND_SCHEMA = {
@@ -253,7 +273,8 @@ If a call is refused because too many tasks are running, run Bash `sleep 20` and
 again. If a task fails, do not start it again: report that candidate with an error and go on with the next one.
 Work on one candidate at a time: start its task, wait for it by calling tripo_get_model_task (Bash `sleep 15`
 between checks; give up on a candidate after 20 minutes and report it with an error), then start the next. When a
-task succeeds its model id is task.model_ids[0]: call tripo_get_model_asset(model_id=<it>) and keep its model_url.
+task succeeds its model id is task.model_ids[0]: get its file as below and keep its download_url as url.
+{export_step('*', 'the candidate model id', 'fbx' if kind == 'p2' else 'glb')}
 Never echo signed URLs or upload keys in text, except url in the final output.
 {PLAIN}"""
     lines = []
@@ -345,7 +366,7 @@ def run(image, key_prefix, high_faces, work_dir, on_step, on_proc=None, model='s
         # starts only after the user approved the model.
         text, allowed = assets_prompt(existing['high_model_id']), ASSETS_ONLY
     elif existing.get('hd_model_id'):
-        text, allowed = assets_prompt(existing['hd_model_id']), ASSETS_ONLY
+        text, allowed = assets_prompt(existing['hd_model_id'], 'fbx' if character else 'glb'), ASSETS_ONLY
     else:
         ext = os.path.splitext(image)[1].lower()
         ctype = {'.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp'}.get(ext)
@@ -440,8 +461,8 @@ The four views already exist as files; do not generate any image.
 2. tripo_multiview_to_model(family="smart_mesh", model_version="Nexus-v2.0-20260801", quad=true, face_limit=25000,
    symmetry=true, texture=false, front=<front object_key>, left=<left object_key>, back=<back object_key>,
    right=<right object_key>, idempotency_key="{key_prefix}-barebody-{n}"). Wait for it.
-3. tripo_get_model_asset(model_id=<the model id from step 2>): take model_url.
-Final structured output: ok=true, hd_model_id=<that model id>, high_url=<its model_url>.
+{export_step(3, "the model id from step 2", 'fbx')}
+Final structured output: ok=true, hd_model_id=<that model id>, high_url=<its download_url>.
 If anything failed: ok=false, error = one short English sentence saying which step failed and why, plus the
 hd_model_id if you already have it."""
 
@@ -454,7 +475,7 @@ def run_views_model(views_dir, key_prefix, work_dir, on_step, on_proc=None, mode
 
 TEXTURE_BODY_TOOLS = ['mcp__tripo__tripo_create_model_upload_grant', 'mcp__tripo__tripo_import_model',
                       'mcp__tripo__tripo_texture_model', 'mcp__tripo__tripo_get_model_task', 'mcp__tripo__tripo_get_model_task_progress',
-                      'mcp__tripo__tripo_get_model_asset', 'mcp__tripo__tripo_get_model_task_by_idempotency_key', 'Bash(curl:*)', 'Bash(sleep:*)']
+                      'mcp__tripo__tripo_get_model_asset', 'mcp__tripo__tripo_get_model_task_by_idempotency_key', 'Bash(curl:*)', 'Bash(sleep:*)'] + EXPORT_TOOLS
 
 
 def texture_body_prompt(model_file, key_prefix, animal, attempt=1):
@@ -474,8 +495,8 @@ The paid steps here are tripo_import_model and tripo_texture_model: never repeat
    its model id is task.model_ids[0].
 3. tripo_texture_model(source_model_id=<that model id>, prompt_text={json.dumps(text)}, texture_quality="standard", delight=true,
    texture_alignment="geometry", idempotency_key="{key_prefix}-bodytex-{n}"). Wait for it.
-4. tripo_get_model_asset(model_id=<the textured model id from step 3>): take model_url.
-Final structured output: ok=true, hd_model_id=<the textured model id>, high_url=<its model_url>.
+{export_step(4, "the textured model id from step 3")}
+Final structured output: ok=true, hd_model_id=<the textured model id>, high_url=<its download_url>.
 If anything failed: ok=false, error = one short English sentence saying which step failed and why."""
 
 
