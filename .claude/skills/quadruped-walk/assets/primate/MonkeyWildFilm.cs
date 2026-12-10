@@ -140,7 +140,7 @@ public static class MonkeyWildFilm
         fa.fins = AssetDatabase.LoadAssetAtPath<Material>("Assets/MonkeyP2Fur/MonkeyP2_FurFins.mat"); fa.enabled = true;
         foreach (var smr in mk.GetComponentsInChildren<SkinnedMeshRenderer>(true)) { smr.forceMatrixRecalculationPerRender = true; smr.updateWhenOffscreen = true; }
         { var g0 = mk.AddComponent<MonkeyTrunkGrip>(); g0.applyInLateUpdate = false; Log("PALM bind " + g0.PalmSigns()); Object.DestroyImmediate(g0); }
-        var w = mk.AddComponent<MonkeyWild>(); w.climb = climb; w.walk = walk; w.leap = AssetDatabase.LoadAllAssetsAtPath(D + "/leap_p2.fbx").OfType<AnimationClip>().First(c => !c.name.StartsWith("__preview")); w.rise = AssetDatabase.LoadAllAssetsAtPath(D + "/monkey_p2_Rise.fbx").OfType<AnimationClip>().First(c => !c.name.StartsWith("__preview")); w.mountClip = AssetDatabase.LoadAllAssetsAtPath(D + "/mount_p2.fbx").OfType<AnimationClip>().First(c => !c.name.StartsWith("__preview")); if (System.Environment.GetCommandLineArgs().Contains("-leap")) w.mountStyle = MonkeyWild.MountStyle.Leap; w.tree = tree; w.runInUpdate = false;
+        var w = mk.AddComponent<MonkeyWild>(); w.climb = climb; w.walk = walk; w.leap = AssetDatabase.LoadAllAssetsAtPath(D + "/leap_p2.fbx").OfType<AnimationClip>().First(c => !c.name.StartsWith("__preview")); w.rise = AssetDatabase.LoadAllAssetsAtPath(D + "/monkey_p2_Rise.fbx").OfType<AnimationClip>().First(c => !c.name.StartsWith("__preview")); w.mountClip = AssetDatabase.LoadAllAssetsAtPath(D + "/mount_p2.fbx").OfType<AnimationClip>().First(c => !c.name.StartsWith("__preview")); w.dismountClip = AssetDatabase.LoadAllAssetsAtPath(D + "/dismount_p2.fbx").OfType<AnimationClip>().First(c => !c.name.StartsWith("__preview")); if (System.Environment.GetCommandLineArgs().Contains("-leap")) w.mountStyle = MonkeyWild.MountStyle.Leap; w.tree = tree; w.runInUpdate = false;
         w.restMin = 1.2f; w.restMax = 1.5f; w.idleMin = 1.5f; w.idleMax = 2f; w.seed = 3;
         w.Begin();
         foreach (var hx in mk.GetComponentsInChildren<Transform>(true).Where(x => x.name == "hips")) { string path = hx.name; var pp = hx.parent; while (pp && pp != mk.transform) { path = pp.name + "/" + path; pp = pp.parent; } Log("HIPS " + path + " y-root " + (hx.position.y - mk.transform.position.y).ToString("F2")); }
@@ -148,6 +148,7 @@ public static class MonkeyWildFilm
         if (System.Environment.GetCommandLineArgs().Contains("-nohug")) mk.GetComponent<MonkeyTrunkGrip>().hugThick = false;
         float strainWorst = 0f; int strainOver = 0;
         if (System.Environment.GetCommandLineArgs().Contains("-notwist")) w.twistOn = false;
+        if (System.Environment.GetCommandLineArgs().Contains("-olddismount")) w.dismountClip = null;   // the blended dismount, for comparison
         float twistWorst = 0f;
         if (System.Environment.GetCommandLineArgs().Contains("-raw")) { w.gripOn = false; mk.GetComponent<MonkeyBodyDynamics>().weight = 0f; }
         if (System.Environment.GetCommandLineArgs().Contains("-nolock")) mk.GetComponent<MonkeyTrunkGrip>().lockPaws = false;
@@ -185,10 +186,11 @@ public static class MonkeyWildFilm
         System.Action<string> shot = nm => { cam.targetTexture = rt; cam.Render(); RenderTexture.active = rt; img.ReadPixels(new Rect(0, 0, W, H), 0, 0); img.Apply(); File.WriteAllBytes(Path.Combine(film, nm + ".jpg"), img.EncodeToJPG(90)); RenderTexture.active = null; cam.targetTexture = null; };
 
         Vector3 camFocus = mk.transform.position, camPos = Vector3.zero; float tailMin = float.MaxValue; int tailLow = 0; float dt = 1f / FPS; int frames = System.Environment.GetCommandLineArgs().Contains("-short") ? 12 * FPS : System.Environment.GetCommandLineArgs().Contains("-bridgewalk") ? 16 * FPS : System.Environment.GetCommandLineArgs().Contains("-climbup") ? 12 * FPS : 36 * FPS;
+        var hipsT = mk.GetComponentsInChildren<Transform>().First(x => x.name == "hips");
         for (int i = -3; i < frames; i++)
         {
             w.Step(i < 0 ? 0f : dt);
-            Vector3 body = mk.transform.position + Vector3.up * 0.3f;
+            Vector3 body = (w.state == MonkeyWild.State.Dismount || w.state == MonkeyWild.State.Mount) ? hipsT.position - Vector3.up * 0.2f : mk.transform.position + Vector3.up * 0.3f;   // the clips keep the root on the ground while the body is up the trunk
             camFocus = i < 0 ? body : Vector3.Lerp(camFocus, body, 0.06f);
             // follow from behind-side of the monkey's heading, eased; pulled in when something is in between
             Vector3 hd = mk.transform.rotation * Vector3.left; hd.y = 0; if (hd.sqrMagnitude < 1e-4f || w.state == MonkeyWild.State.TreeRest || w.state == MonkeyWild.State.ClimbUp || w.state == MonkeyWild.State.ClimbDown) hd = -toCam; hd.Normalize();
@@ -223,6 +225,7 @@ public static class MonkeyWildFilm
             else pawN = 0;
             if (i >= 0 && (w.state == MonkeyWild.State.Walk || w.state == MonkeyWild.State.Idle || w.state == MonkeyWild.State.ToTree)) { float tc = mk.GetComponent<MonkeyBodyDynamics>().TailClearance(); tailMin = Mathf.Min(tailMin, tc); if (tc < 0.03f) { tailLow++; Log("TAILLOW f " + i + " " + tc.ToString("0.000") + " " + w.debugText.Split('|')[0]); } }
             if (i % 15 == 0) Log("f " + i + " " + w.debugText.Split('|')[0]);
+            if (i >= 470 && i <= 490) Log("HANDR f " + i + " " + w.state + " hand " + pawBones[1].position.ToString("F3") + " root " + mk.transform.position.ToString("F3") + " | " + mk.GetComponent<MonkeyTrunkGrip>().debugText);
             shot(i < 0 ? "warmup" : i.ToString("0000"));
         }
         if (cam0) { cam.transform.SetPositionAndRotation(cam0.transform.position, cam0.transform.rotation); cam.fieldOfView = cam0.fieldOfView; shot("scenecam"); }

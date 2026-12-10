@@ -1,0 +1,14 @@
+{
+ "width": 1280,
+ "height": 704,
+ "pxm": 142.22222222222223,
+ "nose_px": 196.47,
+ "ground_py": 640,
+ "scale": 0.5,
+ "dark": 45,
+ "ref_fps": 24,
+ "anim_fps": 30,
+ "start": 104.0,
+ "masks": "P:/My Drive/Nameless_Gate/03_Production/Assets/Characters/Blue_Monkey/Work/climb/dismount/masks_f",
+ "tracks": "P:/My Drive/Nameless_Gate/03_Production/Assets/Characters/Blue_Monkey/Work/climb/dismount/tracks_f.json"
+}

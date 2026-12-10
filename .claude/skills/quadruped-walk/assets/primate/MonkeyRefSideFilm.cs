@@ -18,20 +18,23 @@ public static class MonkeyRefSideFilm
         var an = mk.GetComponent<Animator>(); if (an) Object.DestroyImmediate(an);
         mk.transform.position = new Vector3(-3.2f, 0f, 0f);
         foreach (var smr in mk.GetComponentsInChildren<SkinnedMeshRenderer>(true)) { smr.forceMatrixRecalculationPerRender = true; smr.updateWhenOffscreen = true; smr.sharedMaterial = grey; }
-        var w = mk.AddComponent<MonkeyWild>(); w.climb = C("climb_p2.fbx"); w.walk = C("walk_p2w.fbx"); w.leap = C("leap_p2.fbx"); w.rise = C("monkey_p2_Rise.fbx"); w.mountClip = C("mount_p2.fbx"); w.mountTrack = AssetDatabase.LoadAssetAtPath<TextAsset>(D + "/mount_track.json");
+        var w = mk.AddComponent<MonkeyWild>(); w.climb = C("climb_p2.fbx"); w.walk = C("walk_p2w.fbx"); w.leap = C("leap_p2.fbx"); w.rise = C("monkey_p2_Rise.fbx"); w.mountClip = C("mount_p2.fbx"); w.dismountClip = C("dismount_p2.fbx"); w.mountTrack = AssetDatabase.LoadAssetAtPath<TextAsset>(D + "/mount_track.json");
         w.tree = ct; w.runInUpdate = false; w.Begin();
         // face right (+x) and walk to the trunk's left side
         mk.transform.rotation = Quaternion.LookRotation(Vector3.right, Vector3.up) * Quaternion.Inverse(Quaternion.LookRotation(Vector3.left, Vector3.up));
-        w.GoToTree();
+        bool down = System.Environment.GetCommandLineArgs().Contains("-down");   // climb down the left side, step off, walk away
+        if (down) w.StartClimbDown(Vector3.left, 2.6f); else w.GoToTree();
         var cam = Camera.main; cam.orthographic = true; cam.orthographicSize = 2.2f; cam.transform.position = new Vector3(-1.0f, 1.9f, -10f); cam.transform.rotation = Quaternion.identity;
         cam.clearFlags = CameraClearFlags.SolidColor; cam.backgroundColor = new Color(0.78f, 0.78f, 0.78f);
         string film = Path.Combine(Directory.GetParent(Application.dataPath).FullName, "film_refside"); if (Directory.Exists(film)) Directory.Delete(film, true); Directory.CreateDirectory(film);
         ShaderUtil.allowAsyncCompilation = false;
         int W = 1280, H = 704; var rt = new RenderTexture(W, H, 24) { antiAliasing = 4 }; var img = new Texture2D(W, H, TextureFormat.RGB24, false);
         var headT = mk.GetComponentsInChildren<Transform>().First(x => x.name == "head"); Quaternion lastHead = Quaternion.identity; float headWorst = 0f; int headAt = 0;
+        var paws = new[] { "arm_left_c", "arm_right_c", "leg_left_c", "leg_right_c", "hips", "head" }.Select(nm => mk.GetComponentsInChildren<Transform>().First(x => x.name == nm)).ToArray(); var ph = new Vector3[2, paws.Length]; int pn = 0;
         for (int i = 0; i < 10 * 30; i++)
         {
             w.Step(1f / 30f);
+            for (int k = 0; k < paws.Length; k++) { var pnow = paws[k].position; if (pn >= 2) { float j = (pnow - 2 * ph[0, k] + ph[1, k]).magnitude; if (j > 0.03f) Debug.Log("JERK f " + i + " " + w.state + " " + paws[k].name + " " + j.ToString("0.000")); } ph[1, k] = ph[0, k]; ph[0, k] = pnow; } pn++;
             if (i > 0) { float hd = Quaternion.Angle(lastHead, headT.rotation); if (hd > headWorst && w.state == MonkeyWild.State.Mount) { headWorst = hd; headAt = i; } } lastHead = headT.rotation;
             { var fl = mk.GetComponentsInChildren<Transform>().First(x => x.name == "leg_left_c"); var fr = mk.GetComponentsInChildren<Transform>().First(x => x.name == "leg_right_c"); var hl = mk.GetComponentsInChildren<Transform>().First(x => x.name == "arm_left_c"); if (i % 6 == 0 || (i > 135 && i < 165)) Debug.Log("REFSIDE f " + w.dbgHand + " | " + i + " " + w.state + " err hips/hand/foot cm " + w.LastTrackErrHips.ToString("F1") + "/" + w.LastTrackErrHand.ToString("F1") + "/" + w.LastTrackErrFoot.ToString("F1") + " root " + mk.transform.position.y.ToString("F2") + " feet " + Mathf.Min(fl.position.y, fr.position.y).ToString("F2") + " hand " + hl.position.y.ToString("F2")); }
             cam.targetTexture = rt; cam.Render(); RenderTexture.active = rt; img.ReadPixels(new Rect(0, 0, W, H), 0, 0); img.Apply();

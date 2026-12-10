@@ -17,7 +17,9 @@ public class MonkeyWild : MonoBehaviour
     [Tooltip("Where the mount clip ends in the climb: the climb clip's time (s) and the climb root's height on the bark above the ground (m) - written by extend_into_climb.py.")] public float clipEndClimbTime = 1.2667f, clipEndClimbHeight = 1.7188f;
     [Tooltip("Seconds to ease from the walk into the mount clip's first pose (it sits and looks up).")] public float mountBlendIn = 0.8f;
     [Tooltip("Walking to the tree, it starts looking up at the trunk this far from it (m), at this height on the trunk (m).")] public float lookUpFrom = 4f, lookUpHeight = 2.2f;
-    Transform lookAt; Quaternion[] entryRot; Vector3[] entryPos;
+    [Tooltip("The dismount clip (dismount_p2.fbx): climbing down the last metre, stepping off and crouching at the foot of the trunk, matched in Blender to an H3 reference. Same trunk placement as the mount clip.")] public AnimationClip dismountClip;
+    [Tooltip("Seconds to ease from the climb-down into the dismount clip, and from its last pose into the walk.")] public float dismountBlendIn = 0.5f, walkBlendIn = 0.6f;
+    Transform lookAt; Quaternion[] entryRot; Vector3[] entryPos; Vector3 entryHipsW; Quaternion[] disLocR; Vector3[] disLocP; float dismountHipsY = float.NegativeInfinity, walkBlend = 1f;
     [Tooltip("Tracked mount: joint targets per reference frame (mount_track.json, from the H3 reference's Track-On points).")] public TextAsset mountTrack;
     [Tooltip("Wrist to bark (the tracked wrist sits this far off the bark).")] public float wristToBark = 0.12f;
     public int trackFrom = 44, trackTo = 152; public float handoffTime = 0.6f;
@@ -91,6 +93,12 @@ public class MonkeyWild : MonoBehaviour
     }
 
     // tests / scripted moments: stand at the trunk foot on this side and climb up from there
+    public void StartClimbDown(Vector3 side, float rootHeight)   // tests: on side `side` of the trunk, this high, climbing down
+    {
+        n = Vector3.ProjectOnPlane(side, Vector3.up).normalized; Sample(walk, 0f); rig.Bind();
+        treeY = GroundAtTrunk() + rootHeight; clipT = 0f; treeRotInit = false; TreePose(treeY, out var p, out var r); transform.SetPositionAndRotation(p, r);
+        Sample(climb, 0f); Enter(State.ClimbDown);
+    }
     public void StartClimbUp(Vector3 side)
     {
         n = Vector3.ProjectOnPlane(side, Vector3.up).normalized;
@@ -103,13 +111,34 @@ public class MonkeyWild : MonoBehaviour
     void Start() { if (Application.isPlaying) Begin(); }
     void Update() { if (runInUpdate && Application.isPlaying) Step(Time.deltaTime); }
 
+    // on the trunk, a change of state resets or switches on the paw grip and the paws jumped to their new holds (up to 1.1 m in
+    // one frame after the mount): ease every bone under the hips from the pose before the change, in the world, over a moment
+    [Tooltip("Seconds to ease the pose across a change of state on the trunk (mount -> climb, climb -> rest, rest -> climb down).")] public float treeSwitchBlend = 0.5f;
+    Quaternion[] swRot; Vector3 swHips; float swT = 1f;
     void Enter(State s)
     {
+        if (t > 0f && (s == State.ClimbUp || s == State.ClimbDown || s == State.TreeRest) && bones != null && HipsT)   // not when it is first put on the tree
+        {
+            if (swRot == null) swRot = new Quaternion[bones.Length];
+            for (int i = 0; i < bones.Length; i++) swRot[i] = bones[i].rotation; swHips = HipsT.position; swT = 0f;
+        }
         state = s; timer = 0f;
         switch (s)
         {
             case State.TreeRest: timer = R(restMin, restMax); restFrom = clipT; restBlend = 0f; break;
-            case State.ClimbDown: case State.ClimbUp: grip.ResetHold(); rigStale = true; break;
+            case State.ClimbDown: case State.ClimbUp: grip.ResetHold(); rigStale = true;
+                if (s == State.ClimbDown && ClipDismount)
+                {   // the clip starts when the climbing hips come down to where its first frame has them
+                    var p0 = transform.position; var q0 = transform.rotation; ClipRootPlace(n, out var rp, out var rq);
+                    transform.SetPositionAndRotation(rp, rq); Sample(dismountClip, 0f); dismountHipsY = HipsT.position.y; transform.SetPositionAndRotation(p0, q0); Sample(climb, clipT);   // put the climb pose back: this frame is still drawn
+                }
+                break;
+            case State.Dismount when ClipDismount:   // the climb's root is up the trunk and turned up it, the clip's is on the ground: blend the bones in the WORLD
+                fromPos = transform.position; fromRot = transform.rotation;
+                entryRot = new Quaternion[bones.Length]; entryPos = new Vector3[bones.Length];
+                for (int i = 0; i < bones.Length; i++) entryRot[i] = bones[i].rotation;
+                entryHipsW = HipsT.position; disLocR = null;
+                ClipRootPlace(n, out clipRootPos, out clipRootRot); break;
             case State.Dismount:
                 fromPos = transform.position; fromRot = transform.rotation;
                 toPos = tree.GroundBase + n * (BaseRadius() + 0.45f);
@@ -190,6 +219,8 @@ public class MonkeyWild : MonoBehaviour
     bool StandGrab => mountStyle == MountStyle.StandGrab && rise;
     bool Tracked => mountStyle == MountStyle.Tracked && mountTrack && rise;
     bool ClipMount => mountStyle == MountStyle.Clip && mountClip;
+    bool ClipDismount => dismountClip != null;
+    Transform hipsBone; Transform HipsT { get { if (!hipsBone) foreach (var b in bones) if (b.name == "hips") hipsBone = b; return hipsBone; } }   // its own field: TrackInit() skips its setup once tHips is set
     Vector3 clipRootPos; Quaternion clipRootRot;
 
     // the clip's root on side n of the real trunk: the clip's bark (its trunk's near side) on the real bark, at the ground
@@ -538,10 +569,10 @@ public class MonkeyWild : MonoBehaviour
                     grip.weight = hb; if (hb >= 1f) handoffT = -1f;
                 }
                 dyn.Apply(dt);
-                grip.climbSpeed = (up ? climbSpeed : -climbSpeed) * climbPace; grip.weight = gripOn ? (handoffT >= 0f ? Smooth01(handoffT / handoffTime) : 1f) : 0f; grip.Apply(); dyn.TailStep(dt);
+                grip.climbSpeed = (up ? climbSpeed : -climbSpeed) * climbPace; grip.weight = (gripOn ? (handoffT >= 0f ? Smooth01(handoffT / handoffTime) : 1f) : 0f) * Smooth01(swT); grip.Apply();   // the grip comes on with the state-change ease dyn.TailStep(dt);
                 tree.Sample(tree.climbTop, out var top, out _, out _);
                 float topY = Mathf.Lerp(tree.GroundBase.y, top.y, 0.8f);
-                if (!up && treeY <= GroundAtTrunk() + 0.3f) Enter(State.Dismount);
+                if (!up && (ClipDismount ? HipsT.position.y <= dismountHipsY : treeY <= GroundAtTrunk() + 0.3f)) Enter(State.Dismount);
                 if (up && treeY >= topY) Enter(State.TreeRest);
                 break;
             }
@@ -650,6 +681,36 @@ public class MonkeyWild : MonoBehaviour
                 if (timer >= T) Enter(State.ClimbUp);
                 break;
             }
+            case State.Dismount when ClipDismount:
+            {   // the dismount clip: rig, grip and dynamics off, its trunk on the real trunk; eased in from the climb-down pose
+                timer += dt; float len = dismountClip.length - 0.01f, tt = Mathf.Min(timer, len);
+                float e = Mathf.Clamp01(timer / dismountBlendIn); e = e * e * e * (e * (6f * e - 15f) + 10f);
+                transform.SetPositionAndRotation(clipRootPos, clipRootRot);
+                if (disLocR != null) for (int i = 0; i < bones.Length; i++) { bones[i].localRotation = disLocR[i]; bones[i].localPosition = disLocP[i]; }   // bones the clip has no keys for (LionRig) back to the clip's, not last frame's blend
+                Sample(dismountClip, tt);
+                if (disLocR == null) { disLocR = new Quaternion[bones.Length]; disLocP = new Vector3[bones.Length]; }
+                for (int i = 0; i < bones.Length; i++) { disLocR[i] = bones[i].localRotation; disLocP[i] = bones[i].localPosition; }
+                if (e < 1f)
+                {   // every bone's world turn and the hips' world place, from the climb-down pose into the clip (parents first)
+                    var tw = new Quaternion[bones.Length]; for (int i = 0; i < bones.Length; i++) tw[i] = bones[i].rotation;
+                    Vector3 th = HipsT.position;
+                    for (int i = 0; i < bones.Length; i++) if (bones[i] == HipsT || bones[i].IsChildOf(HipsT)) bones[i].rotation = Quaternion.Slerp(entryRot[i], tw[i], e);
+                    HipsT.position = Vector3.Lerp(entryHipsW, th, e);
+                }
+                grip.weight = 0f; dyn.TailStep(dt);
+                dbgHand = "DIS tt " + tt.ToString("F2") + " e " + e.ToString("F2") + " root " + transform.position.ToString("F2") + " rot " + transform.eulerAngles.ToString("F0") + " hips " + HipsT.position.ToString("F2") + " hipsLocal " + HipsT.localPosition.ToString("F2") + " parent " + HipsT.parent.name;
+                if (timer >= len)
+                {   // crouched at the foot of the trunk: move the root under the clip's hips (as the walk carries them), keep the pose to ease out of
+                    for (int i = 0; i < bones.Length; i++) entryRot[i] = bones[i].rotation;   // the crouch in the WORLD: the walk eases out of it
+                    entryHipsW = HipsT.position;
+                    Vector3 hipsW = HipsT.position; Sample(walk, t); Vector3 d = hipsW - HipsT.position; d.y = 0f;
+                    transform.position = Ground(transform.position + d);
+                    walkBlend = 0f; Enter(State.Walk);
+                    for (int i = 0; i < bones.Length; i++) if (bones[i] == HipsT || bones[i].IsChildOf(HipsT)) bones[i].rotation = entryRot[i];   // this frame is still drawn: the crouch, not the walk sampled to measure
+                    HipsT.position = entryHipsW;
+                }
+                break;
+            }
             case State.Dismount:
             {
                 timer += dt; float k = Mathf.Clamp01(timer / mountTime), e = k * k * (3 - 2 * k);
@@ -688,7 +749,16 @@ public class MonkeyWild : MonoBehaviour
                     lookAt.position = lp; rig.lookTarget = lookAt; rig.lookWeight = Smooth01(1f - (dTree - 1.5f) / Mathf.Max(0.1f, lookUpFrom - 1.5f));
                 }
                 else rig.lookTarget = null;
-                Sample(walk, t); rig.BeginOverlay(); dyn.Apply(dt); rig.Solve(dt); dyn.TailStep(dt);
+                Sample(walk, t); rig.BeginOverlay(); dyn.Apply(dt); rig.Solve(dt);
+                if (walkBlend < 1f && entryRot != null)
+                {   // just off the dismount clip: ease from its crouch into the walk, every bone's world turn and the hips' place
+                    // (the bones under the hips only: LionRig has no keys in the clips and would keep a blended turn)
+                    walkBlend = Mathf.Min(1f, walkBlend + dt / walkBlendIn); float wb = walkBlend * walkBlend * walkBlend * (walkBlend * (6f * walkBlend - 15f) + 10f);
+                    var tw = new Quaternion[bones.Length]; for (int i = 0; i < bones.Length; i++) tw[i] = bones[i].rotation; Vector3 th = HipsT.position;
+                    for (int i = 0; i < bones.Length; i++) if (bones[i] == HipsT || bones[i].IsChildOf(HipsT)) bones[i].rotation = Quaternion.Slerp(entryRot[i], tw[i], wb);
+                    HipsT.position = Vector3.Lerp(entryHipsW, th, wb);
+                }
+                dyn.TailStep(dt);
                 if (to.magnitude < (state == State.ToTree ? 0.15f : 0.4f)) Enter(state == State.Walk ? State.Idle : State.Mount);
                 break;
             }
@@ -697,6 +767,13 @@ public class MonkeyWild : MonoBehaviour
                 Sample(walk, 0f); rig.BeginOverlay(); dyn.Apply(dt); rig.Solve(dt); dyn.TailStep(dt); timer -= dt; if (timer <= 0f) Enter(rnd.NextDouble() < 0.5 ? State.Walk : State.ToTree);
                 break;
             }
+        }
+        if (swT < 1f && swRot != null && (state == State.ClimbUp || state == State.ClimbDown || state == State.TreeRest))
+        {
+            swT = Mathf.Min(1f, swT + dt / Mathf.Max(0.01f, treeSwitchBlend)); float sw = swT * swT * swT * (swT * (6f * swT - 15f) + 10f);
+            var tw = new Quaternion[bones.Length]; for (int i = 0; i < bones.Length; i++) tw[i] = bones[i].rotation; Vector3 th = HipsT.position;
+            for (int i = 0; i < bones.Length; i++) if (bones[i] == HipsT || bones[i].IsChildOf(HipsT)) bones[i].rotation = Quaternion.Slerp(swRot[i], tw[i], sw);
+            HipsT.position = Vector3.Lerp(swHips, th, sw);
         }
         if (twistOn) twistFix.Apply();   // last: forearm twist bones aim at the wrists (the Blender constraint)
         debugText = state + " y " + transform.position.y.ToString("0.00") + " to " + Vector3.ProjectOnPlane(target - transform.position, Vector3.up).magnitude.ToString("0.00") + " dy " + (target.y - transform.position.y).ToString("0.00") + " c " + corner + "/" + corners.Count + " | " + grip.debugText;

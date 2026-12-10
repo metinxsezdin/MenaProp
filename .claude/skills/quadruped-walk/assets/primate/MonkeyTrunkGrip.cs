@@ -76,6 +76,7 @@ public class MonkeyTrunkGrip : MonoBehaviour
     public void ResetHold() { if (limbs != null) foreach (var L in limbs) { L.prevH = float.NaN; L.locked = false; } }   // a held paw lets go through the release slide   // weights are kept: they ease on (no paw lets go in one frame)
     [Tooltip("Seconds to ease a paw into / out of its hold.")] public float holdEase = 0.15f;
     public bool lockPaws = true;
+    [Tooltip("Seconds a paw slides from its hold to the clip's path after letting go (0.3 clicked: the clip lifts the hand off the bark with a sharp turn).")] public float releaseTime = 0.45f;
     public bool hugThick = true; public float hugReach = 1.2f;   // on a trunk thicker than the clip's, the paws keep (hugReach x) the clip's arc, not its angle
     [HideInInspector] public float maxStrain;   // tests: worst (shoulder->wrist distance / arm length) this Apply
     [Range(0, 1)] public float airMap = 1f;   // 1 = a paw in the air is also carried onto the real trunk (no blend between two far places when it takes hold or lets go)   // off = the old behaviour (target recomputed from the clip every frame)
@@ -124,12 +125,16 @@ public class MonkeyTrunkGrip : MonoBehaviour
                 if (L.lockRad != Vector3.zero) { L.release = 0f; L.lockRad = Vector3.zero; }          // just let go: slide away from the old hold
                 if (L.release < 1f)
                 {
-                    L.release = Mathf.Min(1f, L.release + dt / Mathf.Max(2f * holdEase, 1e-3f));
-                    float r = L.release * L.release * (3f - 2f * L.release);
+                    L.release = Mathf.Min(1f, L.release + dt / Mathf.Max(releaseTime, 1e-3f));
+                    float r = L.release * L.release * L.release * (L.release * (6f * L.release - 15f) + 10f);   // smootherstep: the clip lifts the paw off with a sharp corner
                     target = Vector3.Lerp(L.lockTarget, target, r);
                 }
             }
-            else if (justLocked) { L.lockTarget = target; L.lockRad = rad; L.release = 1f; }
+            else if (justLocked)
+            {   // takes hold where the paw IS: if it was still sliding off its last hold, from that slid place (it jumped 26 cm to the clip's path)
+                if (L.release < 1f) { float r = L.release * L.release * L.release * (L.release * (6f * L.release - 15f) + 10f); target = Vector3.Lerp(L.lockTarget, target, r); rad = Vector3.ProjectOnPlane(target - realAxis, ax).normalized; }
+                L.lockTarget = target; L.lockRad = rad; L.release = 1f;
+            }
             else { target = L.lockTarget; rad = L.lockRad; th = Mathf.Atan2(Vector3.Dot(rad, e2), Vector3.Dot(rad, n)); }
             // palm / sole faces the bark; digits point round the trunk (away from the body) and partly up it
             Vector3 eth = (-Mathf.Sin(th) * n + Mathf.Cos(th) * e2) * Mathf.Sign(Mathf.Abs(lat) < 1e-4f ? L.sideSign * Vector3.Dot(Lat, e2) : lat * Vector3.Dot(Lat, e2));

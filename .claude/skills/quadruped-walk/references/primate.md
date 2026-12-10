@@ -261,6 +261,54 @@ one-off-action route of the workflow, with tracks:
    the clip's bark on the real bark; ease in from the CURRENT pose over 0.8 s (0.3 s snapped "oturup yukari bakma"); walking
    to the tree it looks up at the trunk from 4 m (QuadrupedRig gaze), so the clip's head-up is not a jump.
 
+### Getting off the trunk: a dismount clip matched to the reference (`start_on_trunk.py` ... `grip_until.py`)
+
+Same route as the mount, with what went wrong on the way:
+1. The start picture decides the first frame. H3 pins the start image as frame 1: from the standing `start_side.png` it
+   started on the ground and teleported onto the trunk (3 of 5 takes), or kept its feet on the floor; a prompt with "never
+   go behind / never pan" did not help (the user: "kotu prompt veriyosun"). `start_on_trunk.py`: OUR monkey in the climb
+   clip's grip pose on the left of a plain cylinder, 1.8 m up, grey clay, wide fixed orthographic view with a floor strip.
+   Prompt (`climb/ref/p_dismount4.txt`): the motion step by step, positive sentences only. All 3 seeds climbed down in view.
+   This is a picture, not a `--ref-video`: the rule against passing our own clip stands.
+2. Because frame 1 IS that render, its camera is known exactly (9 m across, trunk centre and floor to the pixel): no
+   calibration guess for the climbing part. The walk at the end never stands still, so `refmatch calib` there got 0.56.
+3. Tracks: points picked on the walking rest pose (`track_points.py --frame <walk>`) are on the side the camera sees while
+   walking and are hidden the whole climb (31 %). `climb_points.py` picks them on the climb pose of frame 1 in that known
+   camera instead (90 %+ until the monkey turns at the bottom); merge both sets (`c_` / `w_` names) into one tracks file.
+4. On the trunk the monkey faces the trunk the other way round from the mount, and at the bottom it turns 180 degrees
+   to walk away: a side-view fit has x / z / pitch only. Mirror frames, masks and tracks so the climb matches the mount's
+   frame (trunk centre +0.49, radius 0.31), and END the clip crouched at the trunk (ref 105 -> 146): the walk does the turn.
+5. First guess `make_dismount_keys.py`: the mount fit run backwards and retimed, the body raised by the tracked lumbar.
+   Then `fit_pose.py --legs --scap --lam 0.3 --passes 2 --tracks 8`. Overlap 0.41 -> 0.66; by hand from the reference:
+   - legs (`legs_from_ref.py`): the near foot follows its tracked ankle (bark until it steps down, then the floor); the far
+     leg keeps its knee up on the bark a few frames longer. Try both stepping orders and keep each leg from the better one.
+   - arms: the mount's wrap-round hands (x 0.4 - 0.8, behind the trunk) read as an arm stuck out sideways; on the way down
+     the near hand holds high on the bark face (x 0.22) and the far one lower, then both slide down the bark face.
+   - final: overlap 0.73, trunk 2.6 cm, near arm 4 cm, near leg 5 cm, tracked points 5.3 cm. The head stays 10 cm off in
+     every pose (the H3 head's shape); the far arm / leg tracks are unreliable (hidden behind the body).
+6. Bake on `rig/rig_p2w.blend` (the P2 rig with digit bones), NOT `run/clips/rest.blend` (39 bones, no digits: the grip
+   scripts failed on `arm_left_f1_a`). Same mesh, so the fit carries over.
+7. Grip, the mount's scripts run backwards in time: `grip_until.py` (climb grip from frame 1, let go over 10 frames ending
+   at the hands' / feet's release), `on_bark_until.py` (arm, then leg), `smooth_arms.py` 1-52 sigma 2.5 for arm AND leg
+   (`paw_jerk.py` showed 0.34 m/frame^2 hand jumps where a key target moved a metre in 4 frames), `digits_out_of_bark.py`.
+   Planted feet: toes at x <= -0.06, or they are inside the cylinder's foot (13.6 cm).
+8. Unity (`MonkeyWild.dismountClip`, same trunk placement as the mount clip): on climbing down, the clip starts when the
+   climb's hips come down to where the clip's frame 0 has them. Blend in and out in the WORLD (every bone under the hips
+   + the hips' place): the climb's root is up the trunk and turned up it, the clip's root on the ground, so a local blend
+   whirled the body. Never touch `LionRig` (no keys in any clip: a blended turn on it stayed and the monkey lay on the ground
+   for the rest of the clip and the next mount). A frame where a clip is sampled only to measure is still drawn: put the
+   pose back (a one-frame 1.8 m jump into the walk; a one-frame flash of the clip at the top of the climb-down).
+
+### Clicks on the trunk (`PAWPOPS` in `MonkeyWildFilm`)
+
+- At every change of state on the trunk (mount -> climb, climb -> rest, rest -> climb down) the grip reset or came on at
+  once and the paws jumped to their new holds (1.1 m). `treeSwitchBlend` 0.5 s: the pose before the change eases into the
+  new one in the world, and the grip weight comes on over the same time. Not when the monkey is first put on the tree.
+- Mid-climb (28 cm, the hand reaching up): a paw that took hold while still sliding off its last hold jumped to the clip's
+  path. It now takes hold where it is in the slide. A longer release slide alone did nothing; turning the locks off
+  (`-nolock`) showed where it came from.
+- After both: worst 9 cm climbing, 12 cm climbing down and resting, 16.5 cm at the dismount clip's end (hands landing).
+
 ## Look at the shoulder up close
 
 The overlap number and the tracked points both said the shoulder was fine while the user saw a web under the armpit,
