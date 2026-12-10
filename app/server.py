@@ -309,7 +309,7 @@ def new_job(d):
                     raise ValueError('Pick the Higgsfield image again.')
                 data = hf_fetch(src['url'])
                 ext = '.' + src['url'].lower().rsplit('.', 1)[-1].replace('jpeg', 'jpg')
-                j['higgsfield'] = {'id': src['id']}
+                j['higgsfield'] = {'id': src['id'], **({'folder': src['folder']} if src.get('folder') else {})}
             else:
                 m = re.match(r'data:image/(png|jpeg|webp);base64,(.+)', str(d.get('image', '')), re.S)
                 if not m:
@@ -520,7 +520,7 @@ def hf_refs(j):
     info = j.get('hf_refs')
     if not info:
         try:
-            info = hf_api().generation(gid)
+            info = hf_api().generation(gid, (j.get('higgsfield') or {}).get('folder'))
         except higgsfield_mcp.HfError as e:
             raise ValueError(str(e))
         update(j, hf_refs=info)
@@ -546,7 +546,7 @@ def hf_source_keep(j):
     info = j.get('hf_refs')
     if not info or 'params' not in info:
         try:
-            info = hf_api().generation(j['higgsfield']['id'])
+            info = hf_api().generation(j['higgsfield']['id'], j['higgsfield'].get('folder'))
         except higgsfield_mcp.HfError as e:
             raise ValueError(str(e))
     d = os.path.join(j['out_dir'], *HF_SOURCE_DIR.split('/'))

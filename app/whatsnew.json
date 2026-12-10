@@ -2,6 +2,16 @@
  "about": "What's new, newest first. Shown once after an update (the versions newer than settings.json whatsnew_seen); the version number in the top bar and the settings menu open it again. A tip's target is a CSS selector the Show me button points at; how says where to find it when it is not on the screen.",
  "versions": [
   {
+   "version": "0.42.1",
+   "tips": [
+    {
+     "title": "Higgsfield: shared folders show their images",
+     "text": "Pick from Higgsfield showed \"No generated images here\" in folders a teammate shared with you (Mirror, for example): their images are on the teammate's account. Every image is now asked for with its folder, so shared ones show too. A shared image comes without its prompt.",
+     "how": "New object, Pick from Higgsfield, open the folder."
+    }
+   ]
+  },
+  {
    "version": "0.42.0",
    "tips": [
     {

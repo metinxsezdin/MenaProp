@@ -1766,7 +1766,7 @@ class Higgsfield(unittest.TestCase):
                 with self.assertRaises(higgsfield_mcp.HfError, msg=t):
                     higgsfield_mcp.call(t, {})
         self.assertEqual(set(higgsfield_mcp.READ), {'list_workspaces', 'list_projects', 'list_folders',
-                                                    'list_project_assets', 'show_generation_by_ids', 'balance'})
+                                                    'list_project_assets', 'job_display', 'balance'})
 
     def test_call_parses_results(self):
         with mock.patch.object(higgsfield_mcp, '_session'), mock.patch.object(higgsfield_mcp, '_rpc') as rpc:
@@ -1787,10 +1787,12 @@ class Higgsfield(unittest.TestCase):
         def call(tool, args):
             self.calls.append((tool, args))
             r = replies[tool]
+            if callable(r):
+                return r(args)
             return r.pop(0) if isinstance(r, list) else r
-        p = mock.patch.object(higgsfield_mcp, 'call', call)
-        p.start()
-        self.addCleanup(p.stop)
+        for p in (mock.patch.object(higgsfield_mcp, 'call', call), mock.patch.object(higgsfield_mcp, '_session')):
+            p.start()
+            self.addCleanup(p.stop)
 
     def test_projects(self):
         self.fake_call({'list_workspaces': {'workspaces': [{'id': 'w1', 'is_selected': False}, {'id': self.WS, 'is_selected': True}]},
@@ -1808,25 +1810,48 @@ class Higgsfield(unittest.TestCase):
 
     def test_images(self):
         cf = 'https://d1.cloudfront.net/'
+        g1, g2, g3, g4 = ('%08d-0000-4000-8000-000000000000' % n for n in range(1, 5))
+        jobs = {g2: {'id': g2, 'liked': True, 'results': {'rawUrl': cf + 'g2.png', 'minUrl': 'https://evil.com/t.png'}},
+                g1: {'id': g1, 'results': {'rawUrl': cf + 'g1.jpg', 'minUrl': cf + 'g1_min.webp'}},
+                g3: {'id': g3, 'results': {'rawUrl': 'http://d1.cloudfront.net/g3.png'}}}
+
+        def job(args):
+            if args['id'] == g4:
+                raise higgsfield_mcp.HfError('Higgsfield: not found')
+            return {'results': [jobs[args['id']]]}
         self.fake_call({
             'list_folders': {'items': [{'folder_id': self.FOLDER, 'name': 'Concepts'}, {'folder_id': '../x', 'name': 'bad'}]},
-            'list_project_assets': {'items': [{'item_id': 'g1'}, {'item_id': 'g2'}, {'item_id': 'g3'}, {}], 'has_more': True,
-                                    'cursor': 'next'},
-            'show_generation_by_ids': {'items': [
-                {'id': 'g2', 'liked': True, 'results': {'rawUrl': cf + 'g2.png', 'minUrl': 'https://evil.com/t.png'}},
-                {'id': 'g1', 'results': {'rawUrl': cf + 'g1.jpg', 'minUrl': cf + 'g1_min.webp'}},
-                {'id': 'g3', 'results': {'rawUrl': 'http://d1.cloudfront.net/g3.png'}}]}})
+            'list_project_assets': {'items': [{'item_id': g1, 'folder_id': self.FOLDER}, {'item_id': g2, 'folder_id': self.FOLDER},
+                                              {'item_id': g3}, {'item_id': g4}, {'item_id': '../x'}, {}],
+                                    'has_more': True, 'cursor': 'next'},
+            'job_display': job})
         r = higgsfield_mcp.images(self.WS, 'proj', folder_id=self.FOLDER)
         self.assertEqual(r['folders'], [{'id': self.FOLDER, 'name': 'Concepts'}])
         self.assertEqual(r['cursor'], 'next')
         self.assertEqual(r['images'], [
-            {'id': 'g1', 'url': cf + 'g1.jpg', 'thumb': cf + 'g1_min.webp', 'liked': False},
-            {'id': 'g2', 'url': cf + 'g2.png', 'thumb': cf + 'g2.png', 'liked': True}])   # bad thumb host -> full image
+            {'id': g1, 'url': cf + 'g1.jpg', 'thumb': cf + 'g1_min.webp', 'liked': False, 'folder': self.FOLDER},
+            {'id': g2, 'url': cf + 'g2.png', 'thumb': cf + 'g2.png', 'liked': True, 'folder': self.FOLDER}])   # bad thumb host -> full image
         self.assertEqual(self.calls[0], ('list_folders', {'workspace_id': self.WS, 'project_id': 'proj', 'size': 50,
                                                           'parent_folder_id': self.FOLDER}))
         self.assertEqual(self.calls[1][1]['folder_id'], self.FOLDER)
-        self.assertEqual(self.calls[2][1]['jobs'], [{'index': 0, 'job_id': 'g1'}, {'index': 1, 'job_id': 'g2'},
-                                                    {'index': 2, 'job_id': 'g3'}])
+        asked = sorted((a['id'], a.get('folder_id')) for t, a in self.calls if t == 'job_display')
+        self.assertEqual(asked, [(g1, self.FOLDER), (g2, self.FOLDER), (g3, None), (g4, None)])   # every image by its folder
+
+    def test_a_teammates_image_in_a_shared_folder(self):
+        """2026-12-10: the Mirror folder of Nameless Gate showed "No generated images here": its images were made on
+        another account, which show_generation_by_ids does not find. job_display with the folder finds them."""
+        cf, gid = 'https://d8j0ntlcm91z4.cloudfront.net/user_other/', '32c4bac7-eb19-4966-9ccc-07c5c4261582'
+        self.fake_call({'list_folders': {'items': []},
+                        'list_project_assets': {'items': [{'item_id': gid, 'folder_id': self.FOLDER}]},
+                        'job_display': lambda a: {'results': [{'id': gid, 'params': {'prompt': ''}, 'model': 'nano_banana_2',
+                                                               'results': {'rawUrl': cf + 'hf_x.png', 'minUrl': cf + 'hf_x_min.webp'}}]}
+                        if a.get('folder_id') == self.FOLDER else {'results': []}})
+        r = higgsfield_mcp.images(self.WS, 'proj', folder_id=self.FOLDER)
+        self.assertEqual([i['url'] for i in r['images']], [cf + 'hf_x.png'])
+        g = higgsfield_mcp.generation(gid, self.FOLDER)
+        self.assertEqual((g['prompt'], g['model'], g['refs']), ('', 'nano_banana_2', []))
+        with self.assertRaises(higgsfield_mcp.HfError):
+            higgsfield_mcp.generation(gid)                          # without its folder it is not found
 
     def test_images_next_page_and_empty(self):
         self.fake_call({'list_project_assets': {'items': [], 'has_more': False, 'cursor': 'zzz'}})
