@@ -309,6 +309,42 @@ Same route as the mount, with what went wrong on the way:
   (`-nolock`) showed where it came from.
 - After both: worst 9 cm climbing, 12 cm climbing down and resting, 16.5 cm at the dismount clip's end (hands landing).
 
+### Out on a branch (`ClimbableTree` branches, `MonkeyWild` BranchLand / BranchWalk / BranchLeave, `turn_p2.fbx`)
+
+The user rejected every hand-made move here too (four versions of stepping onto the branch, three of turning round on it:
+"begenmedim", "hic gercekci degil", "cok garip") and took the reference-matched clips at once. Do not script a transition.
+- **Branches from the mesh** (`ClimbableTree.FitBranches`): bark points further than the trunk's radius + 0.3 m from its line, in
+  0.2 m cells; touching cells are one branch, its main axis (covariance) is its way out, slices along it give centre + radius;
+  the longest run that is thick enough and under 45 degrees (slope over THREE slices: one noisy slice threw whole branches
+  out) and starts within 1.6 m of the trunk. Following a branch outwards from an azimuth bin failed (the mean of a rising
+  branch sits above it). Works on one of the left hero tree's branches; not yet its other one, nor the right tree (its trunk
+  leans, the trunk line is poor there).
+- **Getting on = the DISMOUNT clip with the branch's top as its ground**, from 0.4 s into it: it climbs past the branch on its
+  side (`SteerRoundBranches`: 55 degrees round, never up or down through a branch), comes back over it once its feet are
+  clear, and when its hips are where the clip has them it steps down onto the branch holding the trunk, lets go, crouches.
+  **Leaving = the MOUNT clip from the branch**, then on up to the rest spot. Place both clips on the BRANCH's own line where
+  it meets the trunk's radius (from the trunk's axis the monkey landed beside the ridge: 64 cm).
+- **Walking on it**: the walk clip + QuadrupedRig with its ground casts OFF (they found the limbs above and the hand reached
+  1.2 m up); paw height from the branch line, each paw 60 % in towards the ridge and on the round top, never past the tip, all
+  eased in; fingers and toes wrap (`MonkeyTrunkGrip.WrapPaw`, any cylinder); it stops 0.95 m short of the tip (the hands are
+  0.6 m ahead of the root); standing still all four paws go down (the walk stops mid-step with an arm out). Elbows back and
+  knees forward by a pole in the IK, arms never past 95 % - and take "outwards" from where the limb IS, not from its name:
+  the model is mirrored in Unity and the joints were pushed inwards (limbs crossing, 51 frames).
+- **Turning round = a clip fitted to an H3 reference** (`start_on_branch.py` start picture, `p_turn.txt`; all three seeds kept the
+  camera still and turned on the spot, away from the camera, then on round: use the first half turn). The camera is the start
+  render's, exact (rest overlap 0.93). Two track sets, before the turn (rest pose) and after (`turn_points.py`: the rest pose
+  yawed 180, slid to where it overlaps the mask). `pose_clip.py` already had pelvis / chest yaw (`side`); `fit_pose.py` now
+  poses it as keyed (plus limb `in`, `look`, `tail_yaw`) and fits the rest. `make_turn_keys.py`: yaw read off the frames,
+  then its timing searched against the tracks (4 frames later was best); `look` = the head against the chest (without it the
+  head undoes the chest's yaw and faces the old way); the tail's yaw 6 frames behind; hands in TWO steps (under the body,
+  then out the new side: in one the hand was 1.2 m from its shoulder); mid-turn the body lies ACROSS the branch, so the hips
+  go 0.45 m to one side and 0.12 m down or the hands cannot reach. Overlap 0.69, tracks 6.3 cm.
+  In Unity: head back to the front before the clip starts (from a sideways look it whipped 16 degrees a frame), leave the clip
+  where the turn ends and walk on at once (the user: "dondukten sonra duraklamasa"), and switch the hand-made pivot OFF when
+  the clip is there (it ran while the clip waited: 68 degrees a frame, the root 1.1 m off).
+- Tests: `MonkeyRefSideFilm -branch [-close]` (straight trunk + level branch, JERK / HEADTURN lines), `MonkeyWildFilm -nocrown
+  -long -climbup` (the real tree, crowns hidden), `TreeProbe` (branches marked on the trees).
+
 ## Look at the shoulder up close
 
 The overlap number and the tracked points both said the shoulder was fine while the user saw a web under the armpit,

@@ -86,8 +86,14 @@ def channels():
             for limb in limbs:
                 d = dict(k.get(grp, {})); d.update(k.get(limb, {}))
                 if "tip" in d: put(limb + ".x", f, d["tip"][0]); put(limb + ".z", f, d["tip"][1])
+                if "in" in d: put(limb + ".in", f, d["in"])
                 if "paw" in d: put(limb + ".paw", f, d["paw"])
                 if "toes" in d: put(limb + ".toes", f, d["toes"])
+        if "side" in k:                                    # pose_clip.py's out-of-plane channels: posed as keyed (a turn round), never fitted
+            for nm, v in zip(("sway", "yaw", "roll", "chest_yaw", "chest_roll"), k["side"]): put(nm, f, v)
+        if "look" in k: put("look", f, k["look"])
+        if "tail_yaw" in k:
+            for nm, v in zip("abcde", k["tail_yaw"]): put("tail_yaw_" + nm, f, v)
     return CH
 CH = channels()
 def val(name, f, default=0.0): return curve(CH[name], f) if name in CH else default
@@ -111,10 +117,13 @@ for limb in FOOT:
 TVEC = {limb: rig.matrix_world.to_3x3() @ (rig.pose.bones[TOE[limb]].bone.tail_local - rig.pose.bones[TOE[limb]].bone.head_local) for limb in FOOT}
 TIP0 = {limb: ball[limb][1] + TVEC[limb] for limb in FOOT}
 Y = (0, 1, 0)
-def local_q(pb, deg): return Quaternion(pb.bone.matrix_local.to_3x3().inverted() @ Vector(Y), math.radians(deg))
+def local_q(pb, deg, axis=Y): return Quaternion(pb.bone.matrix_local.to_3x3().inverted() @ Vector(axis), math.radians(deg))
 TROOT = sorted(b.name for b in rig.data.bones if b.name.startswith("tail_r"))      # helper bones at the tail's root share tail_a's angle
-def set_rot(name, deg):
-    for n in (TROOT + [name] if name == "tail_a" else [name]): rig.pose.bones[n].rotation_quaternion = local_q(rig.pose.bones[n], deg / (len(TROOT) + 1) if name == "tail_a" else deg)
+def set_rot(name, deg, yaw=0.0, roll=0.0):
+    for n in (TROOT + [name] if name == "tail_a" else [name]):
+        pb = rig.pose.bones[n]; q = local_q(pb, deg / (len(TROOT) + 1) if name == "tail_a" else deg)
+        if yaw or roll: q = local_q(pb, yaw, (0, 0, 1)) @ local_q(pb, roll, (1, 0, 0)) @ q      # as pose_clip.py: yaw, roll, then pitch
+        pb.rotation_quaternion = q
 hp = rig.pose.bones["hips"]; inv = hp.bone.matrix_local.to_3x3().inverted()
 NECK = sorted(b.name for b in rig.data.bones if b.name == "neck" or b.name.startswith("neck_"))
 
@@ -207,14 +216,16 @@ def pose(f, p, k, legs=None):
             # original turned the toes with the paw, which tipped planted paws onto their toe tips or sank them 2-8 cm.
             if z >= 0.03 or legs[limb][1] >= 0.03: toes += legs[limb][2] - paw
             x, z, paw = legs[limb]
-        tip = Vector((x, t0.y, t0.z - FLOOR[limb] + z)); b = tip - rot_y(tv, toes)
+        tip = Vector((x, t0.y - math.copysign(1.0, t0.y) * val(limb + ".in", f), t0.z - FLOOR[limb] + z)); b = tip - rot_y(tv, toes)
         ball[limb][0].location = b; joint[limb][0].location = b - rot_y(v, paw); set_rot(TOE[limb], toes - paw)
-    hp.location = inv @ Vector((p[0], 0.0, p[1])); set_rot("hips", p[2])
+    yp, rp, yc, rc = val("yaw", f), val("roll", f), val("chest_yaw", f), val("chest_roll", f)      # 0 for a flat clip
+    hp.location = inv @ Vector((p[0], val("sway", f), p[1])); set_rot("hips", p[2], yp, rp)
     sp = k.get("spine", [0, 0, 0]); tl = k.get("tail", [0, 0, 0, 0, 0])
-    for nm, b, sg in zip(("spine_a", "spine_b", "spine_c"), sp, (1, 0, -1)): set_rot(nm, b + p[3] + sg * p[8])
-    for nm in NECK: set_rot(nm, p[4] / len(NECK))           # a neck in several bones shares the angle
-    set_rot("head", p[5])
-    for i, nm in enumerate(("tail_a", "tail_b", "tail_c", "tail_d", "tail_e")): set_rot(nm, tl[i] + (p[6] if i == 0 else p[7]))
+    for nm, b, sg in zip(("spine_a", "spine_b", "spine_c"), sp, (1, 0, -1)): set_rot(nm, b + p[3] + sg * p[8], (yc - yp) / 3, (rc - rp) / 3)
+    hy = val("look", f) if "look" in CH else -yc
+    for nm in NECK: set_rot(nm, p[4] / len(NECK), 0.65 * hy / len(NECK), -0.65 * rc / len(NECK))           # a neck in several bones shares the angle
+    set_rot("head", p[5], 0.35 * hy, -0.35 * rc)
+    for i, nm in enumerate(("tail_a", "tail_b", "tail_c", "tail_d", "tail_e")): set_rot(nm, tl[i] + (p[6] if i == 0 else p[7]), val("tail_yaw_" + "abcde"[i], f) - (yp if i == 0 else 0.0), -rp if i == 0 else 0.0)
     for side in ("left", "right"): set_rot("arm_%s_shoulder" % side, p[9])
 def score(R):
     O = outline()

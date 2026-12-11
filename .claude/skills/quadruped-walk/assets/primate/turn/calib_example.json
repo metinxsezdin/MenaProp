@@ -1,0 +1,14 @@
+{
+ "width": 1280,
+ "height": 704,
+ "pxm": 232.72727272727272,
+ "nose_px": 359.96,
+ "ground_py": 474.65,
+ "scale": 0.5,
+ "dark": 45,
+ "ref_fps": 24,
+ "anim_fps": 30,
+ "start": 16.0,
+ "masks": "P:/My Drive/Nameless_Gate/03_Production/Assets/Characters/Blue_Monkey/Work/climb/turn/masks_st",
+ "tracks": "P:/My Drive/Nameless_Gate/03_Production/Assets/Characters/Blue_Monkey/Work/climb/turn/tracks_all.json"
+}

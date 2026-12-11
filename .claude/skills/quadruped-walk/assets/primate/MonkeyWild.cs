@@ -39,7 +39,69 @@ public class MonkeyWild : MonoBehaviour
     [HideInInspector] public bool gripOn = true;   // tests: off = the plain clip on the tree
     public int seed = 1;
 
-    public enum State { TreeRest, ClimbDown, Dismount, Walk, Idle, ToTree, Mount, ClimbUp }
+    public enum State { TreeRest, ClimbDown, Dismount, Walk, Idle, ToTree, Mount, ClimbUp, BranchMount, BranchWalk, BranchExit, BranchLand, BranchLeave }
+    [Header("Branches (ClimbableTree finds them)")]
+    [Tooltip("Chance that a climb goes out on a branch instead of up to the rest spot.")] [Range(0, 1)] public float branchChance = 0.7f;
+    [Tooltip("Seconds to get from the trunk onto the branch's top (and back).")] public float branchMountTime = 2.0f;
+    [Tooltip("Walking speed on a branch (m/s), how close to the tip it goes (m), how long it stays out there (s).")] public float branchSpeed = 0.55f, branchTipStop = 0.95f, branchStayMin = 1.5f, branchStayMax = 3.5f;
+    [Tooltip("It climbs past the branch this many degrees round the trunk from it, then steps over onto it (not up through it).")] public float branchSideDeg = 55f;
+    [Tooltip("Push down on the hips when it lands on the branch (m/s), and how far the body rolls side to side walking on it (degrees).")] public float branchLandKick = 0.7f, branchRollMax = 11f;
+    [Tooltip("How far each paw is brought in towards the branch's ridge (0 = the walk's own stance, 1 = all on the line).")] [Range(0, 1)] public float branchNarrow = 0.6f;
+    [Tooltip("How fast it turns round on a branch (degrees / s): slower than on the ground.")] public float branchTurnSpeed = 100f;
+    [Tooltip("Turning right round on a branch: it rears a little and swings its front round over its hind feet. Seconds for the half turn, and how far the front lifts (degrees).")] public float branchTurnTime = 1.25f, branchRear = 16f;
+    [Tooltip("Turning right round on a branch: the clip matched to the H3 reference (turn_p2.fbx: looks back, hands step in under the body, the body swings round across the branch, the feet step round). The clip ends this far along its start heading (m) from where it began, facing back.")] public AnimationClip branchTurnClip;
+    public float branchTurnShift = -0.32f, branchTurnBlendIn = 0.4f;
+    [Tooltip("The turn clip is left at this time (s): its last frames stand still. It walks on at once from there (no stop after the turn).")] public float branchTurnEnd = 1.95f;
+    bool brSettleHold;
+    float brClipT = -1f; Vector3 brClipPos; Quaternion brClipRot; Quaternion[] brClipR0; Vector3[] brClipP0;
+    float brTurnT = -1f, brTurnSign, brTurnE; Vector3 brTurnPivot, brTurnRoot0, brTurnFw0;
+    [Tooltip("How much the fingers and toes wrap round the branch where a paw is down (0 = flat paws).")] [Range(0, 1)] public float branchWrap = 1f;
+    [Tooltip("Getting onto a branch is the DISMOUNT clip with the branch's top as its ground (from this time into the clip, s): it climbs past the branch, comes over it, steps down onto it holding the trunk, lets go and crouches. Leaving it is the MOUNT clip from the branch.")] public float branchLandFrom = 0.4f;
+    bool brVisited; float brLandHipsY; string brDbg = "";
+    int brIdx = -1; float brT, brEnd, brDir, brStartT, brPhase, brNarrowW, brLookT, brLookW, brCrouch; bool brStay; Vector3 brLook;
+    Transform[] lA, lB, lC; Vector3[] lFrom, lGrip; int[] lKind;   // limbs for the step-over: 0,1 arms, 2,3 legs; each bone: 0 body, 1 arm, 2 leg
+    static void TwoBoneIK(Transform a, Transform b, Transform c, Vector3 T)
+    {
+        Vector3 A = a.position, B = b.position, C = c.position;
+        float la = (B - A).magnitude, lb = (C - B).magnitude; Vector3 AT = T - A; float d = Mathf.Clamp(AT.magnitude, Mathf.Abs(la - lb) + 1e-3f, (la + lb) * 0.999f);
+        Vector3 dir = AT.normalized; Vector3 pole = Vector3.ProjectOnPlane(B - A, dir); if (pole.sqrMagnitude < 1e-8f) pole = Vector3.ProjectOnPlane(Vector3.up, dir);
+        pole.Normalize();
+        float cosA = (la * la + d * d - lb * lb) / (2 * la * d); float sinA = Mathf.Sqrt(Mathf.Max(0, 1 - cosA * cosA));
+        Vector3 Bt = A + dir * (cosA * la) + pole * (sinA * la);
+        a.rotation = Quaternion.FromToRotation(B - A, Bt - A) * a.rotation;
+        Vector3 C2 = c.position, B2 = b.position; Vector3 Tt = A + dir * d;
+        b.rotation = Quaternion.FromToRotation(C2 - B2, Tt - B2) * b.rotation;
+    }
+    // two-bone IK with the joint held to a side (pole) and never fully straight: an elbow points back and a little out, a knee
+    // forward and a little out. Plain TwoBoneIK kept whatever bend the pose had: a nearly straight arm locked or bent forwards.
+    static void IKPole(Transform a, Transform b, Transform c, Vector3 T, Vector3 poleDir, float maxExt = 0.95f)
+    {
+        Vector3 A = a.position, B = b.position;
+        float la = (B - A).magnitude, lb = (c.position - B).magnitude; Vector3 AT = T - A; float d = Mathf.Clamp(AT.magnitude, Mathf.Abs(la - lb) + 1e-3f, (la + lb) * maxExt);
+        Vector3 dir = AT.sqrMagnitude > 1e-10f ? AT.normalized : Vector3.down; Vector3 pole = Vector3.ProjectOnPlane(poleDir, dir);
+        if (pole.sqrMagnitude < 1e-6f) pole = Vector3.ProjectOnPlane(B - A, dir); if (pole.sqrMagnitude < 1e-8f) pole = Vector3.ProjectOnPlane(Vector3.up, dir);
+        pole.Normalize();
+        float cosA = (la * la + d * d - lb * lb) / (2 * la * d); float sinA = Mathf.Sqrt(Mathf.Max(0, 1 - cosA * cosA));
+        Vector3 Bt = A + dir * (cosA * la) + pole * (sinA * la);
+        a.rotation = Quaternion.FromToRotation(B - A, Bt - A) * a.rotation;
+        Vector3 C2 = c.position, B2 = b.position; Vector3 Tt = A + dir * d;
+        b.rotation = Quaternion.FromToRotation(C2 - B2, Tt - B2) * b.rotation;
+    }
+    Vector3 LimbPole(int k, Vector3 fw)
+    {
+        Vector3 right = Vector3.Cross(Vector3.up, fw).normalized;
+        Vector3 outw = Vector3.Dot(lA[k].position - HipsT.position, right) >= 0f ? right : -right;   // from where the limb IS: by its name ("left" / "right") the joints were pushed inwards and the limbs crossed (the model is mirrored here)
+        return k < 2 ? (-fw + outw * 0.35f - Vector3.up * 0.1f) : (fw + outw * 0.3f + Vector3.up * 0.1f);
+    }
+    void LimbsInit()
+    {
+        if (lA != null) return;
+        lA = new Transform[4]; lB = new Transform[4]; lC = new Transform[4]; lFrom = new Vector3[4]; lGrip = new Vector3[4]; lKind = new int[bones.Length];
+        string[] nm = { "arm_left", "arm_right", "leg_left", "leg_right" };
+        for (int k = 0; k < 4; k++) foreach (var b in bones) { if (b.name == nm[k] + "_a") lA[k] = b; if (b.name == nm[k] + "_b") lB[k] = b; if (b.name == nm[k] + "_c") lC[k] = b; }
+        for (int i = 0; i < bones.Length; i++) lKind[i] = bones[i].name.StartsWith("arm_") ? 1 : bones[i].name.StartsWith("leg_") ? 2 : 0;
+    }
+    static float S5(float x) { x = Mathf.Clamp01(x); return x * x * x * (x * (6f * x - 15f) + 10f); } Quaternion[] brRot; Vector3 brHips;
     public State state = State.TreeRest;
     public ClimbableTree tree;
     public string debugText = "";
@@ -93,6 +155,12 @@ public class MonkeyWild : MonoBehaviour
     }
 
     // tests / scripted moments: stand at the trunk foot on this side and climb up from there
+    public void StartClimbUpFrom(Vector3 side, float rootHeight)   // tests: on side `side` of the trunk, this high, climbing up
+    {
+        n = Vector3.ProjectOnPlane(side, Vector3.up).normalized; Sample(walk, 0f); rig.Bind();
+        treeY = tree.GroundBase.y + rootHeight; clipT = 0f; treeRotInit = false; TreePose(treeY, out var p, out var r); transform.SetPositionAndRotation(p, r);
+        Sample(climb, 0f); Enter(State.ClimbUp);
+    }
     public void StartClimbDown(Vector3 side, float rootHeight)   // tests: on side `side` of the trunk, this high, climbing down
     {
         n = Vector3.ProjectOnPlane(side, Vector3.up).normalized; Sample(walk, 0f); rig.Bind();
@@ -120,19 +188,64 @@ public class MonkeyWild : MonoBehaviour
         if (t > 0f && (s == State.ClimbUp || s == State.ClimbDown || s == State.TreeRest) && bones != null && HipsT)   // not when it is first put on the tree
         {
             if (swRot == null) swRot = new Quaternion[bones.Length];
-            for (int i = 0; i < bones.Length; i++) swRot[i] = bones[i].rotation; swHips = HipsT.position; swT = 0f;
+            if (swT >= 1f) { for (int i = 0; i < bones.Length; i++) swRot[i] = bones[i].rotation; swHips = HipsT.position; swT = 0f; }   // a second change while the ease still runs keeps the first pose: taking it again took the raw new pose (56 cm)
         }
         state = s; timer = 0f;
         switch (s)
         {
             case State.TreeRest: timer = R(restMin, restMax); restFrom = clipT; restBlend = 0f; break;
             case State.ClimbDown: case State.ClimbUp: grip.ResetHold(); rigStale = true;
+                if (s == State.ClimbUp && !brVisited && brIdx < 0) { brIdx = PickBranch(); if (brIdx >= 0) brLandHipsY = BranchLandHipsY(); }
                 if (s == State.ClimbDown && ClipDismount)
                 {   // the clip starts when the climbing hips come down to where its first frame has them
                     var p0 = transform.position; var q0 = transform.rotation; ClipRootPlace(n, out var rp, out var rq);
                     transform.SetPositionAndRotation(rp, rq); Sample(dismountClip, 0f); dismountHipsY = HipsT.position.y; transform.SetPositionAndRotation(p0, q0); Sample(climb, clipT);   // put the climb pose back: this frame is still drawn
                 }
                 break;
+            case State.BranchMount: case State.BranchExit:
+            {   // the pose now, in the world; the move runs over branchMountTime
+                fromPos = transform.position; fromRot = transform.rotation;
+                if (brRot == null || brRot.Length != bones.Length) brRot = new Quaternion[bones.Length];
+                for (int i = 0; i < bones.Length; i++) brRot[i] = bones[i].rotation; brHips = HipsT.position;
+                if (s == State.BranchMount)
+                {
+                    brT = brStartT = BranchStartT(); BranchTop(brT, out toPos, out var along); toRot = Quaternion.LookRotation(along, Vector3.up) * ROT0;
+                    LimbsInit(); for (int k = 0; k < 4; k++) lFrom[k] = lC[k].position;
+                    for (int k = 0; k < 2; k++)
+                    {   // each hand grabs the branch's top where it is nearest that shoulder, on the shoulder's side of the ridge
+                        // (a fixed spot out along the branch stretched the arm out straight)
+                        Vector3 sh = lA[k].position; float bt = 0f, bd = float.MaxValue;
+                        for (float q = 0f; q <= brStartT; q += 0.25f) { BranchTop(q, out var gq, out _); float d = (gq - sh).sqrMagnitude; if (d < bd) { bd = d; bt = q; } }
+                        BranchTop(bt, out var g, out var al); Vector3 lat = Vector3.Cross(Vector3.up, al).normalized;
+                        lGrip[k] = g + lat * (Vector3.Dot(sh - g, lat) >= 0f ? 0.08f : -0.08f);
+                    }
+                    var lp = transform.localPosition; var lq = transform.rotation;   // the rig learns the walk at the goal (paws find the branch), then the climb pose is put back: this frame is drawn
+                    transform.SetPositionAndRotation(toPos, toRot); Sample(walk, t); rig.Bind(); transform.SetPositionAndRotation(fromPos, fromRot);
+                    for (int i = 0; i < bones.Length; i++) if (bones[i] == HipsT || bones[i].IsChildOf(HipsT)) bones[i].rotation = brRot[i]; HipsT.position = brHips;
+                }
+                else
+                {
+                    n = BranchSideN(); treeY = BranchStepY(); clipT = 0f; treeRotInit = false; TreePose(treeY, out toPos, out toRot);
+                    LimbsInit(); for (int k = 0; k < 4; k++) lFrom[k] = lC[k].position;
+                    rig.lookTarget = null;
+                }
+                break;
+            }
+            case State.BranchLand:   // the dismount clip onto the branch: as the ground dismount, blended in the world from the climb
+                fromPos = transform.position; fromRot = transform.rotation;
+                entryRot = new Quaternion[bones.Length]; entryPos = new Vector3[bones.Length];
+                for (int i = 0; i < bones.Length; i++) entryRot[i] = bones[i].rotation;
+                entryHipsW = HipsT.position; disLocR = null;
+                BranchClipRoot(out clipRootPos, out clipRootRot); break;
+            case State.BranchLeave:  // the mount clip from the branch: as the ground mount, eased in from the walk
+                fromPos = transform.position; fromRot = transform.rotation;
+                entryRot = new Quaternion[bones.Length]; entryPos = new Vector3[bones.Length];
+                for (int i = 0; i < bones.Length; i++) { entryRot[i] = bones[i].localRotation; entryPos[i] = bones[i].localPosition; }
+                rig.lookTarget = null;
+                BranchClipRoot(out clipRootPos, out clipRootRot); break;
+            case State.BranchWalk:
+                brEnd = Mathf.Max(BranchEndT(), brStartT); brDir = 1f; brStay = false; timer = 0f; brPhase = t; brNarrowW = 0f;
+                break;   // the rig was bound on the walk when the step-over started: binding again here reset its paws (20 cm)
             case State.Dismount when ClipDismount:   // the climb's root is up the trunk and turned up it, the clip's is on the ground: blend the bones in the WORLD
                 fromPos = transform.position; fromRot = transform.rotation;
                 entryRot = new Quaternion[bones.Length]; entryPos = new Vector3[bones.Length];
@@ -159,6 +272,7 @@ public class MonkeyWild : MonoBehaviour
             }
             case State.Idle: timer = R(idleMin, idleMax); break;
             case State.ToTree:
+                brVisited = false; brIdx = -1;
                 n = SideAtHeight(transform.position);
                 if (!Plan(ClipMount ? ClipStartPoint() : TakeOffPoint(), 60f))      // where the mount starts on this side; else the nearest reachable side
                     for (int k = 1; k < 8; k++) { n = Quaternion.AngleAxis(45f * k, Vector3.up) * n; if (Plan(ClipMount ? ClipStartPoint() : TakeOffPoint(), 60f)) break; }
@@ -218,6 +332,112 @@ public class MonkeyWild : MonoBehaviour
 
     bool StandGrab => mountStyle == MountStyle.StandGrab && rise;
     bool Tracked => mountStyle == MountStyle.Tracked && mountTrack && rise;
+    // a branch to go out on: above where it is now, long enough for the clips' footing, with trunk left above it to climb past; -1 = none
+    int PickBranch()
+    {
+        if (!tree || tree.BranchCount == 0 || !dismountClip || !mountClip || rnd.NextDouble() > branchChance) return -1;
+        tree.Sample(tree.climbTop, out var top, out _, out _);
+        var ok = new List<int>();
+        for (int b = 0; b < tree.BranchCount; b++)
+        {
+            tree.BranchSample(b, 0f, out var p0, out var r0); float len = 0f; Vector3 prev = p0;
+            for (int i = 1; i < tree.BranchLen(b); i++) { tree.BranchSample(b, i, out var q, out _); len += Vector3.Distance(prev, q); prev = q; }
+            if (p0.y > transform.position.y + 1.2f && len >= 1.6f && p0.y + r0 + 1.5f < top.y) ok.Add(b);
+        }
+        return ok.Count == 0 ? -1 : ok[rnd.Next(ok.Count)];
+    }
+    // which way branch b leaves the trunk (level)
+    Vector3 BranchDirH(int b)
+    {
+        tree.BranchSample(b, 0f, out var p0, out _); tree.BranchSample(b, Mathf.Min(3f, tree.BranchLen(b) - 1), out var p1, out _);
+        Vector3 d = p1 - p0; d.y = 0f; return d.sqrMagnitude > 1e-6f ? d.normalized : n;
+    }
+    // the clips' root for the branch: their bark on the real bark on the branch's side, their ground on the branch's top near the trunk
+    void BranchClipRoot(out Vector3 pos, out Quaternion rot)
+    {
+        Vector3 d = BranchDirH(brIdx); tree.BranchSample(brIdx, 0f, out var bp, out var br);
+        tree.Sample(tree.IndexAtHeight(bp.y + br + 1.0f), out var ap, out var ax, out var rr);
+        // the clips lie along the BRANCH's own line (it does not leave the trunk dead radially: placed from the trunk's axis the
+        // monkey landed beside the branch's ridge and jumped 64 cm onto it): their bark where that line meets the trunk's radius
+        tree.BranchSample(brIdx, Mathf.Min(2f, tree.BranchLen(brIdx) - 1), out var lp, out _);
+        Vector3 rel = lp - ap; rel.y = 0f; float along0 = Vector3.Dot(rel, d); Vector3 perp = rel - d * along0; float pm = perp.magnitude;
+        float sIn = pm < rr ? Mathf.Sqrt(rr * rr - pm * pm) : 0f;                 // from the line's closest point to the axis, out to the bark
+        Vector3 bark = ap + perp + d * sIn; float topY = bp.y + br;
+        for (int i = 0; i < tree.BranchLen(brIdx); i++)
+        {   // the top where the feet come down, about 0.3 m out from the bark
+            tree.BranchSample(brIdx, i, out var c, out var r); Vector3 h = c - ap; h.y = 0f; topY = c.y + r;
+            if (h.magnitude >= rr + 0.3f) break;
+        }
+        bark.y = topY; pos = bark + d * (clipTrunkAhead - clipTrunkRadius); rot = Quaternion.LookRotation(-d, Vector3.up) * ROT0;
+    }
+    // how high the hips are where the landing starts (the dismount clip at branchLandFrom, on the branch)
+    float BranchLandHipsY()
+    {
+        var p0 = transform.position; var q0 = transform.rotation; BranchClipRoot(out var rp, out var rq);
+        transform.SetPositionAndRotation(rp, rq); Sample(dismountClip, branchLandFrom); float y = HipsT.position.y;
+        transform.SetPositionAndRotation(p0, q0); Sample(climb, clipT); return y;   // the climb pose back: this frame is drawn
+    }
+    // the point index along the branch nearest a place (level distance)
+    float NearestBranchT(Vector3 p)
+    {
+        float best = 0f, bd = float.MaxValue;
+        for (int i = 0; i < tree.BranchLen(brIdx) - 1; i++)
+        {
+            tree.BranchSample(brIdx, i, out var a, out _); tree.BranchSample(brIdx, i + 1, out var b, out _);
+            Vector3 ab = b - a; ab.y = 0f; Vector3 ap = p - a; ap.y = 0f; float u = ab.sqrMagnitude > 1e-8f ? Mathf.Clamp01(Vector3.Dot(ap, ab) / ab.sqrMagnitude) : 0f;
+            float d = (ap - ab * u).sqrMagnitude; if (d < bd) { bd = d; best = i + u; }
+        }
+        return best;
+    }
+    // climbing past a branch: round the trunk to its side (never up or down through it). The chosen one, once the feet are above
+    // it: back round over it, to come down onto it.
+    void SteerRoundBranches(bool up, float dt)
+    {
+        for (int b = 0; b < tree.BranchCount; b++)
+        {
+            tree.BranchSample(b, 0f, out var bp, out var br); float topY = bp.y + br, baseY = bp.y - br; Vector3 d = BranchDirH(b);
+            if (b == brIdx && up && treeY - 0.55f > topY) { n = Vector3.RotateTowards(n, d, 80f * Mathf.Deg2Rad * dt, 0f); continue; }
+            if (treeY > baseY - 1.3f && treeY < topY + 0.7f && Vector3.Angle(n, d) < branchSideDeg)
+            {
+                Vector3 sa = Quaternion.AngleAxis(branchSideDeg, Vector3.up) * d, sb = Quaternion.AngleAxis(-branchSideDeg, Vector3.up) * d;
+                n = Vector3.RotateTowards(n, Vector3.Dot(sa, n) >= Vector3.Dot(sb, n) ? sa : sb, 60f * Mathf.Deg2Rad * dt, 0f);
+            }
+        }
+    }
+    // on top of the branch at point t: where the paws walk, and which way is out along it (level)
+    void BranchTop(float bt, out Vector3 pos, out Vector3 along)
+    {
+        tree.BranchSample(brIdx, bt, out var c, out var r); pos = c + Vector3.up * r;
+        tree.BranchSample(brIdx, Mathf.Min(bt + 1f, tree.BranchLen(brIdx) - 1), out var c2, out _); tree.BranchSample(brIdx, Mathf.Max(bt - 1f, 0f), out var c1, out _);
+        along = c2 - c1; along.y = 0f; along = along.sqrMagnitude > 1e-6f ? along.normalized : n;
+    }
+    // the side of the trunk it climbs on to pass the branch: branchSideDeg round from the branch, on the side it is nearer
+    Vector3 BranchSideN()
+    {
+        tree.BranchSample(brIdx, 0f, out var p0, out _); tree.BranchSample(brIdx, Mathf.Min(2f, tree.BranchLen(brIdx) - 1), out var p1, out _);
+        Vector3 d = p1 - p0; d.y = 0f; d.Normalize();
+        Vector3 a = Quaternion.AngleAxis(branchSideDeg, Vector3.up) * d, b = Quaternion.AngleAxis(-branchSideDeg, Vector3.up) * d;
+        return Vector3.Dot(a, n) >= Vector3.Dot(b, n) ? a : b;
+    }
+    // the climb root's height where it steps over: level with the branch's top
+    float BranchStepY() { tree.BranchSample(brIdx, 0f, out var bp, out var r); return bp.y + r - 0.25f; }
+    // where it gets on / off: the first point whose top is clear of the trunk by the body's length behind the root
+    float BranchStartT()
+    {
+        for (int i = 0; i < tree.BranchLen(brIdx); i++)
+        {
+            tree.BranchSample(brIdx, i, out var c, out _); tree.Sample(tree.IndexAtHeight(c.y), out var a, out _, out var r);
+            Vector3 d = c - a; d.y = 0f; if (d.magnitude >= r + 0.75f) return i;   // the head is 0.6 m ahead of the root walking back
+        }
+        return Mathf.Max(1f, tree.BranchLen(brIdx) - 2f);
+    }
+    // the last point index it walks to: branchTipStop short of the tip
+    float BranchEndT()
+    {
+        int L = tree.BranchLen(brIdx); float back = 0f;
+        for (int i = L - 1; i > 1; i--) { tree.BranchSample(brIdx, i, out var a, out _); tree.BranchSample(brIdx, i - 1, out var b, out _); back += Vector3.Distance(a, b); if (back >= branchTipStop) return i - 1; }
+        return 1f;
+    }
     bool ClipMount => mountStyle == MountStyle.Clip && mountClip;
     bool ClipDismount => dismountClip != null;
     Transform hipsBone; Transform HipsT { get { if (!hipsBone) foreach (var b in bones) if (b.name == "hips") hipsBone = b; return hipsBone; } }   // its own field: TrackInit() skips its setup once tHips is set
@@ -569,11 +789,19 @@ public class MonkeyWild : MonoBehaviour
                     grip.weight = hb; if (hb >= 1f) handoffT = -1f;
                 }
                 dyn.Apply(dt);
-                grip.climbSpeed = (up ? climbSpeed : -climbSpeed) * climbPace; grip.weight = (gripOn ? (handoffT >= 0f ? Smooth01(handoffT / handoffTime) : 1f) : 0f) * Smooth01(swT); grip.Apply();   // the grip comes on with the state-change ease dyn.TailStep(dt);
+                grip.climbSpeed = (up ? climbSpeed : -climbSpeed) * climbPace; grip.weight = (gripOn ? (handoffT >= 0f ? Smooth01(handoffT / handoffTime) : 1f) : 0f) * Smooth01(swT); grip.Apply(); dyn.TailStep(dt);   // the grip comes on with the state-change ease
                 tree.Sample(tree.climbTop, out var top, out _, out _);
                 float topY = Mathf.Lerp(tree.GroundBase.y, top.y, 0.8f);
                 if (!up && (ClipDismount ? HipsT.position.y <= dismountHipsY : treeY <= GroundAtTrunk() + 0.3f)) Enter(State.Dismount);
-                if (up && treeY >= topY) Enter(State.TreeRest);
+                if (tree.BranchCount > 0) SteerRoundBranches(up, dt);
+                if (up && brIdx >= 0)
+                {   // past the branch, over it, high enough for the landing clip's first pose: come down onto it
+                    bool high = HipsT.position.y >= brLandHipsY; Vector3 bd = BranchDirH(brIdx);
+                    if (high && Vector3.Angle(n, bd) < 5f) { n = bd; Enter(State.BranchLand); break; }
+                    if (high) treeY -= climbSpeed * climbPace * dt;      // wait at that height until it is over the branch
+                    if (treeY > top.y - 0.2f) brIdx = -1;                 // ran out of trunk: carry on as usual
+                }
+                if (up && brIdx < 0 && treeY >= topY) Enter(State.TreeRest);
                 break;
             }
             case State.Mount when ClipMount:
@@ -724,6 +952,271 @@ public class MonkeyWild : MonoBehaviour
                 if (k >= 1f) Enter(down ? State.Walk : State.ClimbUp);
                 break;
             }
+            case State.BranchMount:
+            case State.BranchExit:
+            {   // over the top: the root swings in an arc from the trunk onto the branch (or back), turning to face along it; the
+                // pose goes from where it was (in the world) to the walk on the branch / the climb
+                bool on = state == State.BranchMount;
+                timer += dt; float u = Mathf.Clamp01(timer / branchMountTime), e = u * u * u * (u * (6f * u - 15f) + 10f);
+                if (on)
+                {   // as in the reference: the hands reach the branch and hold, the body rises, then turns over onto it, the legs come last
+                    float rise = S5(u / 0.55f), over = S5((u - 0.3f) / 0.7f), turn = S5((u - 0.25f) / 0.65f);
+                    Vector3 pp = new Vector3(Mathf.Lerp(fromPos.x, toPos.x, over), Mathf.Lerp(fromPos.y, toPos.y, rise), Mathf.Lerp(fromPos.z, toPos.z, over)) + Vector3.up * Mathf.Sin(Mathf.PI * over) * 0.08f;
+                    transform.SetPositionAndRotation(pp, Quaternion.Slerp(fromRot, toRot, turn));
+                    Sample(walk, t); rig.BeginOverlay(); bool fl0 = rig.footLock; rig.footLock = false; rig.Solve(dt); rig.footLock = fl0;
+                    var tw0 = new Quaternion[bones.Length]; for (int i = 0; i < bones.Length; i++) tw0[i] = bones[i].rotation; Vector3 th0 = HipsT.position;
+                    var walkPaw = new Vector3[4]; for (int k = 0; k < 4; k++) walkPaw[k] = lC[k].position;
+                    float wBody = turn, wArm = S5((u - 0.72f) / 0.28f), wLeg = S5((u - 0.45f) / 0.5f);
+                    for (int i = 0; i < bones.Length; i++)
+                        if (bones[i] == HipsT || bones[i].IsChildOf(HipsT)) bones[i].rotation = Quaternion.Slerp(brRot[i], tw0[i], lKind[i] == 1 ? wArm : lKind[i] == 2 ? wLeg : wBody);
+                    HipsT.position = Vector3.Lerp(brHips, th0, wBody);
+                    dyn.Apply(dt);   // the body lags the swing over and settles (hips spring, spine lean, steady head); the hands and feet are placed after
+                    for (int k = 0; k < 4; k++)
+                    {   // hands: reach (0 - 0.3), hold, then onto their walking place; feet: stay on the bark, then swing up onto the branch
+                        Vector3 T;
+                        if (k < 2) { float reach = S5(u / 0.3f); T = Vector3.Lerp(Vector3.Lerp(lFrom[k], lGrip[k], reach) + Vector3.up * Mathf.Sin(Mathf.PI * reach) * 0.12f, walkPaw[k], wArm); }
+                        else T = Vector3.Lerp(lFrom[k], walkPaw[k], wLeg) + Vector3.up * Mathf.Sin(Mathf.PI * wLeg) * 0.18f;
+                        TwoBoneIK(lA[k], lB[k], lC[k], T);
+                        if (k < 2 && wArm < 1f)
+                        {   // the hands hold the branch while the body comes up
+                            tree.BranchSample(brIdx, 0f, out var b0, out var rb); tree.BranchSample(brIdx, Mathf.Min(2f, tree.BranchLen(brIdx) - 1), out var b1, out _);
+                            grip.WrapPaw(k, b0, b1 - b0, rb, branchWrap * S5(u / 0.3f) * (1f - wArm));
+                        }
+                    }
+                    grip.weight = 0f; dyn.TailStep(dt);
+                    if (u >= 1f) { dyn.Kick(Vector3.down * branchLandKick); Enter(State.BranchWalk); }   // its weight comes onto the branch
+                    break;
+                }
+                {   // back onto the trunk: the hands go to the bark first, the body swings out over the side and turns head-up, the legs last
+                    float over = S5(u / 0.7f), drop = S5((u - 0.3f) / 0.7f), turn = S5((u - 0.15f) / 0.65f);
+                    Vector3 pp = new Vector3(Mathf.Lerp(fromPos.x, toPos.x, over), Mathf.Lerp(fromPos.y, toPos.y, drop), Mathf.Lerp(fromPos.z, toPos.z, over)) + Vector3.up * Mathf.Sin(Mathf.PI * over) * 0.06f;
+                    transform.SetPositionAndRotation(pp, Quaternion.Slerp(fromRot, toRot, turn));
+                    clipT = 0f; Sample(climb, 0f);
+                    var tw1 = new Quaternion[bones.Length]; for (int i = 0; i < bones.Length; i++) tw1[i] = bones[i].rotation; Vector3 th1 = HipsT.position;
+                    var climbPaw = new Vector3[4]; for (int k = 0; k < 4; k++) climbPaw[k] = lC[k].position;
+                    float wArm = S5(u / 0.4f), wLeg = S5((u - 0.45f) / 0.5f);
+                    for (int i = 0; i < bones.Length; i++)
+                        if (bones[i] == HipsT || bones[i].IsChildOf(HipsT)) bones[i].rotation = Quaternion.Slerp(brRot[i], tw1[i], lKind[i] == 1 ? wArm : lKind[i] == 2 ? wLeg : turn);
+                    HipsT.position = Vector3.Lerp(brHips, th1, turn);
+                    dyn.Apply(dt);
+                    for (int k = 0; k < 4; k++)
+                    {
+                        float w = k < 2 ? wArm : wLeg;
+                        TwoBoneIK(lA[k], lB[k], lC[k], Vector3.Lerp(lFrom[k], climbPaw[k], w) + Vector3.up * Mathf.Sin(Mathf.PI * w) * (k < 2 ? 0.1f : 0.15f));
+                    }
+                    grip.weight = 0f; dyn.TailStep(dt);
+                    if (u >= 1f) { brIdx = -1; Enter(State.ClimbDown); }
+                    break;
+                }
+#pragma warning disable CS0162
+                Vector3 pos = Vector3.Lerp(fromPos, toPos, e) + Vector3.up * Mathf.Sin(Mathf.PI * e) * 0.15f;
+                transform.SetPositionAndRotation(pos, Quaternion.Slerp(fromRot, toRot, e));
+                if (on) { Sample(walk, t); rig.BeginOverlay(); bool fl = rig.footLock; rig.footLock = false; rig.Solve(dt); rig.footLock = fl; }   // no paw locks while the root sweeps over (they caught and let go: 31 cm) else { clipT = 0f; Sample(climb, 0f); }   // the walk with its paws put on the branch by the rig
+                float pw = Smooth01((u - 0.1f) / 0.8f);
+                var tw = new Quaternion[bones.Length]; for (int i = 0; i < bones.Length; i++) tw[i] = bones[i].rotation; Vector3 th = HipsT.position;
+                for (int i = 0; i < bones.Length; i++) if (bones[i] == HipsT || bones[i].IsChildOf(HipsT)) bones[i].rotation = Quaternion.Slerp(brRot[i], tw[i], pw);
+                HipsT.position = Vector3.Lerp(brHips, th, pw);
+                dyn.Apply(dt); grip.weight = 0f; dyn.TailStep(dt);
+                if (u >= 1f) { if (on) Enter(State.BranchWalk); else { brIdx = -1; Enter(State.ClimbDown); } }
+                break;
+            }
+            case State.BranchLand:
+            {   // the dismount clip with the branch's top as its ground (see State.Dismount when ClipDismount)
+                timer += dt; float len = dismountClip.length - 0.01f, tt = Mathf.Min(timer + branchLandFrom, len);
+                float e = Mathf.Clamp01(timer / dismountBlendIn); e = e * e * e * (e * (6f * e - 15f) + 10f);
+                transform.SetPositionAndRotation(clipRootPos, clipRootRot);
+                if (disLocR != null) for (int i = 0; i < bones.Length; i++) { bones[i].localRotation = disLocR[i]; bones[i].localPosition = disLocP[i]; }
+                Sample(dismountClip, tt);
+                if (disLocR == null) { disLocR = new Quaternion[bones.Length]; disLocP = new Vector3[bones.Length]; }
+                for (int i = 0; i < bones.Length; i++) { disLocR[i] = bones[i].localRotation; disLocP[i] = bones[i].localPosition; }
+                if (e < 1f)
+                {
+                    var tw = new Quaternion[bones.Length]; for (int i = 0; i < bones.Length; i++) tw[i] = bones[i].rotation;
+                    Vector3 th = HipsT.position;
+                    for (int i = 0; i < bones.Length; i++) if (bones[i] == HipsT || bones[i].IsChildOf(HipsT)) bones[i].rotation = Quaternion.Slerp(entryRot[i], tw[i], e);
+                    HipsT.position = Vector3.Lerp(entryHipsW, th, e);
+                }
+                grip.weight = 0f; dyn.TailStep(dt);
+                if (timer + branchLandFrom >= len)
+                {   // crouched on the branch facing the trunk: the walk takes over (it turns round and goes out), eased from this pose in the world
+                    for (int i = 0; i < bones.Length; i++) entryRot[i] = bones[i].rotation;
+                    entryHipsW = HipsT.position; Vector3 hipsW = HipsT.position;
+                    // where it will come back to for the mount clip: under that clip's first-frame hips
+                    Sample(mountClip, 0f); Vector3 h0 = HipsT.position; Sample(walk, 0f); Vector3 hw = HipsT.position - transform.position;
+                    brStartT = NearestBranchT(h0 - hw);
+                    // the root under the crouch's hips, on the branch's line
+                    Sample(walk, t); Vector3 d = hipsW - HipsT.position; d.y = 0f;
+                    brT = NearestBranchT(transform.position + d); BranchTop(brT, out var bpos, out _);
+                    transform.position = bpos; Sample(walk, t); rig.Bind();
+                    walkBlend = 0f; brSettleHold = true; Enter(State.BranchWalk);
+                    for (int i = 0; i < bones.Length; i++) if (bones[i] == HipsT || bones[i].IsChildOf(HipsT)) bones[i].rotation = entryRot[i];   // this frame is drawn: the crouch
+                    HipsT.position = entryHipsW;
+                }
+                break;
+            }
+            case State.BranchLeave:
+            {   // the mount clip from the branch (see State.Mount when ClipMount): then it climbs on up to its rest
+                timer += dt; float len = mountClip.length - 0.01f, tt = Mathf.Min(timer, len);
+                float e = Mathf.Clamp01(timer / mountBlendIn); e = e * e * e * (e * (6f * e - 15f) + 10f);
+                transform.SetPositionAndRotation(Vector3.Lerp(fromPos, clipRootPos, e), Quaternion.Slerp(fromRot, clipRootRot, e));
+                Sample(mountClip, tt);
+                if (e < 1f) for (int i = 0; i < bones.Length; i++) { bones[i].localRotation = Quaternion.Slerp(entryRot[i], bones[i].localRotation, e); bones[i].localPosition = Vector3.Lerp(entryPos[i], bones[i].localPosition, e); }
+                grip.weight = 0f; dyn.TailStep(dt);
+                if (timer >= len)
+                {
+                    clipT = clipEndClimbTime; treeY = clipRootPos.y + clipEndClimbHeight; n = BranchDirH(brIdx);
+                    treeRotInit = false; handoffT = -1f; handoffWorld = false; brVisited = true; brIdx = -1;
+                    Enter(State.ClimbUp);
+                }
+                break;
+            }
+            case State.BranchWalk when brClipT >= 0f:
+            {   // the turn-round clip: the root stays put, rig and paw corrections off, eased in from the pose it stood in
+                brClipT += dt; float len = Mathf.Min(branchTurnClip.length - 0.01f, branchTurnEnd), tt = Mathf.Min(brClipT, len);
+                float e = S5(brClipT / branchTurnBlendIn);
+                transform.SetPositionAndRotation(brClipPos, brClipRot);
+                Sample(branchTurnClip, tt);
+                if (e < 1f) for (int i = 0; i < bones.Length; i++) { bones[i].localRotation = Quaternion.Slerp(brClipR0[i], bones[i].localRotation, e); bones[i].localPosition = Vector3.Lerp(brClipP0[i], bones[i].localPosition, e); }
+                grip.weight = 0f; dyn.TailStep(dt); rig.lookTarget = null;
+                if (brClipT >= len)
+                {   // facing back, a little along: the walk takes over, eased from the clip's last pose in the world
+                    if (entryRot == null || entryRot.Length != bones.Length) entryRot = new Quaternion[bones.Length];
+                    for (int i = 0; i < bones.Length; i++) entryRot[i] = bones[i].rotation; entryHipsW = HipsT.position;
+                    Vector3 f0 = brClipRot * Quaternion.Inverse(ROT0) * Vector3.forward; f0.y = 0f; f0.Normalize();
+                    brT = NearestBranchT(brClipPos + f0 * branchTurnShift); BranchTop(brT, out var np, out _);
+                    transform.SetPositionAndRotation(np, Quaternion.LookRotation(-f0, Vector3.up) * ROT0);
+                    Sample(walk, t); rig.Bind(); brPhase = t; walkBlend = 0f; brNarrowW = 0f; brClipT = -1f; brLookW = 0f; brSettleHold = false;   // it walks on while the pose eases out of the clip (standing through the ease was a stop after every turn)
+                    for (int i = 0; i < bones.Length; i++) if (bones[i] == HipsT || bones[i].IsChildOf(HipsT)) bones[i].rotation = entryRot[i];   // this frame is drawn: the clip's last pose
+                    HipsT.position = entryHipsW;
+                }
+                break;
+            }
+            case State.BranchWalk:
+            {   // along the branch's top to near its tip, a stay, turn round, back to the trunk; paws on the bark by the rig's ground casts
+                BranchTop(brT, out var cur, out var along);
+                Vector3 fw = transform.rotation * Vector3.left; fw.y = 0f; fw.Normalize();
+                Vector3 want = brDir > 0 ? along : -along;
+                float ang = Vector3.SignedAngle(fw, want, Vector3.up);
+                bool settling = walkBlend < 1f && brSettleHold;   // just landed: first out of the crouch, then turn round (turning at once swung the arms 76 cm in a frame)
+                // right round (more than 120 degrees): not spun on the spot about its middle - it looks round first, rears a little and
+                // swings its front half round over its hind feet (the hips stay where they are, the hands come down on the branch behind)
+                bool lookBack = branchTurnClip && brTurnT < 0f && !settling && !brStay && Mathf.Abs(ang) > 120f && brLookW > 0.03f;   // about to turn round: first the head comes back to the front (the clip took it from a sideways look in 0.3 s: 16 degrees a frame)
+                if (branchTurnClip && brTurnT < 0f && !settling && !brStay && Mathf.Abs(ang) > 120f && !lookBack)
+                {
+                    brClipT = 0f; brClipPos = transform.position; brClipRot = transform.rotation;
+                    if (brClipR0 == null || brClipR0.Length != bones.Length) { brClipR0 = new Quaternion[bones.Length]; brClipP0 = new Vector3[bones.Length]; }
+                    for (int i = 0; i < bones.Length; i++) { brClipR0[i] = bones[i].localRotation; brClipP0[i] = bones[i].localPosition; }
+                    break;
+                }
+                if (!branchTurnClip && brTurnT < 0f && !settling && !brStay && Mathf.Abs(ang) > 120f)   // the hand-made pivot: only without the clip (it started while the clip waited for the head: 46 degrees a frame, the root 1.1 m off)
+                {
+                    brTurnT = 0f; brTurnSign = ang >= 0f ? 1f : -1f; brTurnFw0 = fw; brTurnRoot0 = transform.position;
+                    Vector3 hp0 = HipsT.position; brTurnPivot = new Vector3(hp0.x, brTurnRoot0.y, hp0.z);
+                    {   // over the hips the root ends a body length the other way: not past where it may stand (the hands went out over
+                        // the tip) nor in before where it gets off - then the pivot slides from the hips towards the root
+                        Vector3 arm = brTurnRoot0 - brTurnPivot; arm.y = 0f; float f = 1f;
+                        for (int it = 0; it < 6; it++)
+                        {
+                            float tEnd = NearestBranchT(brTurnRoot0 - 2f * f * arm);
+                            if (tEnd <= brEnd + 0.01f && tEnd >= Mathf.Min(brStartT, brEnd) - 0.01f) break;
+                            f -= 0.2f; if (f < 0f) { f = 0f; break; }
+                        }
+                        brTurnPivot = brTurnRoot0 - f * arm;
+                    }
+                }
+                bool turning = brTurnT >= 0f; float rearNow = 0f; Vector3 turnPos = Vector3.zero;
+                if (turning)
+                {
+                    brTurnT += dt; float tu = Mathf.Clamp01(brTurnT / branchTurnTime), te = S5((tu - 0.12f) / 0.88f);   // the head goes first
+                    var yaw = Quaternion.AngleAxis(180f * te * brTurnSign, Vector3.up);
+                    fw = yaw * brTurnFw0; Vector3 arm0 = brTurnRoot0 - brTurnPivot; arm0.y = 0f;
+                    rearNow = branchRear * Mathf.Sin(Mathf.PI * te); brTurnE = te;
+                    turnPos = brTurnPivot + yaw * arm0; BranchTop(NearestBranchT(turnPos), out var tb, out _);
+                    turnPos.y = Mathf.Lerp(brTurnRoot0.y, tb.y, te) + Mathf.Sin(rearNow * Mathf.Deg2Rad) * arm0.magnitude;
+                    brLook = brTurnPivot + want * 3f - Vector3.up * 0.3f; brLookW = Mathf.MoveTowards(brLookW, 1f, dt * 4f);
+                    if (tu >= 1f) { brTurnT = -1f; brT = NearestBranchT(turnPos); }
+                }
+                float turnNow = settling || turning || lookBack ? 0f : branchTurnSpeed;
+                if (!turning) fw = Quaternion.AngleAxis(Mathf.Clamp(ang, -turnNow * dt, turnNow * dt), Vector3.up) * fw;
+                float sp = brStay || settling || turning || lookBack ? 0f : branchSpeed * Mathf.Clamp01(1.25f - Mathf.Abs(ang) / 60f);
+                if (!brStay)
+                {   // along the polyline by sp*dt metres
+                    float left = sp * dt; int guard = 0;
+                    while (left > 1e-5f && guard++ < 8)
+                    {
+                        float nextT = brDir > 0 ? Mathf.Floor(brT + 1e-3f) + 1f : Mathf.Ceil(brT - 1e-3f) - 1f;   // a hair past a point (6.0000001) made that same point the next one: it walked on the spot for ever nextT = Mathf.Clamp(nextT, 0f, tree.BranchLen(brIdx) - 1);
+                        tree.BranchSample(brIdx, brT, out var a, out _); tree.BranchSample(brIdx, nextT, out var b, out _);
+                        float seg = Vector3.Distance(a, b); if (seg < 1e-4f) break;
+                        float frac = Mathf.Min(1f, left / seg); brT = Mathf.Lerp(brT, nextT, frac); left -= frac * seg; if (frac < 1f) break;
+                    }
+                    if (brDir > 0 && brT >= brEnd) { brT = brEnd; brStay = true; timer = R(branchStayMin, branchStayMax); }
+                    if (brDir < 0 && brT <= brStartT) { brT = brStartT; Enter(State.BranchLeave); break; }
+                }
+                else
+                {
+                    timer -= dt; brLookT -= dt;
+                    if (brLookT <= 0f)
+                    {   // look somewhere else: ahead and down, to the ground, to either side, back along the branch
+                        brLookT = R(1.4f, 2.6f); float a = R(-70f, 70f) * Mathf.Deg2Rad; Vector3 f0 = brDir > 0 ? along : -along, l0 = Vector3.Cross(Vector3.up, f0);
+                        brLook = cur + (Mathf.Cos(a) * f0 + Mathf.Sin(a) * l0) * 3f + Vector3.up * R(-1.4f, 0.5f);
+                    }
+                    if (timer <= 0f) { brStay = false; brDir = -1f; }
+                }
+                lookAt.position = Vector3.Lerp(lookAt.position, brLook, 1f - Mathf.Exp(-4f * dt)); rig.lookTarget = lookAt;
+                if (!turning) brLookW = Mathf.MoveTowards(brLookW, brStay ? 1f : 0f, dt * (brStay ? 1.5f : 2.5f)); rig.lookWeight = brLookW;
+                brCrouch = Mathf.MoveTowards(brCrouch, brStay ? 1f : 0f, dt * 1.2f);
+                BranchTop(brT, out cur, out _);
+                if (turning || brTurnT >= 0f || rearNow > 0f) transform.SetPositionAndRotation(turnPos, Quaternion.AngleAxis(-rearNow, Vector3.Cross(Vector3.up, fw)) * Quaternion.LookRotation(fw, Vector3.up) * ROT0);
+                else transform.SetPositionAndRotation(cur, Quaternion.LookRotation(fw, Vector3.up) * ROT0);
+                if (!settling && !lookBack && (sp > 0.01f || Mathf.Abs(ang) > 5f || turning)) brPhase += dt;   // the walk cycle runs only while it moves or turns: standing still it holds its step, starting again it does not jump
+                // standing still out there: all four paws down (the walk's first frame), not the step it happened to stop in - that
+                // left one arm stretched out ahead, hanging in the air
+                if (brCrouch > 0.001f) BlendClips(walk, brPhase, walk, 0f, Smooth01(brCrouch)); else Sample(walk, brPhase);
+                rig.BeginOverlay();
+                { float rm = dyn.rollMax; dyn.rollMax = branchRollMax; dyn.Apply(dt); dyn.rollMax = rm; }   // more side to side on a branch: balancing
+                HipsT.position -= Vector3.up * (0.04f + 0.03f * Smooth01(brCrouch));   // low on a branch, lower still standing out there
+                { var gm = rig.groundMask; rig.groundMask = 0; rig.Solve(dt); rig.groundMask = gm; }   // no ground casts on a branch: they found the limbs ABOVE and it reached 1.2 m up for them. The paws' height comes from the branch's own line below
+                if (walkBlend < 1f && entryRot != null)
+                {   // just landed on the branch: ease from the clip's crouch into the walk, in the world
+                    walkBlend = Mathf.Min(1f, walkBlend + dt / walkBlendIn); float wb = walkBlend * walkBlend * walkBlend * (walkBlend * (6f * walkBlend - 15f) + 10f);
+                    var tw = new Quaternion[bones.Length]; for (int i = 0; i < bones.Length; i++) tw[i] = bones[i].rotation; Vector3 th = HipsT.position;
+                    for (int i = 0; i < bones.Length; i++) if (bones[i] == HipsT || bones[i].IsChildOf(HipsT)) bones[i].rotation = Quaternion.Slerp(entryRot[i], tw[i], wb);
+                    HipsT.position = Vector3.Lerp(entryHipsW, th, wb);
+                }
+                {   // paws onto the branch's ridge: each one most of the way in towards the centre line, on the round top there
+                    // (the walk's stance is as wide as on the ground: on a thin branch the paws were off its sides)
+                    LimbsInit(); Vector3 latDir = Vector3.Cross(Vector3.up, along).normalized; brNarrowW = Mathf.Min(1f, brNarrowW + dt / 0.4f);   // eased in: at once it jumped every paw 18 cm
+                    for (int k = 0; k < 4; k++)
+                    {
+                        if (turning && k < 2)
+                        {   // the hands swing round through the air, tucked in under the chest (left to the clip they hung straight down)
+                            float tk = Mathf.Sin(Mathf.PI * brTurnE); Vector3 tuck = lA[k].position + Vector3.down * 0.3f + fw * 0.14f;
+                            var hr = lC[k].rotation; IKPole(lA[k], lB[k], lC[k], Vector3.Lerp(lC[k].position, tuck, tk), LimbPole(k, fw)); lC[k].rotation = hr;
+                            continue;
+                        }
+                        Vector3 pw = lC[k].position; tree.BranchSample(brIdx, brT, out var c0, out var r0);
+                        float ac = Vector3.Dot(pw - c0, along); tree.BranchSample(brIdx, Mathf.Clamp(brT + ac / 0.2f, 0f, tree.BranchLen(brIdx) - 1), out var cc, out var rr);
+                        {   // never past the branch's measured end: a hand out over the tip hung in the air with the arm dangling. (Not the
+                            // same at its start: the line starts a way out from the trunk, the hands by the trunk were dragged out a metre.)
+                            float over = Mathf.Max(0f, (brT + ac / 0.2f) - (tree.BranchLen(brIdx) - 1.25f)) * 0.2f;
+                            if (over > 0f) pw -= over * along * Smooth01(brNarrowW);
+                        }
+                        float lat = Vector3.Dot(pw - cc, latDir), lat2 = lat * (1f - branchNarrow * Smooth01(brNarrowW));
+                        float top = Mathf.Sqrt(Mathf.Max(0f, rr * rr - Mathf.Min(lat * lat, rr * rr * 0.95f))), top2 = Mathf.Sqrt(Mathf.Max(0f, rr * rr - lat2 * lat2));
+                        float lift = Mathf.Max(0f, pw.y - transform.position.y);   // a paw in the air (above the root's level, the rig's flat ground) stays as high above the bark
+                        lift *= 1f - Smooth01(brCrouch);   // standing still: every paw down on the bark (the walk's first frame has a hind foot up)
+                        Vector3 T = new Vector3(pw.x, cc.y, pw.z) - latDir * (lat - lat2) + Vector3.up * (top2 + lift);
+                        T = Vector3.Lerp(pw, T, Smooth01(brNarrowW));   // all of it eased in (the height too)
+                        var rot = lC[k].rotation; IKPole(lA[k], lB[k], lC[k], T, LimbPole(k, fw)); lC[k].rotation = rot;
+                        tree.BranchSample(brIdx, Mathf.Clamp(brT + ac / 0.2f + 1f, 0f, tree.BranchLen(brIdx) - 1), out var cn, out _);
+                        tree.BranchSample(brIdx, Mathf.Clamp(brT + ac / 0.2f - 1f, 0f, tree.BranchLen(brIdx) - 1), out var cp, out _);
+                        grip.WrapPaw(k, cc, cn - cp, rr, branchWrap);   // fingers and toes round the branch where the paw is down
+                    }
+                }
+                dyn.TailStep(dt);
+                grip.weight = 0f;
+                break;
+            }
             case State.Walk:
             case State.ToTree:
             {
@@ -776,6 +1269,7 @@ public class MonkeyWild : MonoBehaviour
             HipsT.position = Vector3.Lerp(swHips, th, sw);
         }
         if (twistOn) twistFix.Apply();   // last: forearm twist bones aim at the wrists (the Blender constraint)
-        debugText = state + " y " + transform.position.y.ToString("0.00") + " to " + Vector3.ProjectOnPlane(target - transform.position, Vector3.up).magnitude.ToString("0.00") + " dy " + (target.y - transform.position.y).ToString("0.00") + " c " + corner + "/" + corners.Count + " | " + grip.debugText;
+        if (state == State.BranchWalk) brDbg = "BR t " + brT.ToString("F2") + " end " + brEnd.ToString("F2") + " start " + brStartT.ToString("F2") + " dir " + brDir + " stay " + brStay + " timer " + timer.ToString("F1") + " len " + tree.BranchLen(brIdx) + " "; else brDbg = "";
+        debugText = brDbg + state + " y " + transform.position.y.ToString("0.00") + " to " + Vector3.ProjectOnPlane(target - transform.position, Vector3.up).magnitude.ToString("0.00") + " dy " + (target.y - transform.position.y).ToString("0.00") + " c " + corner + "/" + corners.Count + " | " + grip.debugText;
     }
 }

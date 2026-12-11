@@ -30,6 +30,23 @@ public class ClimbableTree : MonoBehaviour
     public int dirWindow = 4; public float maxLean = 45f;
     [HideInInspector] public float climbBottom, climbTop; // indices into the line (float)
 
+    // BRANCHES the monkey can walk out on: centre line + radius per step, local space, all branches in one list
+    // (branchStart[i] = first point of branch i). Found from the same mesh: whatever sticks out of the trunk.
+    [Tooltip("Branches thinner than this (m) are not walked on.")] public float branchMinRadius = 0.08f;
+    [Tooltip("Branches steeper than this (degrees from level) are not walked on.")] public float branchMaxSlope = 45f;
+    [Tooltip("Branches shorter than this (m) are not walked on.")] public float branchMinLength = 1.2f;
+    [HideInInspector] public List<Vector4> branchPts = new List<Vector4>();
+    [HideInInspector] public List<int> branchStart = new List<int>();
+    public int BranchCount => branchStart.Count;
+    public int BranchLen(int b) => (b + 1 < branchStart.Count ? branchStart[b + 1] : branchPts.Count) - branchStart[b];
+    // world centre and radius of branch b at (fractional) point index t along it
+    public void BranchSample(int b, float t, out Vector3 point, out float radius)
+    {
+        int n = BranchLen(b), i0 = Mathf.Clamp(Mathf.FloorToInt(t), 0, n - 1), i1 = Mathf.Min(i0 + 1, n - 1); float u = Mathf.Clamp01(t - i0);
+        Vector4 a = branchPts[branchStart[b] + i0], c = branchPts[branchStart[b] + i1], q = Vector4.Lerp(a, c, u);
+        point = transform.TransformPoint(new Vector3(q.x, q.y, q.z)); radius = q.w * Scale;
+    }
+
     void OnEnable() { if (!All.Contains(this)) All.Add(this); if (localPts.Count < 2) Fit(); }
     void OnDisable() { All.Remove(this); }
 
@@ -68,7 +85,7 @@ public class ClimbableTree : MonoBehaviour
                 Vector3 a = wl[tris[t + e]], b = wl[tris[t + (e + 1) % 3]]; int k = Mathf.Min(64, (int)(Vector3.Distance(a, b) / step));
                 for (int j = 1; j < k; j++) wl.Add(Vector3.Lerp(a, b, j / (float)k));
             }
-        var w = wl.ToArray();
+        var w = wl.ToArray(); fitPts = w;
         float y0 = float.MaxValue, y1 = float.MinValue;
         foreach (var q in w) { y0 = Mathf.Min(y0, q.y); y1 = Mathf.Max(y1, q.y); }
         int n = Mathf.Max(2, Mathf.CeilToInt((y1 - y0) / sliceStep));
@@ -105,6 +122,85 @@ public class ClimbableTree : MonoBehaviour
         while (ib < rads.Count && rads[ib] > maxRadius) ib++;
         int it2 = ib; while (it2 < rads.Count - 1 && rads[it2 + 1] >= minRadius) it2++;
         climbBottom = Mathf.Min(ib, pts.Count - 1); climbTop = it2;
+        FitBranches();
+    }
+
+    Vector3[] fitPts; [System.NonSerialized] public string branchLog = "";
+    // what sticks out of the trunk above the roots: bark points further than the trunk's radius + 0.15 m from its line, in
+    // 0.2 m cells; cells that touch are one branch. Its way out is the main axis of its points (from the end nearest the
+    // trunk); slices along it give a centre and a low-percentile radius. Any direction, rising or not.
+    void FitBranches()
+    {
+        branchLog = "";
+        branchPts.Clear(); branchStart.Clear(); if (fitPts == null || localPts.Count < 2) return;
+        float s = transform.lossyScale.x; Sample(climbBottom, out var gb, out _, out _); Sample(climbTop, out var tp, out _, out _);
+        const float C = 0.2f; var cells = new Dictionary<Vector3Int, List<Vector3>>();
+        foreach (var p in fitPts)
+        {
+            if (p.y < gb.y + 2.0f || p.y > tp.y + 3f) continue;   // above the roots (they joined everything into one piece)
+            Sample(IndexAtHeight(Mathf.Min(p.y, tp.y)), out var c, out _, out var r);
+            Vector3 d = p - c; d.y = 0f; if (d.magnitude < r + 0.3f && p.y <= tp.y) continue;
+            var k = new Vector3Int(Mathf.FloorToInt(p.x / C), Mathf.FloorToInt(p.y / C), Mathf.FloorToInt(p.z / C));
+            if (!cells.TryGetValue(k, out var l)) cells[k] = l = new List<Vector3>(); l.Add(p);
+        }
+        var seen = new HashSet<Vector3Int>();
+        foreach (var start in cells.Keys)
+        {
+            if (seen.Contains(start)) continue;
+            var comp = new List<Vector3Int>(); var queue = new Queue<Vector3Int>(); queue.Enqueue(start); seen.Add(start);
+            while (queue.Count > 0)
+            {
+                var c = queue.Dequeue(); comp.Add(c);
+                for (int dx = -1; dx <= 1; dx++) for (int dy = -1; dy <= 1; dy++) for (int dz = -1; dz <= 1; dz++)
+                { var nb = new Vector3Int(c.x + dx, c.y + dy, c.z + dz); if (cells.ContainsKey(nb) && seen.Add(nb)) queue.Enqueue(nb); }
+            }
+            branchLog += " comp " + comp.Count;
+            if (comp.Count < 12) continue;
+            var pts = new List<Vector3>(); foreach (var c in comp) pts.AddRange(cells[c]);
+            // main axis (power iteration on the covariance)
+            Vector3 mean = Vector3.zero; foreach (var q in pts) mean += q; mean /= pts.Count;
+            float xx = 0, xy = 0, xz = 0, yy = 0, yz = 0, zz = 0;
+            foreach (var q in pts) { Vector3 d = q - mean; xx += d.x * d.x; xy += d.x * d.y; xz += d.x * d.z; yy += d.y * d.y; yz += d.y * d.z; zz += d.z * d.z; }
+            Vector3 ax = new Vector3(1, 0.1f, 0.3f).normalized;
+            for (int it = 0; it < 30; it++) ax = new Vector3(xx * ax.x + xy * ax.y + xz * ax.z, xy * ax.x + yy * ax.y + yz * ax.z, xz * ax.x + yz * ax.y + zz * ax.z).normalized;
+            // the trunk end first: the end whose points are nearer the trunk line
+            float tmin = float.MaxValue, tmax = float.MinValue; foreach (var q in pts) { float t = Vector3.Dot(q - mean, ax); tmin = Mathf.Min(tmin, t); tmax = Mathf.Max(tmax, t); }
+            float DistTrunk(Vector3 q) { Sample(IndexAtHeight(Mathf.Min(q.y, tp.y)), out var c, out _, out _); Vector3 d = q - c; d.y = 0f; return d.magnitude; }
+            if (DistTrunk(mean + ax * tmin) > DistTrunk(mean + ax * tmax)) { ax = -ax; float t0 = tmin; tmin = -tmax; tmax = -t0; }
+            var line = new List<Vector4>();
+            for (float t = tmin; t <= tmax; t += C)
+            {
+                var near = new List<Vector3>(); foreach (var q in pts) { float u = Vector3.Dot(q - mean, ax); if (u >= t && u < t + C) near.Add(q); }
+                if (near.Count < 6) continue;
+                Vector3 cc = Vector3.zero; foreach (var q in near) cc += q; cc /= near.Count;
+                var dd = new List<float>(); foreach (var q in near) { Vector3 v2 = q - cc; dd.Add((v2 - ax * Vector3.Dot(v2, ax)).magnitude); } dd.Sort();
+                line.Add(new Vector4(cc.x, cc.y, cc.z, dd[(int)(dd.Count * 0.5f)]));
+            }
+            branchLog += " line " + line.Count + " from " + ((Vector3)line[0]).ToString("F1") + " to " + ((Vector3)line[line.Count - 1]).ToString("F1");
+            if (line.Count < 4) continue;
+            for (int it = 0; it < 4; it++) for (int i = 1; i < line.Count - 1; i++) line[i] = (line[i - 1] + 2 * line[i] + line[i + 1]) / 4;
+            // the longest walkable run (thick enough, not too steep) that starts near the trunk: the joint to the trunk is
+            // often steep (a flare), the monkey climbs that part as trunk
+            int bs0 = -1, be0 = -1; float bestLen = 0f;
+            for (int i0 = 0; i0 < line.Count - 1; i0++)
+            {
+                if (DistTrunk(line[i0]) > 1.6f) break;
+                float L = 0f; int i = i0 + 1;
+                for (; i < line.Count; i++)
+                {
+                    Vector3 a = line[i - 1], b = line[i]; Vector3 a3 = line[Mathf.Max(0, i - 3)];   // slope over 3 slices: one noisy 0.2 m slice threw whole branches out
+                    float slope = Mathf.Asin(Mathf.Clamp(Mathf.Abs(b.y - a3.y) / Mathf.Max(1e-4f, Vector3.Distance(a3, b)), 0f, 1f)) * Mathf.Rad2Deg;
+                    if (line[i].w < branchMinRadius || slope > branchMaxSlope) break;
+                    L += Vector3.Distance(a, b);
+                }
+                if (L > bestLen) { bestLen = L; bs0 = i0; be0 = i; }
+            }
+            branchLog += " walk " + bestLen.ToString("F1") + " run " + bs0 + ".." + be0 + " |";
+            if (bs0 < 0 || bestLen < branchMinLength) continue;
+            branchStart.Add(branchPts.Count);
+            for (int i = bs0; i < be0; i++) { var L = line[i]; var lp = transform.InverseTransformPoint(new Vector3(L.x, L.y, L.z)); branchPts.Add(new Vector4(lp.x, lp.y, lp.z, L.w / s)); }
+        }
+        fitPts = null;
     }
 
     List<Vector4> Track(List<Vector3>[] buckets, int start, int n, int dir, float y0, Vector4? from = null)

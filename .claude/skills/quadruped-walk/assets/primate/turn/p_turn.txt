@@ -1,0 +1,4 @@
+<Picture 1> shows the first frame: a grey clay macaque monkey standing on all fours on top of a level tree branch, facing right, on a light grey background, seen exactly from the side by a fixed orthographic camera.
+The monkey turns round on the branch to face the other way. It looks back over its shoulder, then swings its head and shoulders round towards the camera, placing one hand and then the other on the branch behind it, its body curling into a tight bend. Its hind feet step round one at a time, staying on the branch, and its tail swings round after it.
+It ends standing on all fours on top of the branch facing left, in the same place, and stays still.
+The camera stays still for the whole clip, showing the branch and the monkey in the same place in the frame.

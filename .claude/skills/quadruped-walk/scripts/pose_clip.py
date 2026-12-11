@@ -25,6 +25,8 @@ Channels (all in the side-view plane; x = forward in the world, the standing nos
 Out of the side plane (optional; a clip without them stays flat and looks mechanical at speed):
   side   [sway, yaw, roll, chest_yaw, chest_roll]   metres to the left; degrees, yaw + = turned left, roll + = left side up.
                     Pelvis and chest against the world; spine, neck and head take up the difference, so the head stays level
+  look   degrees   the head's yaw against the chest, + = left. Give it in a clip that TURNS ROUND (side yaw up to 180): without it
+                    the neck and head undo the chest's yaw, which is right for a gait's wobble and leaves the head facing the old way in a turn
   scap_left, scap_right   one shoulder blade each (instead of scap)
   tail_yaw [a..e]   degrees to the left
   tail_rot [[x, y, z] x 5]  what lay_tail.py writes: each tail bone's whole turn as a rotation vector in degrees (rest axes);
@@ -98,7 +100,7 @@ for k in KEYS:
             for ax, q_ in zip("xyz", v): put("tail_rot_%s%s" % (nm, ax), f, q_)
     if "tail_yaw" in k:
         for nm, v in zip("abcde", k["tail_yaw"]): put("tail_yaw_" + nm, f, v)
-    for nm in ("neck", "head", "scap", "scap_left", "scap_right"):
+    for nm in ("neck", "head", "scap", "scap_left", "scap_right", "look"):
         if nm in k: put(nm, f, k[nm])
     for grp, limbs in (("arm", ("arm_left", "arm_right")), ("leg", ("leg_left", "leg_right"))):
         for limb in limbs:
@@ -167,8 +169,9 @@ for f in range(1, N + 1):
     yp, rp, yc, rc = val("yaw", f), val("roll", f), val("chest_yaw", f), val("chest_roll", f)
     set_rot("hips", f, val("body_pitch", f), yp, rp)
     for nm in ("spine_a", "spine_b", "spine_c"): set_rot(nm, f, val(nm, f), (yc - yp) / 3, (rc - rp) / 3)
-    for nm in NECK: set_rot(nm, f, val("neck", f) / len(NECK), -0.65 * yc / len(NECK), -0.65 * rc / len(NECK))   # a neck in several bones shares the angle
-    set_rot("head", f, val("head", f), -0.35 * yc, -0.35 * rc)
+    hy = val("look", f) if "look" in CH else -yc             # "look": the head's yaw against the CHEST (a turn round: it looks where it goes). Without it the head undoes the chest's yaw (a gait's wobble)
+    for nm in NECK: set_rot(nm, f, val("neck", f) / len(NECK), 0.65 * hy / len(NECK), -0.65 * rc / len(NECK))   # a neck in several bones shares the angle
+    set_rot("head", f, val("head", f), 0.35 * hy, -0.35 * rc)
     if "tail_rot_ax" in CH:
         for nm in "abcde":
             v = Vector([val("tail_rot_%s%s" % (nm, c_), f) for c_ in "xyz"]); pb = rig.pose.bones["tail_" + nm]; r_ = pb.bone.matrix_local.to_quaternion()

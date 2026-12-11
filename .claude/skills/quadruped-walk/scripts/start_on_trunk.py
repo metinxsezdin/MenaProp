@@ -13,6 +13,9 @@ clay = bpy.data.materials.new("clay"); clay.diffuse_color = (.62, .62, .62, 1); 
 bark = bpy.data.materials.new("bark"); bark.diffuse_color = (.55, .55, .55, 1)
 floor_m = bpy.data.materials.new("floor"); floor_m.diffuse_color = (.45, .45, .45, 1)
 bpy.ops.mesh.primitive_cylinder_add(radius=R, depth=8.0, location=(CX, 0.0, 4.0), vertices=64); bpy.context.object.data.materials.append(bark)
+BR = float(a[3]) if len(a) > 3 else 0.0                              # a level branch out of the trunk's left side, this high (0 = none)
+if BR > 0:
+    bpy.ops.mesh.primitive_cylinder_add(radius=0.17, depth=3.2, location=(CX - R - 1.6 + 0.1, 0.0, BR), rotation=(0.0, math.radians(90.0), 0.0), vertices=48); bpy.context.object.data.materials.append(bark)
 bpy.ops.mesh.primitive_cube_add(size=1, location=(0, 0, -0.25)); fl = bpy.context.object; fl.scale = (40, 4, 0.5); fl.data.materials.append(floor_m)   # a slab: seen from the side it is a strip
 s.render.engine = "BLENDER_WORKBENCH"; sh = s.display.shading; sh.light = "STUDIO"; sh.color_type = "MATERIAL"
 sh.show_cavity = True; sh.cavity_type = "BOTH"; sh.background_type = "VIEWPORT"; sh.background_color = (.86, .86, .86)

@@ -171,6 +171,30 @@ public class MonkeyTrunkGrip : MonoBehaviour
         if (need > 0f && qp.sqrMagnitude > 1e-8f) TwoBoneIK(L.a, L.b, L.c, c + qp.normalized * need);
     }
 
+    // a paw on any round bark (a level branch too): the palm / sole turns flat onto it, the digits turn partly round it and curl
+    // over it, the thumb from the other side. Weighted by how close the paw is to the bark (a paw in the air is left alone).
+    // k: 0 arm_left, 1 arm_right, 2 leg_left, 3 leg_right. Call after the paw is placed.
+    public float WrapPaw(int k, Vector3 axisPoint, Vector3 axisDir, float r, float weight, float across = 0.55f)
+    {
+        Init(); var L = limbs[k]; if (!L.c || !L.dig || L.digits[3][0] == null || L.digits[0][0] == null) return 0f;
+        Vector3 ax = axisDir.normalized, wrist = L.c.position, ball = L.dig.position, contact = Vector3.Lerp(wrist, ball, L.contactAlong);
+        Vector3 q = contact - axisPoint; q -= ax * Vector3.Dot(q, ax); float dist = q.magnitude; if (dist < 1e-4f) return 0f;
+        Vector3 rad = q / dist; float gap = dist - r;
+        float w = weight * Smooth(0.08f, 0.02f, gap); if (w <= 1e-3f) return 0f;
+        Vector3 fdC = (ball - wrist).normalized, acC = (L.digits[3][0].position - L.digits[0][0].position).normalized;
+        Vector3 pnC = (Vector3.Cross(fdC, acC) * L.palmSign).normalized;
+        Vector3 pnT = -rad, along = Vector3.ProjectOnPlane(fdC, rad).normalized, round = Vector3.Cross(ax, rad).normalized;
+        if (Vector3.Dot(round, along) < 0f) round = -round;
+        Vector3 fdT = Vector3.Slerp(along, round, across).normalized; fdT = Vector3.ProjectOnPlane(fdT, pnT).normalized;
+        Quaternion Q = Quaternion.LookRotation(fdT, -pnT) * Quaternion.Inverse(Quaternion.LookRotation(fdC, -pnC));
+        L.c.rotation = Quaternion.Slerp(Quaternion.identity, Q, w) * L.c.rotation;
+        float r0 = radius; radius = r;
+        Vector3 pn = Vector3.Slerp(pnC, pnT, w).normalized;
+        foreach (var ch in L.digits) Wrap(ch, pn, rad, ax, w);
+        Wrap(L.thumb, pn, rad, ax, w);
+        radius = r0; return w;
+    }
+
     void Wrap(Transform[] chain, Vector3 pn, Vector3 rad, Vector3 ax, float w)
     {
         if (chain == null || chain.Length == 0 || !chain[0]) return;
