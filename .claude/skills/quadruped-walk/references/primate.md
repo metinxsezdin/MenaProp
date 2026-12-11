@@ -317,8 +317,8 @@ The user rejected every hand-made move here too (four versions of stepping onto 
   0.2 m cells; touching cells are one branch, its main axis (covariance) is its way out, slices along it give centre + radius;
   the longest run that is thick enough and under 45 degrees (slope over THREE slices: one noisy slice threw whole branches
   out) and starts within 1.6 m of the trunk. Following a branch outwards from an azimuth bin failed (the mean of a rising
-  branch sits above it). Works on one of the left hero tree's branches; not yet its other one, nor the right tree (its trunk
-  leans, the trunk line is poor there).
+  branch sits above it). Works on one of the left hero tree's branches; and on the right tree's big one (see the leaning-trunk note
+  below); not yet the left tree's other branch.
 - **Getting on = the DISMOUNT clip with the branch's top as its ground**, from 0.4 s into it: it climbs past the branch on its
   side (`SteerRoundBranches`: 55 degrees round, never up or down through a branch), comes back over it once its feet are
   clear, and when its hips are where the clip has them it steps down onto the branch holding the trunk, lets go, crouches.
