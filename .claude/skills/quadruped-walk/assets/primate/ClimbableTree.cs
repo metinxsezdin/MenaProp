@@ -95,7 +95,16 @@ public class ClimbableTree : MonoBehaviour
 
         // start above the root flare (seedHeight), then track the trunk up and down from there, keeping only vertices near
         // the previous centre (drops branches and roots). Radius = a low percentile of the distances (bark, not knots).
-        int seed = Mathf.Clamp((int)(seedHeight / sliceStep), 0, n - 1);
+        // The seed: where the tree is narrowest between a quarter and just over half of its height - one clean trunk there, above
+        // the roots' spread and below the first forks. (A fixed 1.5 m above the lowest vertex sat in the roots of a tree whose
+        // root tips hang low: the line followed a root, then one side of the bark.) seedHeight is the lowest it may be.
+        int seed = Mathf.Clamp((int)(seedHeight / sliceStep), 0, n - 1); float bestExt = float.MaxValue;
+        for (int i = Mathf.Max(seed, (int)(n * 0.25f)); i <= Mathf.Min(n - 1, (int)(n * 0.55f)); i++)
+        {
+            if (buckets[i].Count < 12) continue; float x0 = float.MaxValue, x1 = float.MinValue, z0 = float.MaxValue, z1 = float.MinValue;
+            foreach (var q in buckets[i]) { x0 = Mathf.Min(x0, q.x); x1 = Mathf.Max(x1, q.x); z0 = Mathf.Min(z0, q.z); z1 = Mathf.Max(z1, q.z); }
+            float ext = (x1 - x0) + (z1 - z0); if (ext < bestExt) { bestExt = ext; seed = i; }
+        }
         while (seed < n - 1 && buckets[seed].Count < 6) seed++;
         var up = Track(buckets, seed, n, +1, y0); var down = Track(buckets, seed - 1, n, -1, y0, up.Count > 0 ? up[0] : (Vector4?)null);
         var all = new List<Vector4>(); for (int i = down.Count - 1; i >= 0; i--) all.Add(down[i]); all.AddRange(up);
@@ -203,20 +212,54 @@ public class ClimbableTree : MonoBehaviour
         fitPts = null;
     }
 
+    // a circle through points seen from above (x, z): least squares on x^2 + z^2 = 2ax + 2bz + c, then once more without the points
+    // far off it (a branch or a root leaving the trunk). The mean of the points is NOT the centre once a branch adds points on
+    // one side: the centre slid to that side, the percentile radius shrank, the window shrank with it, and the line ended up on
+    // one flank of the bark with a 0.2 m radius on a 0.8 m trunk.
+    static bool FitCircle(List<Vector2> q, out Vector2 c, out float r)
+    {
+        c = Vector2.zero; r = 0f; if (q.Count < 6) return false;
+        for (int pass = 0; pass < 2; pass++)
+        {
+            double sx = 0, sz = 0, sxx = 0, szz = 0, sxz = 0, sxr = 0, szr = 0, sr = 0; int n = 0;
+            foreach (var p in q)
+            {
+                if (pass == 1 && Mathf.Abs((p - c).magnitude - r) > 0.35f * r + 0.05f) continue;
+                double x = p.x, z = p.y, rr = x * x + z * z; sx += x; sz += z; sxx += x * x; szz += z * z; sxz += x * z; sxr += x * rr; szr += z * rr; sr += rr; n++;
+            }
+            if (n < 6) return pass == 1;
+            // normal equations for [2a, 2b, c]
+            double a11 = sxx, a12 = sxz, a13 = sx, a22 = szz, a23 = sz, a33 = n, b1 = sxr, b2 = szr, b3 = sr;
+            double det = a11 * (a22 * a33 - a23 * a23) - a12 * (a12 * a33 - a23 * a13) + a13 * (a12 * a23 - a22 * a13);
+            if (System.Math.Abs(det) < 1e-9) return pass == 1;
+            double A = (b1 * (a22 * a33 - a23 * a23) - a12 * (b2 * a33 - a23 * b3) + a13 * (b2 * a23 - a22 * b3)) / det;
+            double Bv = (a11 * (b2 * a33 - a23 * b3) - b1 * (a12 * a33 - a23 * a13) + a13 * (a12 * b3 - b2 * a13)) / det;
+            double Cv = (a11 * (a22 * b3 - b2 * a23) - a12 * (a12 * b3 - b2 * a13) + b1 * (a12 * a23 - a22 * a13)) / det;
+            double cx = A / 2, cz = Bv / 2, r2 = Cv + cx * cx + cz * cz; if (r2 <= 0) return pass == 1;
+            c = new Vector2((float)cx, (float)cz); r = (float)System.Math.Sqrt(r2);
+        }
+        return true;
+    }
+
     List<Vector4> Track(List<Vector3>[] buckets, int start, int n, int dir, float y0, Vector4? from = null)
     {
         var res = new List<Vector4>(); Vector2 c = Vector2.zero; float rad = 0; bool has = false; int gaps = 0;
         if (from.HasValue) { c = new Vector2(from.Value.x, from.Value.z); rad = from.Value.w; has = true; }
         for (int i = start; i >= 0 && i < n; i += dir)
         {
-            var bk = buckets[i];
-            Vector2 cc = Vector2.zero; int k = 0;
-            foreach (var p in bk) { var q = new Vector2(p.x, p.z); if (!has || (q - c).magnitude < rad * 1.6f + 0.15f) { cc += q; k++; } }
-            if (k < 6) { if (++gaps > 3) break; continue; }
-            gaps = 0; cc /= k;
-            var d = new List<float>();
-            foreach (var p in bk) { var q = new Vector2(p.x, p.z); float dd = (q - cc).magnitude; if (!has || dd < rad * 1.6f + 0.15f) d.Add(dd); }
-            d.Sort(); float r = d[(int)(d.Count * 0.35f)];
+            var bk = buckets[i]; var near = new List<Vector2>();
+            float win = dir > 0 ? rad * 1.4f + 0.2f : rad * 1.8f + 0.25f;
+            foreach (var p in bk) { var q = new Vector2(p.x, p.z); if (!has || (q - c).magnitude < win) near.Add(q); }
+            if (near.Count < 6 || !FitCircle(near, out var cc, out var r)) { if (++gaps > 3) break; continue; }
+            if (has && dir > 0 && r > rad * 1.1f)
+            {   // a trunk does not get thicker going up: that is a fork's limbs (or a branch) inside the circle. Fit again on the
+                // points close round the last centre only, and never let the radius grow.
+                var tight = new List<Vector2>(); foreach (var q in near) if ((q - c).magnitude < rad * 1.15f + 0.08f) tight.Add(q);
+                if (tight.Count >= 6 && FitCircle(tight, out var c2, out var r2) && (c2 - c).magnitude < rad * 0.5f + 0.1f) { cc = c2; r = Mathf.Min(r2, rad * 1.02f); }
+                else { cc = c; r = rad; }
+            }
+            if (has && (cc - c).magnitude > rad * 0.8f + 0.2f) { if (++gaps > 3) break; continue; }   // not this trunk any more (a fork's other limb)
+            gaps = 0;
             if (has && dir > 0 && r > rad * 2.2f + 0.1f) break;   // fork / crown: stop
             if (has) { cc = Vector2.Lerp(c, cc, 0.6f); r = Mathf.Lerp(rad, r, 0.6f); }
             c = cc; rad = r; has = true;

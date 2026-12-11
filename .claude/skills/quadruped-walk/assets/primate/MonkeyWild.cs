@@ -57,7 +57,7 @@ public class MonkeyWild : MonoBehaviour
     float brTurnT = -1f, brTurnSign, brTurnE; Vector3 brTurnPivot, brTurnRoot0, brTurnFw0;
     [Tooltip("How much the fingers and toes wrap round the branch where a paw is down (0 = flat paws).")] [Range(0, 1)] public float branchWrap = 1f;
     [Tooltip("Getting onto a branch is the DISMOUNT clip with the branch's top as its ground (from this time into the clip, s): it climbs past the branch, comes over it, steps down onto it holding the trunk, lets go and crouches. Leaving it is the MOUNT clip from the branch.")] public float branchLandFrom = 0.4f;
-    bool brVisited; float brLandHipsY; string brDbg = "";
+    bool brVisited, brWalkOn; float brLandHipsY; string brDbg = "";
     int brIdx = -1; float brT, brEnd, brDir, brStartT, brPhase, brNarrowW, brLookT, brLookW, brCrouch; bool brStay; Vector3 brLook;
     Transform[] lA, lB, lC; Vector3[] lFrom, lGrip; int[] lKind;   // limbs for the step-over: 0,1 arms, 2,3 legs; each bone: 0 body, 1 arm, 2 leg
     static void TwoBoneIK(Transform a, Transform b, Transform c, Vector3 T)
@@ -195,7 +195,15 @@ public class MonkeyWild : MonoBehaviour
         {
             case State.TreeRest: timer = R(restMin, restMax); restFrom = clipT; restBlend = 0f; break;
             case State.ClimbDown: case State.ClimbUp: grip.ResetHold(); rigStale = true;
-                if (s == State.ClimbUp && !brVisited && brIdx < 0) { brIdx = PickBranch(); if (brIdx >= 0) brLandHipsY = BranchLandHipsY(); }
+                if (s == State.ClimbUp && !brVisited && brIdx < 0)
+                {
+                    brIdx = PickBranch();
+                    if (brIdx >= 0)
+                    {   // not enough trunk above the branch for the landing clip (a short or leaning trunk): it will walk from the trunk
+                        // onto the branch, so it works its way round to the branch's side from the start of the climb
+                        brLandHipsY = BranchLandHipsY(); tree.Sample(tree.climbTop, out var tpk, out _, out _); brWalkOn = brLandHipsY > tpk.y - 1.0f;   // on a leaning trunk the hips are up to 0.9 m below the root
+                    }
+                }
                 if (s == State.ClimbDown && ClipDismount)
                 {   // the clip starts when the climbing hips come down to where its first frame has them
                     var p0 = transform.position; var q0 = transform.rotation; ClipRootPlace(n, out var rp, out var rq);
@@ -337,14 +345,17 @@ public class MonkeyWild : MonoBehaviour
     {
         if (!tree || tree.BranchCount == 0 || !dismountClip || !mountClip || rnd.NextDouble() > branchChance) return -1;
         tree.Sample(tree.climbTop, out var top, out _, out _);
-        var ok = new List<int>();
+        var ok = new List<int>(); var lens = new List<float>(); float longest = 0f;
         for (int b = 0; b < tree.BranchCount; b++)
         {
             tree.BranchSample(b, 0f, out var p0, out var r0); float len = 0f; Vector3 prev = p0;
             for (int i = 1; i < tree.BranchLen(b); i++) { tree.BranchSample(b, i, out var q, out _); len += Vector3.Distance(prev, q); prev = q; }
-            if (p0.y > transform.position.y + 1.2f && len >= 1.6f && p0.y + r0 + 1.5f < top.y) ok.Add(b);
+            if (p0.y > transform.position.y + 1.2f && len >= 1.6f && p0.y + r0 + 1.5f < top.y) { ok.Add(b); lens.Add(len); longest = Mathf.Max(longest, len); }
         }
-        return ok.Count == 0 ? -1 : ok[rnd.Next(ok.Count)];
+        // the long ones: any branch at least 70 % as long as the longest (a short steep stub behind the trunk was picked at random,
+        // and it never got lined up over it before the trunk ran out)
+        var good = new List<int>(); for (int i = 0; i < ok.Count; i++) if (lens[i] >= 0.7f * longest) good.Add(ok[i]);
+        return good.Count == 0 ? -1 : good[rnd.Next(good.Count)];
     }
     // which way branch b leaves the trunk (level)
     Vector3 BranchDirH(int b)
@@ -377,6 +388,21 @@ public class MonkeyWild : MonoBehaviour
         transform.SetPositionAndRotation(rp, rq); Sample(dismountClip, branchLandFrom); float y = HipsT.position.y;
         transform.SetPositionAndRotation(p0, q0); Sample(climb, clipT); return y;   // the climb pose back: this frame is drawn
     }
+    // from the climb straight into the walk on the branch, facing out along it (no clip: there was no height for it)
+    void WalkOntoBranch()
+    {
+        if (entryRot == null || entryRot.Length != bones.Length) entryRot = new Quaternion[bones.Length];
+        for (int i = 0; i < bones.Length; i++) entryRot[i] = bones[i].rotation; entryHipsW = HipsT.position; Vector3 hipsW = HipsT.position;
+        // where it comes back to for the mount clip
+        BranchClipRoot(out var rp, out var rq); transform.SetPositionAndRotation(rp, rq);
+        Sample(mountClip, 0f); Vector3 h0 = HipsT.position; Sample(walk, 0f); Vector3 hw = HipsT.position - transform.position; brStartT = NearestBranchT(h0 - hw);
+        // on the branch's line where the hips are now, facing out
+        brT = Mathf.Max(NearestBranchT(hipsW), 0.5f); BranchTop(brT, out var bp, out var along);
+        transform.SetPositionAndRotation(bp, Quaternion.LookRotation(along, Vector3.up) * ROT0);
+        Sample(walk, t); rig.Bind(); walkBlend = 0f; brSettleHold = true; Enter(State.BranchWalk);   // out of the climb pose first, then it walks (walking through the ease jumped the paws 57 cm)
+        for (int i = 0; i < bones.Length; i++) if (bones[i] == HipsT || bones[i].IsChildOf(HipsT)) bones[i].rotation = entryRot[i];   // this frame is drawn: the climb pose
+        HipsT.position = entryHipsW;
+    }
     // the point index along the branch nearest a place (level distance)
     float NearestBranchT(Vector3 p)
     {
@@ -396,7 +422,13 @@ public class MonkeyWild : MonoBehaviour
         for (int b = 0; b < tree.BranchCount; b++)
         {
             tree.BranchSample(b, 0f, out var bp, out var br); float topY = bp.y + br, baseY = bp.y - br; Vector3 d = BranchDirH(b);
+            if (b == brIdx && up && brWalkOn) { n = Vector3.RotateTowards(n, d, 40f * Mathf.Deg2Rad * dt, 0f); continue; }
             if (b == brIdx && up && treeY - 0.55f > topY) { n = Vector3.RotateTowards(n, d, 80f * Mathf.Deg2Rad * dt, 0f); continue; }
+            if (brIdx >= 0 && b != brIdx && up)
+            {   // coming over the chosen branch to land on it: a branch that leaves the trunk above its head does not push it off
+                // again (on a tree with one 1.7 m above the other on the same side it never got lined up, climbed to the top and gave up)
+                tree.BranchSample(brIdx, 0f, out var cp, out var cr); if (treeY - 0.55f > cp.y + cr && baseY > cp.y + cr + 1.0f) continue;
+            }
             if (treeY > baseY - 1.3f && treeY < topY + 0.7f && Vector3.Angle(n, d) < branchSideDeg)
             {
                 Vector3 sa = Quaternion.AngleAxis(branchSideDeg, Vector3.up) * d, sb = Quaternion.AngleAxis(-branchSideDeg, Vector3.up) * d;
@@ -798,8 +830,18 @@ public class MonkeyWild : MonoBehaviour
                 {   // past the branch, over it, high enough for the landing clip's first pose: come down onto it
                     bool high = HipsT.position.y >= brLandHipsY; Vector3 bd = BranchDirH(brIdx);
                     if (high && Vector3.Angle(n, bd) < 5f) { n = bd; Enter(State.BranchLand); break; }
+                    if (brWalkOn)
+                    {   // level with the branch and on its side of the trunk: step across onto it
+                        tree.BranchSample(brIdx, 0f, out var wp, out var wr);
+                        if (Vector3.Angle(n, bd) < 12f && HipsT.position.y >= wp.y + wr - 0.1f) { WalkOntoBranch(); break; }
+                    }
                     if (high) treeY -= climbSpeed * climbPace * dt;      // wait at that height until it is over the branch
-                    if (treeY > top.y - 0.2f) brIdx = -1;                 // ran out of trunk: carry on as usual
+                    if (treeY > top.y - 0.25f)
+                    {   // out of trunk before it was high enough for the landing clip. On a leaning trunk the branch is nearly its
+                        // continuation and the hips are level with it already: it walks from the trunk straight onto the branch.
+                        if (Vector3.Angle(n, bd) < 30f && HipsT.position.y < brLandHipsY) { WalkOntoBranch(); break; }
+                        brIdx = -1;                                       // else carry on as usual
+                    }
                 }
                 if (up && brIdx < 0 && treeY >= topY) Enter(State.TreeRest);
                 break;
@@ -1269,7 +1311,8 @@ public class MonkeyWild : MonoBehaviour
             HipsT.position = Vector3.Lerp(swHips, th, sw);
         }
         if (twistOn) twistFix.Apply();   // last: forearm twist bones aim at the wrists (the Blender constraint)
-        if (state == State.BranchWalk) brDbg = "BR t " + brT.ToString("F2") + " end " + brEnd.ToString("F2") + " start " + brStartT.ToString("F2") + " dir " + brDir + " stay " + brStay + " timer " + timer.ToString("F1") + " len " + tree.BranchLen(brIdx) + " "; else brDbg = "";
+        if (state == State.ClimbUp) { brDbg = "CU br " + brIdx + " visited " + brVisited + " count " + (tree ? tree.BranchCount : -1); if (brIdx >= 0) { tree.Sample(tree.climbTop, out var tpd, out _, out _); brDbg += " treeY " + treeY.ToString("F2") + " hips " + HipsT.position.y.ToString("F2") + " need " + brLandHipsY.ToString("F2") + " ang " + Vector3.Angle(n, BranchDirH(brIdx)).ToString("F0") + " top " + tpd.y.ToString("F2"); } brDbg += " "; }
+        else if (state == State.BranchWalk) brDbg = "BR t " + brT.ToString("F2") + " end " + brEnd.ToString("F2") + " start " + brStartT.ToString("F2") + " dir " + brDir + " stay " + brStay + " timer " + timer.ToString("F1") + " len " + tree.BranchLen(brIdx) + " "; else brDbg = "";
         debugText = brDbg + state + " y " + transform.position.y.ToString("0.00") + " to " + Vector3.ProjectOnPlane(target - transform.position, Vector3.up).magnitude.ToString("0.00") + " dy " + (target.y - transform.position.y).ToString("0.00") + " c " + corner + "/" + corners.Count + " | " + grip.debugText;
     }
 }

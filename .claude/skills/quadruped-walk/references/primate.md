@@ -342,8 +342,17 @@ The user rejected every hand-made move here too (four versions of stepping onto 
   In Unity: head back to the front before the clip starts (from a sideways look it whipped 16 degrees a frame), leave the clip
   where the turn ends and walk on at once (the user: "dondukten sonra duraklamasa"), and switch the hand-made pivot OFF when
   the clip is there (it ran while the clip waited: 68 degrees a frame, the root 1.1 m off).
+- **A leaning or thick trunk** (the right hero tree): the trunk fit followed a root and then one flank (radius 0.2 on a 0.8 m
+  trunk). Seed it at the NARROWEST slice between 25 % and 55 % of the height, fit a circle to each slice's points (least
+  squares, two passes), and going up never let the radius grow. Pick the LONGEST walkable branch (a random pick took a short
+  steep one it could never line up with). Where there is not enough trunk above the branch for the landing clip
+  (`brWalkOn`: landing hips height within 1 m of the trunk top) it works round to the branch's side from the start of the climb
+  and WALKS from the trunk onto the branch (`WalkOntoBranch`, a short world-space ease with a settle hold: walking through
+  the ease jumped the paws 57 cm). That hand-over still pops one arm 35 cm and turns the head 17 degrees a frame.
+  A comment added in the middle of a line swallowed the `Enter(...)` after it and the monkey hung on the trunk: put the
+  comment at the END of the line.
 - Tests: `MonkeyRefSideFilm -branch [-close]` (straight trunk + level branch, JERK / HEADTURN lines), `MonkeyWildFilm -nocrown
-  -long -climbup` (the real tree, crowns hidden), `TreeProbe` (branches marked on the trees).
+  -long -climbup [-right] [-branchalways] [-scenecam]` (the real tree, crowns hidden; right hero tree; a branch every climb; the level's own camera), `TreeProbe` (branches marked on the trees).
 
 ## Look at the shoulder up close
 

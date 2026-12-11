@@ -16,6 +16,13 @@ public static class TreeProbe
             }
             var ct = go.GetComponent<ClimbableTree>(); if (ct) { ct.Fit(); Debug.Log("TREEPROBE log " + ct.branchLog); }
             var red = new Material(Shader.Find("Universal Render Pipeline/Unlit")) { color = Color.red };
+            var blue = new Material(Shader.Find("Universal Render Pipeline/Unlit")) { color = Color.blue };
+            if (ct) for (int i = 0; i < ct.Count; i++)
+            {   // the trunk line: a blue ball on the bark's near side at every slice
+                ct.Sample(i, out var tp0, out var tax, out var tr0);
+                foreach (var dir in new[] { Vector3.back, Vector3.left }) { var sp = GameObject.CreatePrimitive(PrimitiveType.Sphere); sp.transform.position = tp0 + dir * (tr0 + 0.1f); sp.transform.localScale = Vector3.one * 0.2f; sp.GetComponent<Renderer>().sharedMaterial = blue; }
+                if (i % 3 == 0) Debug.Log("TREEPROBE slice " + i + " " + tp0.ToString("F2") + " r " + tr0.ToString("F2") + (i >= ct.climbBottom && i <= ct.climbTop ? "" : " (outside climb range)"));
+            }
             if (ct) for (int b = 0; b < ct.BranchCount; b++)
             {
                 ct.BranchSample(b, 0, out var p0, out var r0); ct.BranchSample(b, ct.BranchLen(b) - 1, out var p1, out var r1);

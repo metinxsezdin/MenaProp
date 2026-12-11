@@ -126,7 +126,7 @@ public static class MonkeyWildFilm
         if (System.Environment.GetCommandLineArgs().Contains("-probe")) return;
         var trees = Object.FindObjectsByType<ClimbableTree>(FindObjectsSortMode.None);
         foreach (var t in trees) { t.Fit(); Log("tree " + t.name + " base " + t.GroundBase + " slices " + t.Count); }
-        var tree = trees.OrderBy(t => t.name).First();
+        var tree = System.Environment.GetCommandLineArgs().Contains("-right") ? trees.OrderBy(t => t.name).Last() : trees.OrderBy(t => t.name).First();   // -right: the hero tree nearer the middle of the level camera's view
 
         var mk = (GameObject)PrefabUtility.InstantiatePrefab(AssetDatabase.LoadAssetAtPath<GameObject>(D + "/climb_p2.fbx")); mk.name = "MonkeyWild";
         var an = mk.GetComponent<Animator>(); if (an) Object.DestroyImmediate(an);
@@ -148,6 +148,7 @@ public static class MonkeyWildFilm
         if (System.Environment.GetCommandLineArgs().Contains("-nohug")) mk.GetComponent<MonkeyTrunkGrip>().hugThick = false;
         float strainWorst = 0f; int strainOver = 0;
         if (System.Environment.GetCommandLineArgs().Contains("-notwist")) w.twistOn = false;
+        if (System.Environment.GetCommandLineArgs().Contains("-branchalways")) w.branchChance = 1f;   // every climb goes out on a branch
         if (System.Environment.GetCommandLineArgs().Contains("-nocrown")) foreach (var r in Object.FindObjectsByType<Renderer>(FindObjectsSortMode.None)) if (r.name.StartsWith("Crown")) r.enabled = false;   // test view: see the monkey on a branch through the leaves
         if (System.Environment.GetCommandLineArgs().Contains("-olddismount")) w.dismountClip = null;   // the blended dismount, for comparison
         float twistWorst = 0f;
@@ -227,6 +228,7 @@ public static class MonkeyWildFilm
             else pawN = 0;
             if (i >= 0 && (w.state == MonkeyWild.State.Walk || w.state == MonkeyWild.State.Idle || w.state == MonkeyWild.State.ToTree)) { float tc = mk.GetComponent<MonkeyBodyDynamics>().TailClearance(); tailMin = Mathf.Min(tailMin, tc); if (tc < 0.03f) { tailLow++; Log("TAILLOW f " + i + " " + tc.ToString("0.000") + " " + w.debugText.Split('|')[0]); } }
             if (i % 15 == 0) Log("f " + i + " " + w.debugText.Split('|')[0]);
+            if (cam0 && System.Environment.GetCommandLineArgs().Contains("-scenecam")) { cam.transform.SetPositionAndRotation(cam0.transform.position, cam0.transform.rotation); cam.fieldOfView = cam0.fieldOfView; }   // the level's own camera, fixed
             { var hq = headBone.rotation; if (i > 0) { float hd0 = Quaternion.Angle(lastHeadQ, hq); if (hd0 > 9f) Log("HEADTURN f " + i + " " + w.state + " " + hd0.ToString("F1")); } lastHeadQ = hq; }
             if ((i >= 470 && i <= 490) || (i >= 1524 && i <= 1540)) Log("HANDR f " + i + " " + w.state + " hand " + pawBones[1].position.ToString("F3") + " root " + mk.transform.position.ToString("F3") + " | " + mk.GetComponent<MonkeyTrunkGrip>().debugText);
             shot(i < 0 ? "warmup" : i.ToString("0000"));
