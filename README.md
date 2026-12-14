@@ -6,6 +6,16 @@ for every object. Every tool runs headless in the background; the user looks at 
 
 Current version: 0.42.2 · Python (standard library server) + HTML/JS front end · 477 tests
 
+![MenaProp main window: the object's conversation with its concept image, Claude's answer to a render review, the 3D viewer and the renders](docs/screenshots/main-window.jpg)
+
+*One object: the concept image, a review of the render in the object's chat (the free material change runs at once, the paid
+retexture waits for approval), the 3D viewer and the renders.*
+
+| | |
+| --- | --- |
+| ![Full 3D viewer with material sliders and the Unity URP texture maps](docs/screenshots/3d-viewer.jpg) | ![First-run setup screen: pipeline stages and the tool shelf](docs/screenshots/setup-patch-bay.jpg) |
+| Full viewer: Lit / Clay / Wire / UV / Normals, material sliders tried live, the 1K map set | First run: each pipeline stage and the tool it needs; missing tools are found, located or installed from here |
+
 ## What one object goes through
 
 | Step | Tool | What happens |
