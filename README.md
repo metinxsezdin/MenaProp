@@ -84,9 +84,3 @@ The first-run screen finds or installs what it can.
 
 The full manual (every screen, setting and pipeline rule) is in [docs/MANUAL.md](docs/MANUAL.md).
 `PIPELINE_NOTES.md` records what the pipeline does now and the rules learned along the way.
-
-## Credits
-
-The first PropPipeline prototype (concept image → Tripo → Substance → Unity), the first installer and the early
-panel came from [velocinaci](https://github.com/velocinaci) and [naciakpinar8-droid](https://github.com/naciakpinar8-droid).
-The MenaProp app and its pipeline after that: Metin Sezdin ([menaworks.](https://menaworks.xyz)).
